@@ -1,7 +1,7 @@
 import { chromium } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
 
-const base = "http://127.0.0.1:3100";
+const base = `http://127.0.0.1:${process.env.PORT ?? "3100"}`;
 const out = new URL("../docs/screens/loop/", import.meta.url).pathname;
 await mkdir(out, { recursive: true });
 
