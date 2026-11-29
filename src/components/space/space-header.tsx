@@ -31,19 +31,19 @@ export function SpaceHeader() {
     <>
       <header className="flex min-h-[52px] shrink-0 flex-wrap items-center gap-1.5 border-b border-line px-3 py-1.5">
         <input
-          className="h-8 min-w-0 flex-1 rounded-md bg-transparent px-2 text-[14px] font-medium hover:bg-soft/70 focus:bg-soft/70 focus-visible:outline-none"
+          className="h-8 min-w-0 flex-1 rounded-md bg-transparent px-2 text-14 font-medium hover:bg-soft/70 focus:bg-soft/70 focus-visible:outline-none"
           aria-label="Board title"
           value={board.title}
           onChange={(event) => updateBoard({ title: event.target.value })}
         />
-        <span className="hidden rounded-full bg-soft px-2 py-0.5 text-[11px] text-secondary sm:inline" title={SAMPLE_NOTE}>
+        <span className="hidden rounded-full bg-soft px-2 py-0.5 text-11 text-secondary sm:inline" title={SAMPLE_NOTE}>
           Sample frames
         </span>
         <div className="hidden items-center rounded-lg bg-soft p-0.5 sm:flex" role="group" aria-label="Board mode">
           {(["freeform", "slides"] as const).map((mode) => (
             <button
               key={mode}
-              className={cn("h-7 rounded-md px-2.5 text-[13px] capitalize", board.mode === mode ? "bg-panel text-ink shadow-[0_1px_2px_rgb(0_0_0/8%)]" : "text-secondary hover:text-ink")}
+              className={cn("h-7 rounded-md px-2.5 text-13 capitalize", board.mode === mode ? "bg-panel text-ink shadow-[0_1px_2px_rgb(0_0_0/8%)]" : "text-secondary hover:text-ink")}
               type="button"
               aria-pressed={board.mode === mode}
               onClick={() => updateBoard({ mode })}
@@ -52,13 +52,13 @@ export function SpaceHeader() {
             </button>
           ))}
         </div>
-        <button className="inline-flex h-11 items-center gap-1.5 rounded-lg px-2.5 text-[13px] text-secondary hover:bg-soft hover:text-ink sm:h-8" type="button" onClick={() => setSaved(true)}>
+        <button className="inline-flex h-11 items-center gap-1.5 rounded-lg px-2.5 text-13 text-secondary hover:bg-soft hover:text-ink sm:h-8" type="button" onClick={() => setSaved(true)}>
           <FloppyDisk size={16} /> <span className="hidden sm:inline">{saved ? "Saved" : "Save"}</span>
         </button>
-        <button className="inline-flex h-11 items-center gap-1.5 rounded-lg px-2.5 text-[13px] text-secondary hover:bg-soft hover:text-ink sm:h-8" type="button" aria-label="Print sample deck as PDF" title={SAMPLE_NOTE} onClick={() => window.print()}>
+        <button className="inline-flex h-11 items-center gap-1.5 rounded-lg px-2.5 text-13 text-secondary hover:bg-soft hover:text-ink sm:h-8" type="button" aria-label="Print sample deck as PDF" title={SAMPLE_NOTE} onClick={() => window.print()}>
           <FilePdf size={16} /> <span className="hidden sm:inline">PDF</span>
         </button>
-        <button className="inline-flex h-11 items-center gap-1.5 rounded-lg bg-primary px-3 text-[13px] font-medium text-primary-ink hover:bg-primary-hover sm:h-8" type="button" aria-label="Export sample deck as PPTX" title={SAMPLE_NOTE} onClick={() => void exportPptx()}>
+        <button className="inline-flex h-11 items-center gap-1.5 rounded-lg bg-primary px-3 text-13 font-medium text-primary-ink hover:bg-primary-hover sm:h-8" type="button" aria-label="Export sample deck as PPTX" title={SAMPLE_NOTE} onClick={() => void exportPptx()}>
           <Export size={16} /> <span className="hidden sm:inline">PPTX</span>
         </button>
       </header>

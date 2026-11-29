@@ -47,12 +47,9 @@ for (const theme of themes) {
           continue;
         }
         if (name === "review") {
-          const link = page.getByRole("link", { name: "Grade 7 worksheet scan (sample)" });
-          if (await link.count()) {
-            await link.click();
-            await page.waitForURL(/\/admin\/queue\/.+/);
-            await page.getByRole("button", { name: "Approve" }).waitFor();
-          }
+          // The row link is hidden at phone width; open the seeded review page directly.
+          await page.goto(`${base}/admin/queue/queue-worksheet`);
+          await page.getByRole("button", { name: "Approve" }).waitFor();
         }
         await page.screenshot({ path: `${out}${plan.user}-${name}-${tag}.png` });
       }

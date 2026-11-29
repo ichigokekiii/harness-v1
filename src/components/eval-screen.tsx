@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { call } from "@/api/client";
 import { FileCard } from "@/components/file-card";
+import { useToast } from "@/components/providers";
 import { Panel, Shell } from "@/components/shell";
 import type { EvalAttempt, EvalTask } from "@/lib/domain";
 
@@ -35,9 +36,11 @@ export function EvalScreen() {
     const timer = window.setInterval(() => setNow(performance.now()), 200);
     return () => window.clearInterval(timer);
   }, [running]);
+  const toast = useToast();
   const save = useMutation({
     mutationFn: (next: EvalAttempt[]) => call("/api/harness/eval", { method: "PUT", body: { participantId: participant, attempts: next } }),
     onSuccess: () => void client.invalidateQueries({ queryKey: ["eval"] }),
+    onError: () => toast.push("Couldn't save the result. Try again."),
   });
   function finish(taskId: string, outcome: "success" | "skip" | "timeout", at: number) {
     const ms = outcome === "success" && started ? Math.round(at - started) : null;
@@ -48,7 +51,11 @@ export function EvalScreen() {
       : [...attempts, { ...result, notes: "" }];
     setDraft(next);
     setRunning(null);
-    save.mutate(next);
+    const title = query.data?.tasks.find((task) => task.id === taskId)?.title ?? "the task";
+    save.mutate(next, {
+      onSuccess: () =>
+        toast.push(outcome === "success" ? `Recorded a success on ${title}.` : outcome === "skip" ? `Skipped ${title}.` : `Recorded a timeout on ${title}.`),
+    });
   }
   const elapsed = running ? Math.round((now - started) / 1000) : 0;
   const tasks = query.data?.tasks ?? [];
@@ -77,7 +84,7 @@ export function EvalScreen() {
                 <FileCard title={task.title} detail={outcomeDetail(attempt, live, elapsed)} preview={task.prompt} />
                 <div className="mt-2 flex flex-wrap items-center gap-1 px-0.5">
                   <button
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[13px] text-secondary hover:bg-soft hover:text-ink"
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-13 text-secondary hover:bg-soft hover:text-ink"
                     type="button"
                     onClick={(event) => {
                       setRunning(task.id);
@@ -88,15 +95,15 @@ export function EvalScreen() {
                     <Play size={15} />
                     Start
                   </button>
-                  <button className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[13px] text-secondary hover:bg-soft hover:text-ink" type="button" onClick={(event) => finish(task.id, "success", event.timeStamp)}>
+                  <button className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-13 text-secondary hover:bg-soft hover:text-ink disabled:opacity-60" type="button" disabled={save.isPending} onClick={(event) => finish(task.id, "success", event.timeStamp)}>
                     <Check size={15} />
                     Success
                   </button>
-                  <button className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[13px] text-secondary hover:bg-soft hover:text-ink" type="button" onClick={(event) => finish(task.id, "skip", event.timeStamp)}>
+                  <button className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-13 text-secondary hover:bg-soft hover:text-ink disabled:opacity-60" type="button" disabled={save.isPending} onClick={(event) => finish(task.id, "skip", event.timeStamp)}>
                     <FastForward size={15} />
                     Skip
                   </button>
-                  <button className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[13px] text-secondary hover:bg-soft hover:text-ink" type="button" onClick={(event) => finish(task.id, "timeout", event.timeStamp)}>
+                  <button className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-13 text-secondary hover:bg-soft hover:text-ink disabled:opacity-60" type="button" disabled={save.isPending} onClick={(event) => finish(task.id, "timeout", event.timeStamp)}>
                     <Hourglass size={15} />
                     Timeout
                   </button>

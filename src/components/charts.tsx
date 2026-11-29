@@ -3,10 +3,21 @@
 import { Bar, BarChart, LabelList, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 /*
- * Charts are drawn in one ink (currentColor from `text-ink`) on the panel surface,
- * so light and dark themes follow the CSS tokens. Animations are off for everyone.
- * Each chart is aria-hidden; a visually hidden table carries the same numbers.
+ * Charts default to ink (currentColor), which is today's look. A `tone` colors by meaning only
+ * (plan §5.2 chart rules): bad = needs a person, warn = quick check, good = answered/helpful,
+ * neutral = plain volume. Tones read the --chart-* tokens, so light and dark follow the CSS.
+ * Animations are off for everyone. Each chart is aria-hidden; a visually hidden table carries the numbers.
  */
+
+export type ChartTone = "ink" | "neutral" | "good" | "warn" | "bad";
+
+export const toneColor: Record<ChartTone, string> = {
+  ink: "currentColor",
+  neutral: "var(--chart-1)",
+  good: "var(--chart-3)",
+  warn: "var(--chart-6)",
+  bad: "var(--chart-7)",
+};
 
 const numberFormat = new Intl.NumberFormat("en-US");
 export const formatCount = (value: number) => numberFormat.format(value);
@@ -16,7 +27,7 @@ const formatDay = (date: string) => dayFormat.format(new Date(`${date}T00:00:00Z
 
 function TipBox({ title, value }: { title: string; value: string }) {
   return (
-    <div className="rounded-lg border border-line bg-elevated px-2.5 py-1.5 text-[12px] text-ink shadow-[var(--shadow)]">
+    <div className="rounded-lg border border-line bg-elevated px-2.5 py-1.5 text-12 text-ink shadow-[var(--shadow)]">
       <p className="text-muted">{title}</p>
       <p className="font-medium tabular-nums">{value}</p>
     </div>
@@ -34,8 +45,11 @@ export function RankedBars({
   label,
   unit = "",
   limit = 8,
+  tone = "ink",
 }: {
   rows: RankedRow[];
+  /** Color by meaning; ranked lists of plain counts use "neutral" or the default ink. */
+  tone?: ChartTone;
   /** What the chart counts, used for the accessible name and table caption. */
   label: string;
   /** Word after the number in the tooltip and hidden table, e.g. "asks". */
@@ -44,7 +58,7 @@ export function RankedBars({
   limit?: number;
 }) {
   const data = [...rows].sort((a, b) => b.value - a.value).slice(0, limit);
-  if (data.length === 0) return <p className="text-[14px] text-muted">Nothing to show yet.</p>;
+  if (data.length === 0) return <p className="text-14 text-muted">Nothing to show yet.</p>;
   const suffix = unit ? ` ${unit}` : "";
   return (
     <figure className="m-0 text-ink">
@@ -69,7 +83,7 @@ export function RankedBars({
                 return row ? <TipBox title={row.label} value={`${formatCount(row.value)}${suffix}`} /> : null;
               }}
             />
-            <Bar dataKey="value" fill="currentColor" radius={[0, 4, 4, 0]} maxBarSize={14} isAnimationActive={false}>
+            <Bar dataKey="value" fill={toneColor[tone]} radius={[0, 4, 4, 0]} maxBarSize={14} isAnimationActive={false}>
               <LabelList
                 dataKey="value"
                 position="right"
@@ -127,6 +141,8 @@ export function Sparkline({
   label,
   unit = "events",
   height = 64,
+  tone = "ink",
+  kind = "flow",
 }: {
   /** One entry per day, oldest first. Dates are "YYYY-MM-DD". */
   data: DayCount[];
@@ -134,18 +150,25 @@ export function Sparkline({
   label: string;
   unit?: string;
   height?: number;
+  tone?: ChartTone;
+  /**
+   * "flow" counts things that happened each day (events), so the header shows the period total.
+   * "level" is a snapshot each day (pages waiting), where a total is meaningless; the header shows the latest value.
+   */
+  kind?: "flow" | "level";
 }) {
   if (data.length === 0) return null;
-  const total = data.reduce((sum, row) => sum + row.count, 0);
+  const total = kind === "flow" ? data.reduce((sum, row) => sum + row.count, 0) : data[data.length - 1].count;
   const first = data[0].date;
   const last = data[data.length - 1].date;
   return (
     <figure className="m-0 text-ink">
-      <div className="flex items-baseline justify-between gap-3 text-[12px] text-muted">
+      <div className="flex items-baseline justify-between gap-3 text-12 text-muted">
         <span>
           {formatDay(first)} to {formatDay(last)}
         </span>
         <span className="tabular-nums">
+          {kind === "level" ? "now " : ""}
           {formatCount(total)} {total === 1 ? unit.replace(/s$/, "") : unit}
         </span>
       </div>
@@ -165,7 +188,7 @@ export function Sparkline({
             <Line
               type="monotone"
               dataKey="count"
-              stroke="currentColor"
+              stroke={toneColor[tone]}
               strokeWidth={2}
               dot={false}
               activeDot={{ r: 4, fill: "currentColor", stroke: "var(--bg-panel)", strokeWidth: 2 }}
@@ -201,11 +224,90 @@ export function StatusPill({ state, label }: { state: "up" | "down"; label?: str
   const word = up ? "Running" : "Down";
   return (
     <span
-      className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-line px-2.5 text-[12px] font-medium text-ink"
+      className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-line px-2.5 text-12 font-medium text-ink"
       aria-label={label ? `${label}: ${word}` : undefined}
     >
       <span className={up ? "size-1.5 rounded-full bg-success" : "size-1.5 rounded-full bg-danger"} aria-hidden />
       {word}
     </span>
+  );
+}
+
+export type StackSeries = { label: string; tone: ChartTone };
+export type StackRow = { label: string; values: number[] };
+
+/**
+ * Horizontal stacked bars, one row per category (e.g. the review queue by age). Each segment is labelled
+ * with its number and the legend names every series, so color is never the only signal.
+ */
+export function StackedBars({ rows, series, label, unit = "" }: { rows: StackRow[]; series: StackSeries[]; label: string; unit?: string }) {
+  const max = Math.max(1, ...rows.map((row) => row.values.reduce((sum, value) => sum + value, 0)));
+  const suffix = unit ? ` ${unit}` : "";
+  return (
+    <figure className="m-0">
+      <div aria-hidden className="space-y-2.5">
+        {rows.map((row) => {
+          const total = row.values.reduce((sum, value) => sum + value, 0);
+          return (
+            <div key={row.label} className="grid grid-cols-[88px_1fr_32px] items-center gap-3 text-13">
+              <span className="truncate text-secondary">{row.label}</span>
+              <span className="flex h-5 overflow-hidden rounded-[4px] bg-soft">
+                {row.values.map((value, index) =>
+                  value > 0 ? (
+                    <span
+                      key={series[index]?.label ?? index}
+                      className="flex items-center justify-center text-12 font-semibold"
+                      style={{
+                        width: `${(value / max) * 100}%`,
+                        background: toneColor[series[index]?.tone ?? "ink"],
+                        // Measured: only indigo in light mode carries white text; every other segment needs near-black.
+                        color: series[index]?.tone === "neutral" ? "var(--chart-1-ink)" : "var(--chart-label)",
+                      }}
+                    >
+                      {value}
+                    </span>
+                  ) : null,
+                )}
+              </span>
+              <span className="text-right font-medium tabular-nums">{total}</span>
+            </div>
+          );
+        })}
+      </div>
+      <figcaption className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-12 text-secondary">
+        {series.map((item) => (
+          <span key={item.label} className="inline-flex items-center gap-1.5">
+            <span className="size-2.5 rounded-[3px]" style={{ background: toneColor[item.tone] }} aria-hidden />
+            {item.label}
+          </span>
+        ))}
+      </figcaption>
+      <table className="sr-only">
+        <caption>{label}</caption>
+        <thead>
+          <tr>
+            <th scope="col">Row</th>
+            {series.map((item) => (
+              <th key={item.label} scope="col">
+                {item.label}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.label}>
+              <th scope="row">{row.label}</th>
+              {row.values.map((value, index) => (
+                <td key={series[index]?.label ?? index}>
+                  {formatCount(value)}
+                  {suffix}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </figure>
   );
 }

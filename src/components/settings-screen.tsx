@@ -8,6 +8,7 @@ import { useState, useSyncExternalStore } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { call } from "@/api/client";
+import { useToast } from "@/components/providers";
 import { Panel, Shell, useMe } from "@/components/shell";
 import { roleLabel } from "@/lib/domain";
 import { readSchoolColors, subscribeSchoolColors, writeSchoolColors } from "@/lib/school-colors";
@@ -26,8 +27,10 @@ export function SettingsScreen() {
     () => false,
   );
   const form = useForm<z.infer<typeof schema>>({ resolver: zodResolver(schema), defaultValues: { current: "", next: "" } });
+  const toast = useToast();
   const save = useMutation({
     mutationFn: (values: z.infer<typeof schema>) => call("/api/harness/settings/password", { method: "POST", body: values }),
+    onSuccess: () => toast.push("Password updated."),
   });
   const dark = ready && resolvedTheme === "dark";
   const [themeSpin, setThemeSpin] = useState(false);
@@ -72,7 +75,7 @@ export function SettingsScreen() {
           {form.formState.errors.next ? <p className="text-sm text-danger">{form.formState.errors.next.message}</p> : null}
           {save.isError ? <p className="text-sm text-danger">{save.error.message}</p> : null}
           {save.isSuccess ? <p className="text-sm" role="status">Password updated.</p> : null}
-          <button className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-4 text-sm font-medium text-primary-ink" type="submit">
+          <button className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-4 text-sm font-medium text-primary-ink disabled:opacity-60" type="submit" disabled={save.isPending}>
             <Key size={16} />
             Update password
           </button>

@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import SignaturePad from "signature_pad";
 import { call } from "@/api/client";
 import { FileCard } from "@/components/file-card";
+import { useToast } from "@/components/providers";
 import { Panel, Shell, StateMessage } from "@/components/shell";
 import type { FormDraft } from "@/lib/domain";
 
@@ -51,13 +52,18 @@ export function FormEditor({ id }: { id: string }) {
     if (signatureUrl) void signature.fromDataURL(signatureUrl);
     return () => signature.off();
   }, [formId, signatureUrl, pen]);
+  const toast = useToast();
   const save = useMutation({
     mutationFn: () =>
       call(`/api/harness/forms/${id}`, {
         method: "PUT",
         body: { fields: form?.fields ?? [], signature: pad.current && !pad.current.isEmpty() ? pad.current.toDataURL() : form?.signature ?? null },
       }),
-    onSuccess: () => void client.invalidateQueries({ queryKey: ["form", id] }),
+    onSuccess: () => {
+      toast.push("Draft saved.");
+      void client.invalidateQueries({ queryKey: ["form", id] });
+    },
+    onError: () => toast.push("Couldn't save the draft. Try again."),
   });
   return (
     <Shell>
@@ -67,7 +73,7 @@ export function FormEditor({ id }: { id: string }) {
         {form ? (
           <div className="grid items-start gap-6 lg:grid-cols-2">
             <article className="overflow-hidden rounded-lg bg-white shadow-[0_1px_2px_rgb(38_37_30/8%),0_8px_24px_-12px_rgb(38_37_30/25%)] ring-1 ring-black/5">
-              <p className="px-4 pb-2 pt-3 text-[12px] text-[#67665f]">{form.sourceLabel}</p>
+              <p className="px-4 pb-2 pt-3 text-12 text-[#67665f]">{form.sourceLabel}</p>
               {form.sourcePreview && form.sourceFile ? (
                 <a href={form.sourceFile} target="_blank" rel="noreferrer" aria-label={`Open ${form.sourceLabel}`}>
                   <Image src={form.sourcePreview} alt="" width={540} height={700} className="h-auto w-full" />
@@ -149,7 +155,7 @@ export function FormEditor({ id }: { id: string }) {
                 </div>
               </div>
               <div className="flex gap-2">
-                <button className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-4 text-sm font-medium text-primary-ink" type="submit">
+                <button className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-4 text-sm font-medium text-primary-ink disabled:opacity-60" type="submit" disabled={save.isPending}>
                   <FloppyDisk size={16} />
                   Save draft
                 </button>

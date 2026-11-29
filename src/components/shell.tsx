@@ -168,7 +168,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
     return (
       <div className="grid min-h-dvh place-items-center px-6 text-center">
         <div>
-          <p className="text-[15px]">Your session ended.</p>
+          <p className="text-15">Your session ended.</p>
           <Link className="mt-3 inline-flex h-9 items-center rounded-full bg-primary px-4 text-sm font-medium text-primary-ink" href="/login">
             Sign in again
           </Link>
@@ -266,7 +266,7 @@ function SidebarBody({
   const items = navigation[me.role].filter((item) => !(faculty && (item.label === "Chat" || item.label === "Space")));
   const row = (active: boolean) =>
     cn(
-      "group flex h-9 items-center gap-2.5 rounded-lg px-2 text-[14px] transition-colors duration-150",
+      "group flex h-9 items-center gap-2.5 rounded-lg px-2 text-14 transition-colors duration-150",
       collapsed && "justify-center px-0",
       active ? "bg-soft text-ink" : "text-ink/85 hover:bg-soft/70 hover:text-ink",
     );
@@ -276,7 +276,7 @@ function SidebarBody({
       <div className={cn("flex shrink-0 px-2 py-2", collapsed ? "flex-col items-center gap-1" : "items-start justify-between")}>
         <div className={cn("min-w-0", collapsed && "flex justify-center")}>
           <Mark href={navigation[me.role][0]?.href ?? "/"} compact={collapsed} />
-          {collapsed ? null : <p className="truncate px-1 text-[12px] text-muted">{me.institutionName}</p>}
+          {collapsed ? null : <p className="truncate px-1 text-12 text-muted">{me.institutionName}</p>}
         </div>
         <button
           className="inline-flex size-9 items-center justify-center rounded-lg text-secondary hover:bg-soft/70 hover:text-ink"
@@ -377,8 +377,8 @@ function ModeLink({
       aria-current={active ? "page" : undefined}
       onClick={(event) => leaveForMode(event, href, active, onMode)}
       className={cn(
-        "flex h-8 items-center justify-center gap-1.5 rounded-full text-[13px] font-medium transition-colors duration-150",
-        active ? "bg-accent-soft text-accent shadow-resting" : "text-secondary hover:text-ink",
+        "flex h-8 items-center justify-center gap-1.5 rounded-full text-13 font-medium transition-colors duration-150",
+        active ? "bg-panel text-ink shadow-[0_1px_2px_rgb(0_0_0/8%)] dark:bg-[#3f3d36] dark:shadow-[0_0_0_1px_rgb(255_255_255/14%)]" : "text-secondary hover:text-ink",
       )}
     >
       <Icon size={15} weight={active ? "fill" : "regular"} />
@@ -417,14 +417,14 @@ function ModeIcon({
 function RecentList({ label, items, activePath }: { label: string; items: { id: string; title: string; href: string }[]; activePath: string }) {
   return (
     <>
-      <h2 className="px-2 pb-1 text-[12px] font-medium text-muted">{label}</h2>
+      <h2 className="px-2 pb-1 text-12 font-medium text-muted">{label}</h2>
       <ul className="flex flex-col gap-px">
         {items.map((item) => {
           const active = activePath === item.href;
           return (
             <li key={item.id}>
               <Link
-                className={cn("flex h-9 items-center truncate rounded-lg px-2 text-[14px] transition-colors duration-150", active ? "bg-soft text-ink" : "text-ink/85 hover:bg-soft/70")}
+                className={cn("flex h-9 items-center truncate rounded-lg px-2 text-14 transition-colors duration-150", active ? "bg-soft text-ink" : "text-ink/85 hover:bg-soft/70")}
                 href={item.href}
                 aria-current={active ? "page" : undefined}
               >
@@ -483,15 +483,15 @@ function AccountRow({ me, collapsed, onSignedOut }: { me: Me; collapsed: boolean
       {menu ? (
         <div className="absolute bottom-[calc(100%+4px)] left-2 z-30 w-[236px] rounded-xl bg-elevated p-1.5 shadow-popover" role="menu">
           <div className="px-2.5 pb-2 pt-1.5">
-            <p className="truncate text-[14px] font-medium">{me.name}</p>
-            <p className="truncate text-[12px] text-muted">{me.username}</p>
+            <p className="truncate text-14 font-medium">{me.name}</p>
+            <p className="truncate text-12 text-muted">{me.username}</p>
           </div>
           <div className="my-1 h-px bg-line" />
-          <Link className="flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-[14px] hover:bg-soft" href="/settings" role="menuitem" onClick={() => setMenu(false)}>
+          <Link className="flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-14 hover:bg-soft" href="/settings" role="menuitem" onClick={() => setMenu(false)}>
             <Gear size={18} />
             Settings
           </Link>
-          <button className="flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[14px] hover:bg-soft" type="button" role="menuitem" onClick={() => void signOut()}>
+          <button className="flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-14 hover:bg-soft" type="button" role="menuitem" onClick={() => void signOut()}>
             <SignOut size={18} />
             Log out
           </button>
@@ -505,11 +505,11 @@ function AccountRow({ me, collapsed, onSignedOut }: { me: Me; collapsed: boolean
         aria-label={collapsed ? `${initials}, account for ${me.name}` : undefined}
         onClick={() => setMenu((value) => !value)}
       >
-        <span className="grid size-7 shrink-0 place-items-center rounded-full bg-primary text-[11px] font-semibold text-primary-ink">{initials}</span>
+        <span className="grid size-7 shrink-0 place-items-center rounded-full bg-primary text-11 font-semibold text-primary-ink">{initials}</span>
         {collapsed ? null : (
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-[14px] leading-5">{me.name}</span>
-            <span className="block truncate text-[12px] leading-4 text-muted">{roleLabel[me.role]}</span>
+            <span className="block truncate text-14 leading-5">{me.name}</span>
+            <span className="block truncate text-12 leading-4 text-muted">{roleLabel[me.role]}</span>
           </span>
         )}
       </button>
@@ -532,7 +532,7 @@ function AccountRow({ me, collapsed, onSignedOut }: { me: Me; collapsed: boolean
 }
 
 function Kbd({ children }: { children: React.ReactNode }) {
-  return <kbd className="font-sans text-[12px] text-muted opacity-0 transition-opacity group-hover:opacity-100">{children}</kbd>;
+  return <kbd className="font-sans text-12 text-muted opacity-0 transition-opacity group-hover:opacity-100">{children}</kbd>;
 }
 
 function Palette({ role, onClose }: { role: Role; onClose: () => void }) {
@@ -559,7 +559,7 @@ function Palette({ role, onClose }: { role: Role; onClose: () => void }) {
           <MagnifyingGlass size={18} className="text-muted" />
           <input
             autoFocus
-            className="h-[52px] w-full bg-transparent text-[15px] focus-visible:outline-none"
+            className="h-[52px] w-full bg-transparent text-15 focus-visible:outline-none"
             placeholder="Search pages and chats"
             aria-label="Search pages and chats"
             value={query}
@@ -588,10 +588,10 @@ function Palette({ role, onClose }: { role: Role; onClose: () => void }) {
           {items.map((item, index) => (
             <li key={item.href}>
               {index === 0 || items[index - 1].group !== item.group ? (
-                <p className="px-2.5 pb-1 pt-2 text-[12px] font-medium text-muted">{item.group}</p>
+                <p className="px-2.5 pb-1 pt-2 text-12 font-medium text-muted">{item.group}</p>
               ) : null}
               <Link
-                className={cn("flex h-9 items-center rounded-lg px-2.5 text-[14px]", index === selected ? "bg-soft" : "hover:bg-soft/70")}
+                className={cn("flex h-9 items-center rounded-lg px-2.5 text-14", index === selected ? "bg-soft" : "hover:bg-soft/70")}
                 href={item.href}
                 onMouseEnter={() => setCursor(index)}
                 onClick={onClose}
@@ -600,20 +600,47 @@ function Palette({ role, onClose }: { role: Role; onClose: () => void }) {
               </Link>
             </li>
           ))}
-          {items.length === 0 ? <li className="px-2.5 py-6 text-center text-[14px] text-muted">Nothing matches that.</li> : null}
+          {items.length === 0 ? <li className="px-2.5 py-6 text-center text-14 text-muted">Nothing matches that.</li> : null}
         </ul>
       </div>
     </div>
   );
 }
 
-export function Panel({ title, action, children }: { title: string; action?: React.ReactNode; children: React.ReactNode }) {
+export function Panel({
+  title,
+  action,
+  description,
+  crumbs,
+  children,
+}: {
+  title: string;
+  action?: React.ReactNode;
+  /** One line under the title, e.g. what this page is for. */
+  description?: React.ReactNode;
+  /** Trail back to a parent page, e.g. [{ label: "OCR review", href: "/admin/queue" }]. */
+  crumbs?: { label: string; href: string }[];
+  children: React.ReactNode;
+}) {
   return (
     <section className="mx-auto w-full max-w-[1080px] px-5 pb-12 pt-8 md:px-10 md:pt-12">
-      <div className="mb-7 flex flex-wrap items-center justify-between gap-3">
+      {crumbs?.length ? (
+        <nav aria-label="Breadcrumb" className="mb-2 text-13 text-muted">
+          {crumbs.map((crumb) => (
+            <span key={crumb.href}>
+              <Link className="hover:text-ink hover:underline" href={crumb.href}>
+                {crumb.label}
+              </Link>
+              <span aria-hidden> / </span>
+            </span>
+          ))}
+        </nav>
+      ) : null}
+      <div className={cn("flex flex-wrap items-center justify-between gap-3", description ? "mb-2" : "mb-7")}>
         <h1 className="text-xl font-semibold tracking-[-0.02em] sm:text-2xl">{title}</h1>
         {action}
       </div>
+      {description ? <p className="mb-7 text-14 text-secondary">{description}</p> : null}
       {children}
     </section>
   );
@@ -622,10 +649,10 @@ export function Panel({ title, action, children }: { title: string; action?: Rea
 export function StateMessage({ title, body, onRetry }: { title: string; body: string; onRetry?: () => void }) {
   return (
     <div className="rounded-panel border border-dashed border-line px-6 py-12 text-center">
-      <h2 className="text-[15px] font-medium">{title}</h2>
-      <p className="mx-auto mt-1 max-w-sm text-[14px] text-secondary">{body}</p>
+      <h2 className="text-15 font-medium">{title}</h2>
+      <p className="mx-auto mt-1 max-w-sm text-14 text-secondary">{body}</p>
       {onRetry ? (
-        <button className="mt-4 h-9 rounded-full bg-primary px-4 text-[14px] font-medium text-primary-ink hover:bg-primary-hover" type="button" onClick={onRetry}>
+        <button className="mt-4 h-9 rounded-full bg-primary px-4 text-14 font-medium text-primary-ink hover:bg-primary-hover" type="button" onClick={onRetry}>
           Try again
         </button>
       ) : null}

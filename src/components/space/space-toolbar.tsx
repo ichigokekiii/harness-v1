@@ -43,7 +43,7 @@ export function ZoomControls({ zoom, onZoomBy }: { zoom: number; onZoomBy: (delt
       <button className="inline-flex size-7 items-center justify-center rounded-md text-secondary hover:bg-soft hover:text-ink" type="button" aria-label="Zoom out" onClick={() => onZoomBy(-0.1)}>
         −
       </button>
-      <button className="h-7 rounded-md px-1.5 text-[11px] tabular-nums text-muted hover:bg-soft hover:text-ink" type="button" aria-label={`Reset zoom from ${Math.round(zoom * 100)}%`} onClick={() => onZoomBy(1 - zoom)}>
+      <button className="h-7 rounded-md px-1.5 text-11 tabular-nums text-muted hover:bg-soft hover:text-ink" type="button" aria-label={`Reset zoom from ${Math.round(zoom * 100)}%`} onClick={() => onZoomBy(1 - zoom)}>
         {Math.round(zoom * 100)}%
       </button>
       <button className="inline-flex size-7 items-center justify-center rounded-md text-secondary hover:bg-soft hover:text-ink" type="button" aria-label="Zoom in" onClick={() => onZoomBy(0.1)}>

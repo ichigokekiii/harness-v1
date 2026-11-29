@@ -35,24 +35,24 @@ export function SpaceHome() {
             id="space-prompt"
             rows={2}
             aria-describedby="space-prompt-note"
-            className="block w-full resize-none bg-transparent px-1.5 text-[16px] leading-7 [field-sizing:content] focus-visible:outline-none"
+            className="block w-full resize-none bg-transparent px-1.5 text-16 leading-7 [field-sizing:content] focus-visible:outline-none"
             placeholder="What should the board hold?"
             value={prompt}
             onChange={(event) => setPrompt(event.target.value)}
           />
           <div className="mt-2 flex items-center">
-            <span className="px-1.5 text-[13px] text-muted">{LOCAL_MODEL}</span>
-            <button className="ml-auto inline-flex h-9 items-center gap-1.5 rounded-full bg-primary px-4 text-[14px] font-medium text-primary-ink hover:bg-primary-hover disabled:bg-soft disabled:text-muted" type="submit" disabled={!prompt.trim() || create.isPending}>
+            <span className="px-1.5 text-13 text-muted">{LOCAL_MODEL}</span>
+            <button className="ml-auto inline-flex h-9 items-center gap-1.5 rounded-full bg-primary px-4 text-14 font-medium text-primary-ink hover:bg-primary-hover disabled:bg-soft disabled:text-muted" type="submit" disabled={!prompt.trim() || create.isPending}>
               <Plus size={16} />
               Make a board
             </button>
           </div>
         </form>
-        <p id="space-prompt-note" className="mt-2 px-1 text-[13px] text-muted">
+        <p id="space-prompt-note" className="mt-2 px-1 text-13 text-muted">
           New boards start from sample frames. No file is read yet, so check every frame before class.
         </p>
-        <h2 className="mb-3 mt-10 text-[13px] font-medium text-muted">Boards</h2>
-        {boards.isLoading ? <p className="text-[14px] text-muted" role="status">Loading boards</p> : null}
+        <h2 className="mb-3 mt-10 text-13 font-medium text-muted">Boards</h2>
+        {boards.isLoading ? <p className="text-14 text-muted" role="status">Loading boards</p> : null}
         {boards.isError ? <StateMessage title="Boards unavailable" body="Try again." onRetry={() => void boards.refetch()} /> : null}
         <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {(boards.data?.boards ?? []).map((board) => (
@@ -62,8 +62,8 @@ export function SpaceHome() {
                   <div className="mx-auto mt-[12%] h-1/2 w-2/3 rounded-md border border-line bg-panel" />
                 </div>
                 <div className="px-3.5 py-3">
-                  <p className="truncate text-[14px] font-medium">{board.title}</p>
-                  <p className="mt-0.5 text-[12px] capitalize text-muted">
+                  <p className="truncate text-14 font-medium">{board.title}</p>
+                  <p className="mt-0.5 text-12 capitalize text-muted">
                     {board.shapes.length} objects, {board.mode}
                   </p>
                 </div>

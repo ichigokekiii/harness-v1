@@ -29,6 +29,13 @@ for (const { user, path } of roles) {
   });
 }
 
+test("faculty chat sidebar, with the Chat side of the pill active, is unchanged", async ({ page }) => {
+  await login(page, "faculty");
+  await page.goto("/chat");
+  await page.waitForLoadState("networkidle");
+  await expect(page.locator("aside").first()).toHaveScreenshot("faculty-chat-sidebar.png");
+});
+
 test("space board chrome is unchanged", async ({ page }) => {
   await login(page, "faculty");
   await page.goto("/space/board-ecosystems");

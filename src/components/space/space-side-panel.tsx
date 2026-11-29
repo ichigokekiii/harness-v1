@@ -44,7 +44,7 @@ export function SpaceSidePanel({
         ).map(([id, label]) => (
           <button
             key={id}
-            className={cn("h-8 rounded-md px-2.5 text-[13px]", tab === id ? "bg-soft font-medium text-ink" : "text-secondary hover:text-ink")}
+            className={cn("h-8 rounded-md px-2.5 text-13", tab === id ? "bg-soft font-medium text-ink" : "text-secondary hover:text-ink")}
             type="button"
             role="tab"
             aria-selected={tab === id}
@@ -59,16 +59,16 @@ export function SpaceSidePanel({
           <ol className="flex-1 space-y-2.5 overflow-auto px-3 py-3">
             {board.log.map((entry) =>
               entry.kind === "user" ? (
-                <li key={entry.id} className="rounded-lg border border-line bg-root px-3 py-2 text-[13px] leading-5">
+                <li key={entry.id} className="rounded-lg border border-line bg-root px-3 py-2 text-13 leading-5">
                   {entry.text}
                 </li>
               ) : entry.kind === "step" ? (
-                <li key={entry.id} className="flex items-center gap-2 px-1 text-[13px] text-muted">
+                <li key={entry.id} className="flex items-center gap-2 px-1 text-13 text-muted">
                   <Check size={13} />
                   {entry.label}
                 </li>
               ) : (
-                <li key={entry.id} className="px-1 text-[13px] leading-5">
+                <li key={entry.id} className="px-1 text-13 leading-5">
                   {entry.text}
                 </li>
               ),
@@ -86,7 +86,7 @@ export function SpaceSidePanel({
               <textarea
                 id="agent-prompt"
                 rows={2}
-                className="block max-h-40 w-full resize-none bg-transparent text-[13px] leading-5 [field-sizing:content] focus-visible:outline-none"
+                className="block max-h-40 w-full resize-none bg-transparent text-13 leading-5 [field-sizing:content] focus-visible:outline-none"
                 placeholder="Plan, draft, or revise a section"
                 value={prompt}
                 onChange={(event) => onPromptChange(event.target.value)}
@@ -98,8 +98,8 @@ export function SpaceSidePanel({
                 }}
               />
               <div className="mt-1.5 flex items-center gap-1.5">
-                <span className="rounded-full bg-soft px-2 py-0.5 text-[11px] text-secondary">Agent</span>
-                <span className="text-[11px] text-muted">{LOCAL_MODEL}</span>
+                <span className="rounded-full bg-soft px-2 py-0.5 text-11 text-secondary">Agent</span>
+                <span className="text-11 text-muted">{LOCAL_MODEL}</span>
                 <button
                   className="ml-auto inline-flex size-7 items-center justify-center rounded-full bg-primary text-primary-ink hover:bg-primary-hover disabled:bg-soft disabled:text-muted"
                   type="submit"

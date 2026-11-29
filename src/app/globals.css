@@ -17,12 +17,6 @@
   --primary: #26251e;
   --primary-hover: #3b3a33;
   --primary-ink: #f7f7f4;
-  --navy: #000033;
-  --gold: #fdcc01;
-  --accent: #8a5900;
-  --accent-hover: #714a00;
-  --accent-ink: #fff8ea;
-  --accent-soft: #f6e8cf;
   --danger: #b4232f;
   --danger-ink: #ffffff;
   --warning: #8a5a00;
@@ -30,12 +24,25 @@
   --cite: #f3d56a;
   --cite-ink: #26251e;
   --cite-border: #8a6a12;
-  --focus: #8a5900;
+  --focus: #26251e;
   --shadow: 0 12px 32px -8px rgb(38 37 30 / 18%), 0 0 0 1px rgb(38 37 30 / 8%);
   --shadow-composer: 0 0 0 1px rgb(38 37 30 / 10%), 0 8px 24px -10px rgb(38 37 30 / 22%);
   --shadow-resting: 0 2px 8px -2px rgb(38 37 30 / 10%), 0 0 0 1px rgb(38 37 30 / 6%);
   --shadow-hover: 0 8px 20px -6px rgb(38 37 30 / 16%), 0 0 0 1px rgb(38 37 30 / 8%);
   --shadow-popover: 0 12px 32px -8px rgb(38 37 30 / 18%), 0 0 0 1px rgb(38 37 30 / 8%);
+  /* Data palette, charts only (plan §3.2): Paul Tol Muted, color-blind safe. Color carries meaning:
+     chart-7 rose = needs a person / bad, chart-6 sand = quick check, chart-3 teal = good, chart-1 indigo = neutral. */
+  --chart-1: #332288;
+  --chart-2: #88ccee;
+  --chart-3: #41a392; /* Tol teal, darkened 1 step so a "good" line alone passes 3:1 on white */
+  --chart-4: #117733;
+  --chart-5: #999933;
+  --chart-6: #ddcc77;
+  --chart-7: #cc6677;
+  --chart-8: #882255;
+  --chart-9: #aa4499;
+  --chart-1-ink: #ffffff;
+  --chart-label: #14120b;
 }
 
 .dark {
@@ -53,11 +60,6 @@
   --primary: #edecec;
   --primary-hover: #d7d6d5;
   --primary-ink: #14120b;
-  --navy: #0c1a33;
-  --accent: #e3b23c;
-  --accent-hover: #ecc568;
-  --accent-ink: #14120b;
-  --accent-soft: #3a2d12;
   --danger: #ff9a9a;
   --danger-ink: #3b0a0a;
   --warning: #f0c36a;
@@ -65,22 +67,29 @@
   --cite: #e6c35c;
   --cite-ink: #1b1913;
   --cite-border: #e6c35c;
-  --focus: #e3b23c;
+  --focus: #edecec;
   --shadow: 0 16px 40px -8px rgb(0 0 0 / 55%), 0 0 0 1px rgb(237 236 236 / 8%);
   --shadow-composer: 0 0 0 1px rgb(237 236 236 / 9%), 0 10px 30px -12px rgb(0 0 0 / 60%);
   --shadow-resting: 0 2px 10px -2px rgb(0 0 0 / 35%), 0 0 0 1px rgb(237 236 236 / 6%);
   --shadow-hover: 0 10px 26px -8px rgb(0 0 0 / 45%), 0 0 0 1px rgb(237 236 236 / 8%);
   --shadow-popover: 0 16px 40px -8px rgb(0 0 0 / 55%), 0 0 0 1px rgb(237 236 236 / 8%);
+  --chart-1: #8f86e0;
+  --chart-2: #a6daf2;
+  --chart-3: #6fc7b6;
+  --chart-4: #57b878;
+  --chart-5: #c9c96a;
+  --chart-6: #e8db99;
+  --chart-7: #e08a99;
+  --chart-8: #d0679a;
+  --chart-9: #cd7fc2;
+  --chart-1-ink: #14120b;
+  --chart-label: #14120b;
 }
 
 html[data-school="inst-sample"] {
   --primary: #1e3a5f;
   --primary-hover: #2a4d7a;
   --primary-ink: #f7f7f4;
-  --accent: #1e3a5f;
-  --accent-hover: #2a4d7a;
-  --accent-ink: #f7f7f4;
-  --accent-soft: #dce6f0;
   --focus: #1e3a5f;
 }
 
@@ -88,10 +97,6 @@ html.dark[data-school="inst-sample"] {
   --primary: #c5d4e8;
   --primary-hover: #e4edf6;
   --primary-ink: #14120b;
-  --accent: #c5d4e8;
-  --accent-hover: #e4edf6;
-  --accent-ink: #14120b;
-  --accent-soft: #1f3550;
   --focus: #c5d4e8;
 }
 
@@ -99,10 +104,6 @@ html[data-school="inst-north"] {
   --primary: #1f6b4a;
   --primary-hover: #2a8660;
   --primary-ink: #f7f7f4;
-  --accent: #1f6b4a;
-  --accent-hover: #2a8660;
-  --accent-ink: #f7f7f4;
-  --accent-soft: #dcefe5;
   --focus: #1f6b4a;
 }
 
@@ -110,10 +111,6 @@ html.dark[data-school="inst-north"] {
   --primary: #b7e0cb;
   --primary-hover: #d7f0e3;
   --primary-ink: #14120b;
-  --accent: #b7e0cb;
-  --accent-hover: #d7f0e3;
-  --accent-ink: #14120b;
-  --accent-soft: #163a2a;
   --focus: #b7e0cb;
 }
 
@@ -130,12 +127,6 @@ html.dark[data-school="inst-north"] {
   --color-primary: var(--primary);
   --color-primary-hover: var(--primary-hover);
   --color-primary-ink: var(--primary-ink);
-  --color-navy: var(--navy);
-  --color-gold: var(--gold);
-  --color-accent: var(--accent);
-  --color-accent-hover: var(--accent-hover);
-  --color-accent-ink: var(--accent-ink);
-  --color-accent-soft: var(--accent-soft);
   --color-danger: var(--danger);
   --color-danger-ink: var(--danger-ink);
   --color-warning: var(--warning);
@@ -144,6 +135,15 @@ html.dark[data-school="inst-north"] {
   --color-focus: var(--focus);
   --color-bubble: var(--bg-bubble);
   --color-success: var(--success);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-chart-6: var(--chart-6);
+  --color-chart-7: var(--chart-7);
+  --color-chart-8: var(--chart-8);
+  --color-chart-9: var(--chart-9);
   --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, monospace;
   --radius-control: 8px;
@@ -170,6 +170,19 @@ html.dark[data-school="inst-north"] {
   --text-2xl: 36px;
   --text-2xl--line-height: 1.12;
   --text-2xl--letter-spacing: -0.03em;
+
+  /* UI sizes in use today, as tokens. No line-height on purpose: identical to the old text-[Npx] classes.
+     ESLint bans arbitrary text-[...] sizes, so new code picks from this list or the scale above. */
+  --text-9: 9px;
+  --text-10: 10px;
+  --text-11: 11px;
+  --text-12: 12px;
+  --text-13: 13px;
+  --text-14: 14px;
+  --text-15: 15px;
+  --text-16: 16px;
+  --text-18: 18px;
+  --text-22: 22px;
 
   /* Weight pairing: use Tailwind's font-semibold for headings/stat numbers, font-normal for body. */
   --font-weight-heading: 600;

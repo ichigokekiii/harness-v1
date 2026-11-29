@@ -18,7 +18,7 @@ const schema = z.object({
 type FormValues = z.infer<typeof schema>;
 
 const field =
-  "mt-1.5 h-10 w-full rounded-control border border-line bg-panel px-3 text-[15px] transition-colors hover:border-ink/25 focus:border-ink/40 focus-visible:outline-none";
+  "mt-1.5 h-10 w-full rounded-control border border-line bg-panel px-3 text-15 transition-colors hover:border-ink/25 focus:border-ink/40 focus-visible:outline-none";
 
 export function LoginScreen() {
   const router = useRouter();
@@ -59,37 +59,37 @@ export function LoginScreen() {
           </h1>
 
           <a
-            className="mt-8 flex h-10 items-center justify-center gap-2.5 rounded-control border border-line bg-panel text-[15px] font-medium transition-colors hover:bg-soft"
+            className="mt-8 flex h-10 items-center justify-center gap-2.5 rounded-control border border-line bg-panel text-15 font-medium transition-colors hover:bg-soft"
             href="/api/auth/google"
           >
                 <GoogleMark />
                 Continue with Google
               </a>
-              <div className="my-6 flex items-center gap-3 text-[12px] text-muted" aria-hidden>
+              <div className="my-6 flex items-center gap-3 text-12 text-muted" aria-hidden>
                 <span className="h-px flex-1 bg-line" />
                 or
                 <span className="h-px flex-1 bg-line" />
               </div>
               <form className="space-y-4" onSubmit={form.handleSubmit(onSubmit)} noValidate>
-                <label className="block text-[13px] font-medium text-secondary">
+                <label className="block text-13 font-medium text-secondary">
                   Username
                   <input className={field} autoComplete="username" autoCapitalize="none" spellCheck={false} {...form.register("username")} />
-                  {form.formState.errors.username ? <span className="mt-1.5 block text-[13px] font-normal text-danger">{form.formState.errors.username.message}</span> : null}
+                  {form.formState.errors.username ? <span className="mt-1.5 block text-13 font-normal text-danger">{form.formState.errors.username.message}</span> : null}
                 </label>
-                <label className="block text-[13px] font-medium text-secondary">
+                <label className="block text-13 font-medium text-secondary">
                   Password
                   <input className={field} type="password" autoComplete="current-password" {...form.register("password")} />
-                  {form.formState.errors.password ? <span className="mt-1.5 block text-[13px] font-normal text-danger">{form.formState.errors.password.message}</span> : null}
+                  {form.formState.errors.password ? <span className="mt-1.5 block text-13 font-normal text-danger">{form.formState.errors.password.message}</span> : null}
                 </label>
-                {error ? <p className="text-[14px] text-danger" role="alert">{error}</p> : null}
+                {error ? <p className="text-14 text-danger" role="alert">{error}</p> : null}
                 <button
-                  className="h-10 w-full rounded-control bg-accent text-[15px] font-medium text-accent-ink shadow-resting transition-[background-color,box-shadow] duration-150 hover:bg-accent-hover hover:shadow-hover disabled:opacity-60"
+                  className="h-10 w-full rounded-control bg-primary text-15 font-medium text-primary-ink shadow-resting transition-[background-color,box-shadow] duration-150 hover:bg-primary-hover hover:shadow-hover disabled:opacity-60"
                   type="submit"
                   disabled={form.formState.isSubmitting}
                 >
                   {form.formState.isSubmitting ? "Signing in" : "Log in"}
                 </button>
-                <p className="text-[14px] text-secondary">
+                <p className="text-14 text-secondary">
                   New here?{" "}
                   <Link className="font-medium text-ink underline underline-offset-4" href="/register">
                     Create an account

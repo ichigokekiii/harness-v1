@@ -30,10 +30,17 @@ const pairs = [
   ["primary-ink", "primary", 4.5],
   ["danger", "bg-root", 4.5],
   ["warning", "bg-root", 4.5],
-  ["accent-ink", "accent", 4.5],
-  ["accent", "bg-panel", 4.5],
-  ["accent", "accent-soft", 4.5],
   ["cite-ink", "cite", 4.5],
+  // Chart tones that can appear as a mark with no label on it (lines, sparklines): WCAG 1.4.11, 3:1.
+  ["chart-1", "bg-panel", 3],
+  ["chart-3", "bg-panel", 3],
+  ["chart-7", "bg-panel", 3],
+  // Numbers printed inside stacked-bar segments.
+  ["chart-1-ink", "chart-1", 4.5],
+  ["chart-label", "chart-3", 4.5],
+  ["chart-label", "chart-6", 4.5],
+  ["chart-label", "chart-7", 4.5],
+  // chart-2, chart-6 and the rest are fills that always carry a number and a legend, so 1.4.11 does not apply.
 ];
 
 let failed = false;

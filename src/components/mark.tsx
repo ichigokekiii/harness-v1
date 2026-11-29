@@ -7,7 +7,7 @@ import { cn } from "@/lib/cn";
 export function Mark({ href, compact = false }: { href?: string; compact?: boolean }) {
   const className = cn(
     "inline-flex items-center rounded-lg font-semibold tracking-[-0.01em] text-ink",
-    compact ? "size-9 justify-center" : "gap-2 px-2 py-1 text-[15px]",
+    compact ? "size-9 justify-center" : "gap-2 px-2 py-1 text-15",
     href && "hover:bg-soft/70",
   );
   const inner = (

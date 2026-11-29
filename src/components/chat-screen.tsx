@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { call } from "@/api/client";
 import { FileCard } from "@/components/file-card";
+import { useToast } from "@/components/providers";
 import { Shell } from "@/components/shell";
 import { LOCAL_MODEL } from "@/lib/model";
 import type { ChatMessage, Health, Thread } from "@/lib/domain";
@@ -49,8 +50,11 @@ function ChatColumn({ threadId }: { threadId?: string }) {
       router.push(`/chat/${result.threadId}`);
     },
   });
+  const toast = useToast();
   const ticket = useMutation({
     mutationFn: () => call(`/api/harness/threads/${threadId}/ticket`, { method: "POST", body: {} }),
+    onSuccess: () => toast.push("Sent to your school's admins."),
+    onError: () => toast.push("Couldn't send the report. Try again."),
   });
   const offline = useMutation({
     mutationFn: (model: "up" | "down") => call("/api/harness/health", { method: "PUT", body: { model } }),
@@ -83,7 +87,7 @@ function ChatColumn({ threadId }: { threadId?: string }) {
     <div className="flex h-[calc(100dvh-48px)] min-w-0 md:h-dvh">
       <section className="relative flex min-w-0 flex-1 flex-col">
         <header className="hidden h-[52px] shrink-0 items-center px-5 md:flex">
-          <p className="truncate text-[15px] text-ink">{thread.data?.thread.title ?? ""}</p>
+          <p className="truncate text-15 text-ink">{thread.data?.thread.title ?? ""}</p>
         </header>
 
         {empty ? (
@@ -103,7 +107,7 @@ function ChatColumn({ threadId }: { threadId?: string }) {
                 ) : thread.isLoading ? (
                   <ThreadSkeleton />
                 ) : thread.isError ? (
-                  <p className="py-10 text-center text-[14px] text-danger">This chat could not load. Refresh to try again.</p>
+                  <p className="py-10 text-center text-14 text-danger">This chat could not load. Refresh to try again.</p>
                 ) : (
                   <>
                     <ThreadBody
@@ -111,6 +115,7 @@ function ChatColumn({ threadId }: { threadId?: string }) {
                       onCite={openSource}
                       onTicket={() => ticket.mutate()}
                       ticketDone={ticket.isSuccess}
+                      ticketPending={ticket.isPending}
                     />
                     {ask.isPending ? <PendingTurn text={ask.variables ?? ""} /> : null}
                   </>
@@ -133,7 +138,7 @@ function ChatColumn({ threadId }: { threadId?: string }) {
 
 function OfflineNote({ onRestore }: { onRestore: () => void }) {
   return (
-    <p className="mx-auto mb-3 flex w-fit items-center gap-2 rounded-full bg-soft px-3 py-1.5 text-[13px] text-secondary" role="status">
+    <p className="mx-auto mb-3 flex w-fit items-center gap-2 rounded-full bg-soft px-3 py-1.5 text-13 text-secondary" role="status">
       <Warning size={14} className="text-warning" weight="fill" />
       Search only, model offline
       <button className="font-medium text-ink underline underline-offset-2" type="button" onClick={onRestore}>
@@ -188,7 +193,7 @@ function Composer({
       }}
     >
       {attached ? (
-        <div className="mb-2 ml-1.5 inline-flex items-center gap-2 rounded-xl border border-line py-1.5 pl-2.5 pr-1.5 text-[13px]">
+        <div className="mb-2 ml-1.5 inline-flex items-center gap-2 rounded-xl border border-line py-1.5 pl-2.5 pr-1.5 text-13">
           <FileText size={16} className="text-secondary" />
           <span className="max-w-[240px] truncate">{attached}</span>
           <button className="inline-flex size-6 items-center justify-center rounded-md text-muted hover:bg-soft hover:text-ink" type="button" aria-label="Remove attachment" onClick={() => setAttached(null)}>
@@ -203,7 +208,7 @@ function Composer({
         id="composer"
         autoFocus={autoFocus}
         rows={1}
-        className="block max-h-52 min-h-7 w-full resize-none bg-transparent px-1.5 text-[16px] leading-7 [field-sizing:content] focus-visible:outline-none"
+        className="block max-h-52 min-h-7 w-full resize-none bg-transparent px-1.5 text-16 leading-7 [field-sizing:content] focus-visible:outline-none"
         placeholder="Ask about a page in the library"
         value={text}
         onChange={(event) => setText(event.target.value)}
@@ -225,7 +230,7 @@ function Composer({
         </button>
         <div ref={menuRef} className="relative ml-1">
           <button
-            className="inline-flex h-8 items-center gap-1 rounded-lg px-1.5 text-[13px] text-secondary hover:bg-soft hover:text-ink"
+            className="inline-flex h-8 items-center gap-1 rounded-lg px-1.5 text-13 text-secondary hover:bg-soft hover:text-ink"
             type="button"
             aria-haspopup="menu"
             aria-expanded={modelOpen}
@@ -269,7 +274,7 @@ function Composer({
           <ArrowUp size={18} weight="bold" />
         </button>
       </div>
-      {error ? <p className="px-1.5 pt-1 text-[13px] text-danger">{error}</p> : null}
+      {error ? <p className="px-1.5 pt-1 text-13 text-danger">{error}</p> : null}
     </form>
   );
 }
@@ -278,8 +283,8 @@ function ModelOption({ title, body, selected, onSelect }: { title: string; body:
   return (
     <button className="flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-soft" type="button" role="menuitemradio" aria-checked={selected} onClick={onSelect}>
       <span className="min-w-0 flex-1">
-        <span className="block text-[14px]">{title}</span>
-        <span className="block text-[12px] text-muted">{body}</span>
+        <span className="block text-14">{title}</span>
+        <span className="block text-12 text-muted">{body}</span>
       </span>
       {selected ? <Check size={16} className="mt-0.5" /> : null}
     </button>
@@ -290,9 +295,9 @@ function PendingTurn({ text }: { text: string }) {
   return (
     <div className="space-y-6 pt-6">
       <div className="flex justify-end">
-        <p className="max-w-[78%] whitespace-pre-wrap rounded-[22px] bg-bubble px-4 py-2.5 text-[15px] leading-6">{text}</p>
+        <p className="max-w-[78%] whitespace-pre-wrap rounded-[22px] bg-bubble px-4 py-2.5 text-15 leading-6">{text}</p>
       </div>
-      <p className="animate-pulse text-[15px] text-muted" role="status">
+      <p className="animate-pulse text-15 text-muted" role="status">
         Searching the library
       </p>
     </div>
@@ -317,11 +322,13 @@ function ThreadBody({
   onCite,
   onTicket,
   ticketDone,
+  ticketPending,
 }: {
   messages: ChatMessage[];
   onCite: (citation: Citation) => void;
   onTicket: () => void;
   ticketDone: boolean;
+  ticketPending: boolean;
 }) {
   const [seen] = useState(() => new Set(messages.map((message) => message.id)));
   const reduceMotion = useReducedMotion();
@@ -343,11 +350,11 @@ function ThreadBody({
             };
         return message.role === "user" ? (
           <motion.article key={message.id} className="flex justify-end" {...entrance}>
-            <p className="max-w-[78%] whitespace-pre-wrap rounded-[22px] bg-bubble px-4 py-2.5 text-[15px] leading-6">{message.content}</p>
+            <p className="max-w-[78%] whitespace-pre-wrap rounded-[22px] bg-bubble px-4 py-2.5 text-15 leading-6">{message.content}</p>
           </motion.article>
         ) : (
           <motion.div key={message.id} {...entrance}>
-            <AssistantTurn message={message} onCite={onCite} onTicket={onTicket} ticketDone={ticketDone} />
+            <AssistantTurn message={message} onCite={onCite} onTicket={onTicket} ticketDone={ticketDone} ticketPending={ticketPending} />
           </motion.div>
         );
       })}
@@ -360,11 +367,13 @@ function AssistantTurn({
   onCite,
   onTicket,
   ticketDone,
+  ticketPending,
 }: {
   message: ChatMessage;
   onCite: (citation: Citation) => void;
   onTicket: () => void;
   ticketDone: boolean;
+  ticketPending: boolean;
 }) {
   const [copied, setCopied] = useState(false);
   const citations = message.citations ?? [];
@@ -374,12 +383,12 @@ function AssistantTurn({
   return (
     <article className="group">
       {flag ? (
-        <p className="mb-2 flex items-center gap-1.5 text-[13px] font-medium text-warning">
+        <p className="mb-2 flex items-center gap-1.5 text-13 font-medium text-warning">
           <Warning size={14} weight="fill" />
           {flag}
         </p>
       ) : null}
-      <p className="text-[16px] leading-7">
+      <p className="text-16 leading-7">
         {message.segments?.length
           ? message.segments.map((segment, index) => {
               const citation = segment.cite ? citations[segment.cite - 1] : undefined;
@@ -388,7 +397,7 @@ function AssistantTurn({
                   {segment.cite ? <mark className="rounded-sm bg-cite px-0.5 text-cite-ink">{segment.text}</mark> : segment.text}
                   {segment.cite && citation ? (
                     <button
-                      className="relative mx-0.5 inline-flex h-[20px] min-w-[20px] -translate-y-px items-center justify-center rounded-full bg-primary px-1.5 align-middle text-[11px] font-semibold text-primary-ink after:absolute after:-inset-3 hover:bg-primary-hover"
+                      className="relative mx-0.5 inline-flex h-[20px] min-w-[20px] -translate-y-px items-center justify-center rounded-full bg-primary px-1.5 align-middle text-11 font-semibold text-primary-ink after:absolute after:-inset-3 hover:bg-primary-hover"
                       type="button"
                       aria-label={`Source ${segment.cite}, ${citation.title}, page ${citation.page}`}
                       onClick={() => onCite(citation)}
@@ -404,7 +413,7 @@ function AssistantTurn({
       {citations
         .filter((citation) => citation.status === "superseded" && citation.note)
         .map((citation) => (
-          <p key={citation.id} className="mt-2 text-[14px] text-secondary">
+          <p key={citation.id} className="mt-2 text-14 text-secondary">
             {citation.note}
           </p>
         ))}
@@ -438,9 +447,9 @@ function AssistantTurn({
         </button>
         {message.kind === "decline" || message.kind === "search" ? (
           <button
-            className="inline-flex h-8 items-center rounded-full border border-line px-3 text-[13px] hover:bg-soft disabled:text-muted"
+            className="inline-flex h-8 items-center rounded-full border border-line px-3 text-13 hover:bg-soft disabled:text-muted"
             type="button"
-            disabled={ticketDone}
+            disabled={ticketDone || ticketPending}
             onClick={onTicket}
           >
             {ticketDone ? "Reported to the registrar" : "Report missing document"}
@@ -497,17 +506,17 @@ function SourceRail({ citation, onClose }: { citation: Citation; onClose: () => 
       }}
     >
       <div className="flex h-[52px] shrink-0 items-center justify-between pl-5 pr-2">
-        <h2 className="text-[15px] font-medium">Sources</h2>
+        <h2 className="text-15 font-medium">Sources</h2>
         <button ref={closeRef} className="inline-flex size-9 items-center justify-center rounded-lg text-secondary hover:bg-soft hover:text-ink" type="button" aria-label="Close sources" onClick={onClose}>
           <X size={18} />
         </button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-6">
-        <p className="text-[15px] font-medium">{citation.title}</p>
-        <p className="mt-0.5 text-[13px] text-muted">Page {citation.page}</p>
-        {citation.note ? <p className="mt-3 text-[14px] leading-6 text-secondary">{citation.note}</p> : null}
-        <article className="relative mt-5 min-h-[480px] rounded-lg bg-white px-7 py-8 text-[13px] leading-6 text-[#26251e] shadow-[0_1px_2px_rgb(38_37_30/8%),0_8px_24px_-12px_rgb(38_37_30/25%)] ring-1 ring-black/5">
-          <p className="text-[11px] font-medium text-[#67665f]">Page {citation.page}</p>
+        <p className="text-15 font-medium">{citation.title}</p>
+        <p className="mt-0.5 text-13 text-muted">Page {citation.page}</p>
+        {citation.note ? <p className="mt-3 text-14 leading-6 text-secondary">{citation.note}</p> : null}
+        <article className="relative mt-5 min-h-[480px] rounded-lg bg-white px-7 py-8 text-13 leading-6 text-[#26251e] shadow-[0_1px_2px_rgb(38_37_30/8%),0_8px_24px_-12px_rgb(38_37_30/25%)] ring-1 ring-black/5">
+          <p className="text-11 font-medium text-[#67665f]">Page {citation.page}</p>
           <p className="mt-6 font-medium">{citation.title}</p>
           <div className="mt-4 space-y-2" aria-hidden>
             <div className="h-2 w-full rounded bg-black/[0.06]" />

@@ -18,6 +18,14 @@ Light is the default. Dark is a class on `html`.
 
 The palette is Cursor's, read from cursor.com on 2026-11-09. Light uses `#f7f7f4` canvas, `#f2f1ed` chrome, and `#26251e` ink. Dark uses `#1b1913` canvas, `#14120b` chrome, and `#edecec` ink. Primary buttons are ink, not navy. Citation yellow is the only accent, and it marks sources only. The text selection is not yellow, so yellow always means a source.
 
+Color roles (2026-11-29, v2 Phase 0, capstone `docs/ui-redesign-plan.md` D4). Ink is for buttons, selected states and the focus ring. Yellow is for citations only. The school color (`data-school`, opt-in in Settings) is for identity. The `--chart-*` palette is used only inside charts. The gold `--accent` added on 2026-11-28 is gone, along with the unused `--gold` and `--navy`.
+
+The chart palette is Paul Tol Muted, which is color-blind safe. Colors are chosen by meaning, not by order: `chart-7` rose means needs a person or bad, `chart-6` sand means quick check, `chart-3` teal means good, and `chart-1` indigo is a plain count. Teal is darkened one step to `#41a392` so that a teal line with no label still passes 3:1. Sand and cyan stay light because they only fill segments that also carry a number and a legend.
+
+Sizes come from tokens: `text-9` to `text-22` match the pixel sizes the app already used, and `text-xs` to `text-2xl` are the scale. ESLint bans arbitrary `text-[Npx]`. `scripts/codemod-text-sizes.mjs` did the switch with no visual change.
+
+v2 upgrades this look and does not replace it. `e2e/visual-lock.spec.ts` screenshots the sidebar and header for each role, plus the Space board. A change to those fails the test until a commit names it and updates the baseline.
+
 The chat layout is ChatGPT's, read from chatgpt.com the same day. That means a 260px sidebar that holds the chat history, a centered heading on an empty chat, and a pill composer with a 26px radius. User turns are right-aligned bubbles and assistant turns have no box. The model name sits in the composer as muted text with a chevron, the way Cursor shows it.
 
 `node scripts/loop-shots.mjs` captures every role at 1440 and 390 in both themes into `docs/screens/loop/`, which git ignores. `node scripts/contrast.mjs` reads the tokens from `globals.css`, so it cannot drift from the real palette.

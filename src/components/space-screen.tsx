@@ -79,7 +79,7 @@ function Workspace({ documents }: { documents: LibraryDocument[] }) {
           {(["agent", "canvas", "inspector"] as const).map((pane) => (
             <button
               key={pane}
-              className={cn("h-11 flex-1 rounded-md text-[13px] capitalize", mobilePane === pane ? "bg-soft font-medium text-ink" : "text-secondary")}
+              className={cn("h-11 flex-1 rounded-md text-13 capitalize", mobilePane === pane ? "bg-soft font-medium text-ink" : "text-secondary")}
               type="button"
               aria-pressed={mobilePane === pane}
               onClick={() => setMobilePane(pane)}

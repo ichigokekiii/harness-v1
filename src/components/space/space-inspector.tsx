@@ -8,7 +8,7 @@ import { cn } from "@/lib/cn";
 import type { Shape } from "@/lib/domain";
 
 const inspectorField =
-  "h-8 w-full min-w-0 rounded-md border border-transparent bg-soft px-2 text-[13px] text-ink hover:border-line focus:border-ink/30 focus-visible:outline-none";
+  "h-8 w-full min-w-0 rounded-md border border-transparent bg-soft px-2 text-13 text-ink hover:border-line focus:border-ink/30 focus-visible:outline-none";
 
 /** Figma-style right rail: layout first, then the fields the selected kind actually has. */
 export function SpaceInspector({ hidden, onRevise }: { hidden: boolean; onRevise: () => void }) {
@@ -21,12 +21,12 @@ export function SpaceInspector({ hidden, onRevise }: { hidden: boolean; onRevise
 
   return (
     <aside className={cn("min-w-0 overflow-y-auto overflow-x-hidden border-l border-line bg-sidebar", hidden && "hidden")} aria-label="Inspector">
-      <h2 className="px-4 pb-1 pt-4 text-[13px] font-medium">Inspector</h2>
+      <h2 className="px-4 pb-1 pt-4 text-13 font-medium">Inspector</h2>
       {selected ? (
-        <div className="text-[12px] text-muted">
-          <p className="flex items-baseline gap-2 px-4 pt-3 text-[13px] font-medium text-ink">
+        <div className="text-12 text-muted">
+          <p className="flex items-baseline gap-2 px-4 pt-3 text-13 font-medium text-ink">
             <span className="min-w-0 truncate">{layerName(selected)}</span>
-            <span className="shrink-0 text-[12px] font-normal text-muted">{kindName(selected)}</span>
+            <span className="shrink-0 text-12 font-normal text-muted">{kindName(selected)}</span>
           </p>
           <InspectorGroup title="Layout">
             <div className="grid grid-cols-2 gap-2">
@@ -71,7 +71,7 @@ export function SpaceInspector({ hidden, onRevise }: { hidden: boolean; onRevise
           ) : null}
           {selected.image && !selected.text ? (
             <InspectorGroup title="Picture">
-              <label className="inline-flex h-8 cursor-pointer items-center rounded-lg border border-line bg-panel px-2.5 text-[13px] text-ink hover:bg-soft focus-within:border-ink/30">
+              <label className="inline-flex h-8 cursor-pointer items-center rounded-lg border border-line bg-panel px-2.5 text-13 text-ink hover:bg-soft focus-within:border-ink/30">
                 Replace picture
                 <input
                   className="sr-only"
@@ -109,16 +109,16 @@ export function SpaceInspector({ hidden, onRevise }: { hidden: boolean; onRevise
           </InspectorGroup>
           {selected.kind === "text" || selected.kind === "frame" ? (
             <div className="p-4">
-              <button className="h-11 w-full rounded-lg border border-line bg-panel text-[13px] text-ink hover:bg-soft sm:h-8" type="button" onClick={onRevise}>
+              <button className="h-11 w-full rounded-lg border border-line bg-panel text-13 text-ink hover:bg-soft sm:h-8" type="button" onClick={onRevise}>
                 Revise this section
               </button>
             </div>
           ) : null}
         </div>
       ) : (
-        <div className="px-4 pt-2 text-[13px] text-muted">
+        <div className="px-4 pt-2 text-13 text-muted">
           <p>Select an object on the canvas to edit it.</p>
-          <p className="mt-3 text-[12px]">
+          <p className="mt-3 text-12">
             {board.shapes.filter((shape) => !shape.parentId).length} objects, <span className="capitalize">{board.mode}</span>. Arrow keys nudge, Shift+arrow nudges 10px, Delete removes, Escape deselects.
           </p>
         </div>
@@ -138,11 +138,11 @@ function NumberField({ label, name, value, step = 1, onValue }: { label: React.R
   const dirty = useRef(false);
   return (
     <label className="flex min-w-0 items-center gap-1.5 rounded-md bg-soft pl-2 focus-within:ring-1 focus-within:ring-ink/30">
-      <span className="flex w-3 shrink-0 justify-center text-[12px] text-muted" aria-hidden>
+      <span className="flex w-3 shrink-0 justify-center text-12 text-muted" aria-hidden>
         {label}
       </span>
       <input
-        className="h-8 w-full min-w-0 bg-transparent pr-2 text-[13px] tabular-nums text-ink focus-visible:outline-none"
+        className="h-8 w-full min-w-0 bg-transparent pr-2 text-13 tabular-nums text-ink focus-visible:outline-none"
         type="number"
         inputMode="decimal"
         step={step}
@@ -188,7 +188,7 @@ function TextField({ shape }: { shape: Shape }) {
 function InspectorGroup({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section className="border-b border-line px-4 py-3">
-      <h3 className="mb-2 text-[12px] font-medium text-ink">{title}</h3>
+      <h3 className="mb-2 text-12 font-medium text-ink">{title}</h3>
       {children}
     </section>
   );
@@ -200,7 +200,7 @@ function ColorField({ label, value, onChange }: { label: string; value: string; 
       <span className="w-16 shrink-0">{label}</span>
       <span className={cn(inspectorField, "flex items-center gap-2")}>
         <input className="size-5 shrink-0 cursor-pointer rounded border-0 bg-transparent p-0" type="color" aria-label={label} value={value} onChange={(event) => onChange(event.target.value)} />
-        <span className="font-mono text-[12px] uppercase">{value.replace("#", "")}</span>
+        <span className="font-mono text-12 uppercase">{value.replace("#", "")}</span>
       </span>
     </label>
   );

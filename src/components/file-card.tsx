@@ -37,8 +37,8 @@ export function FileCard({
           {slide && image ? (
             <div className="grid h-full grid-cols-[1.15fr_0.85fr] bg-[#26251e] text-white">
               <div className="flex flex-col justify-center px-3">
-                <p className="text-[9px] text-white/70">{slide.kicker}</p>
-                <p className="mt-1 text-[14px] font-semibold leading-4">{slide.title}</p>
+                <p className="text-9 text-white/70">{slide.kicker}</p>
+                <p className="mt-1 text-14 font-semibold leading-4">{slide.title}</p>
               </div>
               <div className="h-full w-full bg-cover bg-center" style={{ backgroundImage: `url(${image})` }} aria-hidden />
             </div>
@@ -50,7 +50,7 @@ export function FileCard({
             />
           ) : (
             <>
-              <p className={cn("line-clamp-3 font-medium leading-4", compact ? "text-[10px]" : "text-[11px]")}>{preview}</p>
+              <p className={cn("line-clamp-3 font-medium leading-4", compact ? "text-10" : "text-11")}>{preview}</p>
               {compact ? null : (
                 <div className="mt-2 space-y-1.5" aria-hidden>
                   <div className="h-1 w-full rounded-full bg-black/10" />
@@ -62,8 +62,8 @@ export function FileCard({
           )}
         </div>
       </div>
-      <p className={cn("truncate px-0.5 font-medium", compact ? "mt-1.5 text-[12px]" : "mt-2 text-[13px]")}>{title}</p>
-      {detail ? <p className="truncate px-0.5 text-[12px] text-muted">{detail}</p> : null}
+      <p className={cn("truncate px-0.5 font-medium", compact ? "mt-1.5 text-12" : "mt-2 text-13")}>{title}</p>
+      {detail ? <p className="truncate px-0.5 text-12 text-muted">{detail}</p> : null}
     </div>
   );
 }

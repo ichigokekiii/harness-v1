@@ -16,7 +16,7 @@ export function LayerTree({ shapes, selectedId, onSelect }: { shapes: Shape[]; s
           type="button"
           aria-label={`Layer ${name}`}
           aria-pressed={shape.id === selectedId}
-          className={cn("flex h-8 w-full min-w-0 items-center gap-2 rounded-md pr-2 text-left text-[13px] text-ink hover:bg-soft/70", shape.id === selectedId && "bg-soft")}
+          className={cn("flex h-8 w-full min-w-0 items-center gap-2 rounded-md pr-2 text-left text-13 text-ink hover:bg-soft/70", shape.id === selectedId && "bg-soft")}
           style={{ paddingLeft: 8 + depth * 12 }}
           onClick={() => onSelect(shape.id)}
         >

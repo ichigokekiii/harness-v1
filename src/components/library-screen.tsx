@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { call } from "@/api/client";
 import { FileCard, lessonCover } from "@/components/file-card";
+import { useToast } from "@/components/providers";
 import { Panel, Shell, StateMessage, useMe } from "@/components/shell";
 import type { Board, LibraryDocument } from "@/lib/domain";
 
@@ -45,20 +46,27 @@ export function LibraryScreen() {
     queryKey: ["library", scope],
     queryFn: () => call<{ documents: LibraryDocument[] }>(`/api/harness/library?scope=${scope}`),
   });
+  const toast = useToast();
+  const titleOf = (id: string) => query.data?.documents.find((doc) => doc.id === id)?.title ?? "the document";
   const upload = useMutation({
     mutationFn: (file: File) => call<{ message: string }>("/api/harness/library/upload", { method: "POST", body: { name: file.name, mime: file.type } }),
-    onSuccess: async () => {
+    onSuccess: async (_result, file) => {
+      toast.push(`Uploaded ${file.name} to My folder.`);
       await client.invalidateQueries({ queryKey: ["library"] });
     },
   });
   const share = useMutation({
     mutationFn: (id: string) => call(`/api/harness/library/${id}/share`, { method: "POST", body: {} }),
-    onSuccess: async () => {
+    onSuccess: async (_result, id) => {
+      toast.push(`Shared ${titleOf(id)}. It is waiting for review.`);
       await client.invalidateQueries({ queryKey: ["library"] });
     },
+    onError: () => toast.push("Couldn't share. Try again."),
   });
   const retire = useMutation({
     mutationFn: (id: string) => call(`/api/harness/library/${id}/retire`, { method: "POST", body: {} }),
+    onSuccess: (_result, id) => toast.push(`Asked your admins to retire ${titleOf(id)}.`),
+    onError: () => toast.push("Couldn't send the request. Try again."),
   });
   const docs = query.data?.documents ?? [];
   return (
@@ -73,6 +81,7 @@ export function LibraryScreen() {
               className="sr-only"
               aria-label="Upload"
               type="file"
+              disabled={upload.isPending}
               onChange={(event) => {
                 const file = event.target.files?.[0];
                 if (file) upload.mutate(file);
@@ -119,18 +128,18 @@ export function LibraryScreen() {
               />
               <div className="mt-2 flex flex-wrap items-center gap-2 px-0.5">
                 {doc.scope === "personal" && doc.shareStatus !== "pending" && doc.shareStatus !== "approved" ? (
-                  <button className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[13px] text-secondary hover:bg-soft hover:text-ink" type="button" onClick={() => share.mutate(doc.id)}>
+                  <button className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-13 text-secondary hover:bg-soft hover:text-ink disabled:opacity-60" type="button" disabled={share.isPending} onClick={() => share.mutate(doc.id)}>
                     <ShareNetwork size={15} />
                     Share to institution library
                   </button>
                 ) : null}
                 {doc.scope === "institution" && doc.status === "approved" ? (
-                  <button className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[13px] text-secondary hover:bg-soft hover:text-ink" type="button" onClick={() => retire.mutate(doc.id)}>
+                  <button className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-13 text-secondary hover:bg-soft hover:text-ink disabled:opacity-60" type="button" disabled={retire.isPending} onClick={() => retire.mutate(doc.id)}>
                     <Archive size={15} />
                     Request retirement
                   </button>
                 ) : null}
-                <details className="text-[12px] text-secondary">
+                <details className="text-12 text-secondary">
                   <summary className="cursor-pointer rounded-lg px-2 py-1 hover:bg-soft">Version history</summary>
                   <ul className="mt-1 space-y-1 px-2">
                     {doc.versions.map((version) => (
@@ -147,12 +156,12 @@ export function LibraryScreen() {
         {boards.data?.boards.length ? (
           <section className="mt-8" aria-labelledby="library-boards">
             <h2 id="library-boards" className="mb-2 text-sm font-medium">Boards</h2>
-            <p className="mb-3 text-[13px] text-secondary">Your Space boards. They are drafts, not library documents.</p>
+            <p className="mb-3 text-13 text-secondary">Your Space boards. They are drafts, not library documents.</p>
             <ul className="flex flex-wrap gap-2">
               {boards.data.boards.map((board) => (
                 <li key={board.id}>
                   <Link
-                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-panel px-3 text-[13px] hover:bg-soft"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-panel px-3 text-13 hover:bg-soft"
                     href={`/space/${board.id}`}
                   >
                     <SquaresFour size={15} aria-hidden />

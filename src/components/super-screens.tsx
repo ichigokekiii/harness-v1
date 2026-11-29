@@ -6,6 +6,7 @@ import Link from "next/link";
 import { call } from "@/api/client";
 import { AuditLine, AuditScreen } from "@/components/admin-screens";
 import { countPerDay, formatCount, RankedBars, Sparkline, StatusPill } from "@/components/charts";
+import { useToast } from "@/components/providers";
 import { Panel, Shell, StateMessage } from "@/components/shell";
 import type { AuditEvent, Health, PublicAccount } from "@/lib/domain";
 
@@ -16,7 +17,7 @@ const services = [
 ] as const;
 
 function SimulatedNote() {
-  return <p className="text-[12px] text-muted">Simulated. Nothing pings the real services yet.</p>;
+  return <p className="text-12 text-muted">Simulated. Nothing pings the real services yet.</p>;
 }
 
 function StatRow({ stats }: { stats: { label: string; value: number }[] }) {
@@ -24,8 +25,8 @@ function StatRow({ stats }: { stats: { label: string; value: number }[] }) {
     <dl className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">
       {stats.map((stat) => (
         <div key={stat.label} className="min-w-0">
-          <dt className="text-[12px] text-muted">{stat.label}</dt>
-          <dd className="mt-0.5 text-[18px] font-medium tabular-nums text-ink">{formatCount(stat.value)}</dd>
+          <dt className="text-12 text-muted">{stat.label}</dt>
+          <dd className="mt-0.5 text-18 font-medium tabular-nums text-ink">{formatCount(stat.value)}</dd>
         </div>
       ))}
     </dl>
@@ -54,7 +55,7 @@ export function OverviewScreen() {
   return (
     <Shell>
       <Panel title="Overview">
-        {query.isLoading ? <p className="text-[14px] text-muted" role="status">Loading the overview</p> : null}
+        {query.isLoading ? <p className="text-14 text-muted" role="status">Loading the overview</p> : null}
         {data ? (
           <div className="space-y-8">
             <section className="rounded-panel bg-panel p-6 shadow-resting">
@@ -67,7 +68,7 @@ export function OverviewScreen() {
                   { label: "Slides", value: data.institutionDocs },
                 ]}
               />
-              <Link className="mt-5 inline-flex text-[14px] font-medium text-ink underline underline-offset-4" href="/super-admin/accounts">
+              <Link className="mt-5 inline-flex text-14 font-medium text-ink underline underline-offset-4" href="/super-admin/accounts">
                 Review accounts
               </Link>
             </section>
@@ -78,7 +79,7 @@ export function OverviewScreen() {
               </div>
               <ul className="divide-y divide-line">
                 {services.map(([key, label]) => (
-                  <li key={key} className="flex items-center justify-between gap-3 py-2.5 text-[14px]">
+                  <li key={key} className="flex items-center justify-between gap-3 py-2.5 text-14">
                     <span>{label}</span>
                     <StatusPill state={data.health[key]} label={label} />
                   </li>
@@ -89,7 +90,7 @@ export function OverviewScreen() {
               <section className="rounded-panel bg-panel p-6 shadow-resting">
                 <div className="mb-5 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                   <h2 className="text-lg font-semibold">Words people asked</h2>
-                  <p className="text-[12px] text-muted">Sample counts</p>
+                  <p className="text-12 text-muted">Sample counts</p>
                 </div>
                 <RankedBars
                   label="Words people asked, sample counts"
@@ -122,27 +123,34 @@ export function AccountsScreen() {
     queryKey: ["accounts"],
     queryFn: () => call<{ accounts: PublicAccount[] }>("/api/harness/accounts"),
   });
+  const toast = useToast();
   const approve = useMutation({
     mutationFn: (id: string) => call(`/api/harness/accounts/${id}/approve`, { method: "POST", body: {} }),
-    onSuccess: () => void client.invalidateQueries({ queryKey: ["accounts"] }),
+    onSuccess: (_result, id) => {
+      const name = query.data?.accounts.find((account) => account.id === id)?.name;
+      toast.push(name ? `Approved ${name}'s account.` : "Approved the account.");
+      void client.invalidateQueries({ queryKey: ["accounts"] });
+    },
+    onError: () => toast.push("Couldn't approve. Try again."),
   });
   const accounts = query.data?.accounts ?? [];
   return (
     <Shell>
       <Panel title="Accounts">
-        {query.isLoading ? <p className="text-[14px] text-muted" role="status">Loading accounts</p> : null}
+        {query.isLoading ? <p className="text-14 text-muted" role="status">Loading accounts</p> : null}
         {!query.isLoading && accounts.length === 0 ? <StateMessage title="No one is waiting" body="New registrations show up here until you approve them." /> : null}
         {accounts.length > 0 ? (
           <ul className="divide-y divide-line overflow-hidden rounded-panel bg-panel shadow-resting">
             {accounts.map((account) => (
               <li key={account.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 transition-shadow hover:z-10 hover:rounded-lg hover:shadow-hover">
                 <div className="min-w-0">
-                  <p className="text-[14px] font-medium">{account.name}</p>
-                  <p className="mt-0.5 text-[12px] text-muted">{account.username} · {account.email}</p>
+                  <p className="text-14 font-medium">{account.name}</p>
+                  <p className="mt-0.5 text-12 text-muted">{account.username} · {account.email}</p>
                 </div>
                 <button
-                  className="inline-flex h-8 items-center gap-1.5 rounded-full bg-primary px-3 text-[13px] font-medium text-primary-ink"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full bg-primary px-3 text-13 font-medium text-primary-ink disabled:opacity-60"
                   type="button"
+                  disabled={approve.isPending}
                   onClick={() => approve.mutate(account.id)}
                 >
                   <Check size={15} />
@@ -174,15 +182,15 @@ export function InstitutionsScreen() {
   return (
     <Shell>
       <Panel title="Institutions">
-        {query.isLoading ? <p className="text-[14px] text-muted" role="status">Loading schools</p> : null}
-        {schools.length === 0 && !query.isLoading ? <p className="text-[14px] text-muted">No schools yet.</p> : null}
+        {query.isLoading ? <p className="text-14 text-muted" role="status">Loading schools</p> : null}
+        {schools.length === 0 && !query.isLoading ? <p className="text-14 text-muted">No schools yet.</p> : null}
         {schools.length > 1 ? (
           <section className="mb-6 rounded-panel bg-panel p-6 shadow-resting">
             <h2 className="mb-5 text-lg font-semibold">Side by side</h2>
             <div className="grid gap-6">
               {metrics.map(([key, title]) => (
                 <div key={key} className="min-w-0">
-                  <h3 className="mb-2 text-[12px] text-muted">{title}</h3>
+                  <h3 className="mb-2 text-12 text-muted">{title}</h3>
                   <RankedBars label={`${title} by school`} rows={schools.map((school) => ({ label: school.name, value: school[key] }))} />
                 </div>
               ))}
@@ -193,9 +201,9 @@ export function InstitutionsScreen() {
           <ul className="divide-y divide-line rounded-panel bg-panel shadow-resting">
             {query.data?.institutions.map((institution) => (
               <li key={institution.id} className="px-4 py-4">
-                <p className="text-[14px] font-medium">{institution.name}</p>
-                <p className="mt-0.5 text-[12px] text-muted">{institution.city}</p>
-                <p className="mt-2 text-[14px] tabular-nums text-secondary">
+                <p className="text-14 font-medium">{institution.name}</p>
+                <p className="mt-0.5 text-12 text-muted">{institution.city}</p>
+                <p className="mt-2 text-14 tabular-nums text-secondary">
                   {formatCount(institution.people)} people · {formatCount(institution.documents)} documents · {formatCount(institution.queue)} waiting
                 </p>
               </li>
@@ -214,9 +222,17 @@ export function SuperAuditScreen() {
 export function HealthScreen() {
   const client = useQueryClient();
   const query = useQuery({ queryKey: ["health"], queryFn: () => call<{ health: Health }>("/api/harness/health") });
+  const toast = useToast();
   const update = useMutation({
     mutationFn: (health: Partial<Health>) => call("/api/harness/health", { method: "PUT", body: health }),
-    onSuccess: () => void client.invalidateQueries({ queryKey: ["health"] }),
+    onSuccess: (_result, health) => {
+      const names = { model: "the model", ocr: "OCR", index: "the index" } as const;
+      for (const [key, state] of Object.entries(health) as [keyof typeof names, string][]) {
+        toast.push(`Marked ${names[key]} as ${state === "up" ? "running" : "down"}.`);
+      }
+      void client.invalidateQueries({ queryKey: ["health"] });
+    },
+    onError: () => toast.push("Couldn't update health. Try again."),
   });
   const health = query.data?.health;
   return (
@@ -230,12 +246,13 @@ export function HealthScreen() {
             {services.map(([key, label]) => (
               <li key={key} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
                 <div className="flex items-center gap-3">
-                  <p className="text-[14px] font-medium">{label}</p>
+                  <p className="text-14 font-medium">{label}</p>
                   <StatusPill state={health[key]} label={label} />
                 </div>
                 <button
-                  className="h-8 rounded-lg px-3 text-[13px] text-secondary hover:bg-soft hover:text-ink"
+                  className="h-8 rounded-lg px-3 text-13 text-secondary hover:bg-soft hover:text-ink disabled:opacity-60"
                   type="button"
+                  disabled={update.isPending}
                   onClick={() => update.mutate({ [key]: health[key] === "up" ? "down" : "up" })}
                 >
                   Mark {health[key] === "up" ? "down" : "running"}
@@ -244,7 +261,7 @@ export function HealthScreen() {
             ))}
           </ul>
         ) : (
-          <p className="text-[14px] text-muted" role="status">Loading health</p>
+          <p className="text-14 text-muted" role="status">Loading health</p>
         )}
       </Panel>
     </Shell>
