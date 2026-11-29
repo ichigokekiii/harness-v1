@@ -11,7 +11,7 @@ import type { EvalAttempt, EvalTask } from "@/lib/domain";
 
 function outcomeDetail(attempt: EvalAttempt | undefined, live: boolean, elapsed: number) {
   if (live) return `Running, ${elapsed}s`;
-  if (!attempt || attempt.outcome === "pending") return "Pending";
+  if (!attempt || attempt.outcome === "pending") return "Not run yet";
   if (attempt.outcome === "success") return attempt.score === null ? "Success" : `Success, score ${attempt.score}`;
   if (attempt.outcome === "skip") return "Skipped, no score";
   return "Timed out, no score";
@@ -41,11 +41,11 @@ export function EvalScreen() {
   });
   function finish(taskId: string, outcome: "success" | "skip" | "timeout", at: number) {
     const ms = outcome === "success" && started ? Math.round(at - started) : null;
-    const next = attempts.map((attempt) =>
-      attempt.taskId === taskId
-        ? { ...attempt, outcome, ms, score: outcome === "success" ? 1 : null, participantId: participant }
-        : attempt,
-    );
+    const result = { taskId, outcome, ms, score: outcome === "success" ? 1 : null, participantId: participant };
+    const existing = attempts.some((attempt) => attempt.taskId === taskId);
+    const next = existing
+      ? attempts.map((attempt) => (attempt.taskId === taskId ? { ...attempt, ...result } : attempt))
+      : [...attempts, { ...result, notes: "" }];
     setDraft(next);
     setRunning(null);
     save.mutate(next);
@@ -55,7 +55,7 @@ export function EvalScreen() {
   return (
     <Shell>
       <Panel
-        title="Eval"
+        title="Study tasks"
         action={
           <Link className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line px-3 text-sm" href="/api/harness/eval/export">
             <DownloadSimple size={16} />

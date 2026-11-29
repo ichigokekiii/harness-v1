@@ -1,6 +1,7 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
+import { motion, useReducedMotion } from "motion/react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
@@ -25,6 +26,7 @@ export function LoginScreen() {
   const failed = params.get("error") === "google";
   const [error, setError] = useState<string | null>(failed ? "Google sign-in is not set up on this server." : null);
   const form = useForm<FormValues>({ resolver: zodResolver(schema), defaultValues: { username: "", password: "" } });
+  const reduceMotion = useReducedMotion();
 
   async function onSubmit(values: FormValues) {
     setError(null);
@@ -43,10 +45,17 @@ export function LoginScreen() {
         <Mark />
       </header>
       <section className="flex flex-1 items-center justify-center px-5 pb-24">
-        <div className="w-full max-w-[400px]" data-mp-def="login-form" data-mp-id="login-form">
-          <h1 className="text-[22px] font-medium leading-7 tracking-[-0.02em]">
+        <motion.div
+          className="w-full max-w-[400px] rounded-panel border border-line bg-panel p-7 shadow-resting"
+          data-mp-def="login-form"
+          data-mp-id="login-form"
+          initial={reduceMotion ? false : { opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
+        >
+          <h1 className="text-2xl font-semibold leading-tight tracking-[-0.02em]">
             Sign in to Tabi
-            <span className="block text-muted">Your school library, on this machine.</span>
+            <span className="mt-1.5 block text-base font-normal text-muted">Your school library, on this machine.</span>
           </h1>
 
           <a
@@ -74,7 +83,7 @@ export function LoginScreen() {
                 </label>
                 {error ? <p className="text-[14px] text-danger" role="alert">{error}</p> : null}
                 <button
-                  className="h-10 w-full rounded-control bg-primary text-[15px] font-medium text-primary-ink transition-colors hover:bg-primary-hover disabled:opacity-60"
+                  className="h-10 w-full rounded-control bg-accent text-[15px] font-medium text-accent-ink shadow-resting transition-[background-color,box-shadow] duration-150 hover:bg-accent-hover hover:shadow-hover disabled:opacity-60"
                   type="submit"
                   disabled={form.formState.isSubmitting}
                 >
@@ -87,7 +96,7 @@ export function LoginScreen() {
                   </Link>
                 </p>
               </form>
-        </div>
+        </motion.div>
       </section>
     </main>
   );

@@ -11,7 +11,7 @@ import type {
   Session,
   Shape,
 } from "@/lib/domain";
-import { publicAccount } from "@/lib/domain";
+import { publicAccount, roleWords } from "@/lib/domain";
 import { readSessionToken, tokenFromCookieHeader } from "@/lib/session";
 import { addAudit, loadDb, resetDb, updateDb } from "@/server/db";
 
@@ -33,10 +33,10 @@ const reviewSchema = z.object({
   action: z.enum(["approve", "reject", "needs_transcription"]),
   ocrText: z.string(),
   metadata: z.object({
-    subject: z.string().min(1),
-    grade: z.string().min(1),
-    type: z.string().min(1),
-    department: z.string().min(1),
+    subject: z.string(),
+    grade: z.string(),
+    type: z.string(),
+    department: z.string(),
     visibility: z.enum(["department", "institution"]),
   }),
 });
@@ -106,7 +106,8 @@ function routeQuestion(text: string) {
     return "thread-ecosystems";
   }
   if (value.includes("lab hour") || value.includes("disagree")) return "thread-conflict";
-  if (value.includes("attendance") || value.includes("superseded")) return "thread-superseded";
+  // The attendance thread answers from the current 2025 memo and names the 2024 memo only as history.
+  if (value.includes("attendance") || value.includes("absence") || value.includes("superseded")) return "thread-superseded";
   return null;
 }
 
@@ -165,8 +166,10 @@ async function maybeLiveAnswer(session: Session, text: string): Promise<ChatMess
 }
 
 function visibleDocs(db: DB, session: Session) {
+  const institutionId = userOf(db, session)?.institutionId ?? "";
   return db.documents.filter((doc) => {
     if (doc.scope === "personal") return doc.ownerId === session.userId;
+    if (doc.institutionId !== institutionId) return false;
     return doc.status !== "rejected";
   });
 }
@@ -188,7 +191,7 @@ export async function loginLocal(username: string, password: string) {
     addAudit(next, {
       actor: account.name,
       action: "login",
-      detail: `Signed in as ${account.role}.`,
+      detail: `Signed in as ${roleWords(account.role)}.`,
       institutionId: account.institutionId,
     });
   });
@@ -493,7 +496,15 @@ export async function handle(method: string, parts: string[], request: Request) 
     const denied = deny(session, ["institution_admin"]);
     if (denied) return denied;
     if (!session) return fail("Sign in again.", 401);
-    if (method === "GET" && !parts[1]) return json({ items: db.queue });
+    if (method === "GET" && !parts[1]) {
+      // Approved and rejected items leave the queue. Their status lives on the document.
+      const institutionId = userOf(db, session)?.institutionId ?? "";
+      return json({
+        items: db.queue.filter(
+          (entry) => entry.institutionId === institutionId && (entry.status === "needs_review" || entry.status === "needs_transcription"),
+        ),
+      });
+    }
     if (method === "GET" && parts[1]) {
       const item = db.queue.find((entry) => entry.id === parts[1]);
       if (!item) return fail("Queue item not found.", 404);
@@ -581,7 +592,12 @@ export async function handle(method: string, parts: string[], request: Request) 
         addAudit(next, {
           actor: session.name,
           action: body.data.action,
-          detail: `${body.data.action} ${item.title}.`,
+          detail:
+            body.data.action === "approve"
+              ? `Approved ${item.title}.`
+              : body.data.action === "reject"
+                ? `Rejected ${item.title}.`
+                : `Sent ${item.title} back for transcription.`,
           institutionId: item.institutionId,
         });
       });
@@ -594,7 +610,13 @@ export async function handle(method: string, parts: string[], request: Request) 
     const denied = deny(session, ["institution_admin"]);
     if (denied) return denied;
     if (!session) return fail("Sign in again.", 401);
-    if (method === "GET") return json({ documents: db.documents });
+    if (method === "GET") {
+      // The admin list is the institution library. Private My folder files stay out until a share is approved.
+      const institutionId = userOf(db, session)?.institutionId ?? "";
+      return json({
+        documents: db.documents.filter((doc) => doc.scope === "institution" && doc.institutionId === institutionId),
+      });
+    }
     if (method === "POST" && parts[1]) {
       const body = z
         .object({
@@ -625,7 +647,15 @@ export async function handle(method: string, parts: string[], request: Request) 
     const denied = deny(session, ["institution_admin"]);
     if (denied) return denied;
     if (!session) return fail("Sign in again.", 401);
-    if (method === "GET") return json({ people: db.users.map(publicAccount) });
+    if (method === "GET") {
+      // Platform accounts never appear in a school directory.
+      const institutionId = userOf(db, session)?.institutionId ?? "";
+      return json({
+        people: db.users
+          .filter((user) => user.institutionId === institutionId && user.role !== "super_admin")
+          .map(publicAccount),
+      });
+    }
     if (method === "POST" && !parts[1]) {
       const body = inviteSchema.safeParse(await request.json().catch(() => ({})));
       if (!body.success) return fail(body.error.issues[0]?.message ?? "Check the person.", 400);
@@ -654,10 +684,22 @@ export async function handle(method: string, parts: string[], request: Request) 
     if (method === "POST" && parts[2] === "status") {
       const body = z.object({ status: z.enum(["active", "disabled"]) }).safeParse(await request.json().catch(() => ({})));
       if (!body.success) return fail("Choose a status.", 400);
+      const institutionId = userOf(db, session)?.institutionId ?? "";
+      const target = db.users.find((item) => item.id === parts[1]);
+      if (!target || target.institutionId !== institutionId) return fail("Person not found.", 404);
+      if (target.role === "super_admin") return fail("Platform accounts are managed by a super admin.", 403);
+      if (target.id === session.userId) return fail("You cannot change your own account here.", 403);
+      if (target.status === "pending") return fail("A super admin still needs to approve this account.", 409);
       updateDb((next) => {
-        const person = next.users.find((item) => item.id === parts[1]);
-        if (!person || person.status === "pending") return;
+        const person = next.users.find((item) => item.id === target.id);
+        if (!person) return;
         person.status = body.data.status;
+        addAudit(next, {
+          actor: session.name,
+          action: body.data.status === "active" ? "enable" : "disable",
+          detail: `${body.data.status === "active" ? "Turned on" : "Turned off"} ${person.name}.`,
+          institutionId: person.institutionId,
+        });
       });
       return json({ ok: true });
     }
@@ -667,12 +709,23 @@ export async function handle(method: string, parts: string[], request: Request) 
     const denied = deny(session, ["institution_admin"]);
     if (denied) return denied;
     if (!session) return fail("Sign in again.", 401);
-    if (method === "GET") return json({ tickets: db.tickets });
+    if (method === "GET") {
+      const institutionId = userOf(db, session)?.institutionId ?? "";
+      return json({ tickets: db.tickets.filter((ticket) => ticket.institutionId === institutionId) });
+    }
     if (method === "POST" && parts[2] === "resolve") {
-      const body = z.object({ action: z.enum(["approve", "dismiss"]) }).safeParse(await request.json().catch(() => ({})));
+      // approve: retirement tickets only. dismiss or close: any ticket.
+      const body = z.object({ action: z.enum(["approve", "dismiss", "close"]) }).safeParse(await request.json().catch(() => ({})));
       if (!body.success) return fail("Choose an action.", 400);
+      const institutionId = userOf(db, session)?.institutionId ?? "";
+      const found = db.tickets.find((item) => item.id === parts[1] && item.institutionId === institutionId);
+      if (!found) return fail("Ticket not found.", 404);
+      if (found.status === "done") return fail("That ticket is already closed.", 409);
+      if (body.data.action === "approve" && found.kind !== "retirement") {
+        return fail("Only a retirement request can be approved. Close a missing document ticket instead.", 400);
+      }
       updateDb((next) => {
-        const ticket = next.tickets.find((item) => item.id === parts[1]);
+        const ticket = next.tickets.find((item) => item.id === found.id);
         if (!ticket) return;
         ticket.status = "done";
         if (ticket.kind === "retirement" && ticket.documentId && body.data.action === "approve") {
@@ -680,8 +733,13 @@ export async function handle(method: string, parts: string[], request: Request) 
         }
         addAudit(next, {
           actor: session.name,
-          action: body.data.action === "approve" ? "retire" : "dismiss",
-          detail: `${body.data.action} ${ticket.title}.`,
+          action: body.data.action === "approve" ? "retire" : body.data.action,
+          detail:
+            body.data.action === "approve"
+              ? `Approved the ticket "${ticket.title}".`
+              : body.data.action === "close"
+                ? `Closed the ticket "${ticket.title}".`
+                : `Dismissed the ticket "${ticket.title}".`,
           institutionId: ticket.institutionId,
         });
       });
@@ -739,10 +797,8 @@ export async function handle(method: string, parts: string[], request: Request) 
           updatedAt: new Date().toISOString(),
           log: [
             { id: nid("log"), kind: "user", text: body.data.prompt, at: new Date().toISOString() },
-            { id: nid("log"), kind: "step", label: "Read source", state: "done" },
+            { id: nid("log"), kind: "step", label: "Load sample frames", state: "done" },
             { id: nid("log"), kind: "step", label: "Draft section", state: "done" },
-            { id: nid("log"), kind: "step", label: "Cite page", state: "done" },
-            { id: nid("log"), kind: "step", label: "Check gaps", state: "done" },
             { id: nid("log"), kind: "note", text: "Draft-AI, teacher edit required." },
           ],
           shapes: [

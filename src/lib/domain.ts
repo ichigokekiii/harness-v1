@@ -2,6 +2,24 @@ export const roles = ["faculty", "institution_admin", "super_admin"] as const;
 
 export type Role = (typeof roles)[number];
 
+export const roleLabels: Record<Role, string> = {
+  faculty: "Teacher",
+  institution_admin: "Institution admin",
+  super_admin: "Super admin",
+};
+
+export function roleLabel(role: Role | string | undefined) {
+  return role && role in roleLabels ? roleLabels[role as Role] : "Member";
+}
+
+/** Lowercase role words for running text, such as audit rows. */
+export function roleWords(role: Role | string | undefined) {
+  if (role === "faculty") return "faculty";
+  if (role === "institution_admin") return "institution admin";
+  if (role === "super_admin") return "super admin";
+  return "member";
+}
+
 export type Provider = "credentials" | "google" | "google-mock";
 
 export type Session = {
@@ -246,6 +264,7 @@ export type Activity = {
 };
 
 export type DB = {
+  seedVersion?: number;
   users: Account[];
   threads: Thread[];
   documents: LibraryDocument[];

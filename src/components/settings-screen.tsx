@@ -9,6 +9,8 @@ import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { call } from "@/api/client";
 import { Panel, Shell, useMe } from "@/components/shell";
+import { roleLabel } from "@/lib/domain";
+import { readSchoolColors, subscribeSchoolColors, writeSchoolColors } from "@/lib/school-colors";
 
 const schema = z.object({
   current: z.string().min(1, "Enter the current password."),
@@ -29,6 +31,8 @@ export function SettingsScreen() {
   });
   const dark = ready && resolvedTheme === "dark";
   const [themeSpin, setThemeSpin] = useState(false);
+  const schoolOn = useSyncExternalStore(subscribeSchoolColors, readSchoolColors, () => false);
+  const schoolId = me.data?.institutionId ?? null;
   return (
     <Shell>
       <Panel title="Settings">
@@ -36,7 +40,7 @@ export function SettingsScreen() {
           <h2 className="text-sm font-medium">Profile</h2>
           <p className="mt-2 text-sm">{me.data?.name}</p>
           <p className="text-sm text-secondary">{me.data?.username}</p>
-          <p className="text-xs text-muted">{me.data?.role}</p>
+          <p className="text-xs text-muted">{me.data ? roleLabel(me.data.role) : null}</p>
         </section>
         <section className="mt-4 max-w-lg rounded-panel border border-line bg-panel p-4">
           <h2 className="text-sm font-medium">Theme</h2>
@@ -46,6 +50,11 @@ export function SettingsScreen() {
             </span>
             {dark ? "Switch to light theme" : "Switch to dark theme"}
           </button>
+          {schoolId ? (
+            <button className="mt-3 inline-flex h-9 items-center gap-1.5 rounded-lg border border-line px-3 text-sm" type="button" onClick={() => writeSchoolColors(!schoolOn)}>
+              {schoolOn ? `Turn off ${me.data?.institutionName} colors` : `Use ${me.data?.institutionName} colors`}
+            </button>
+          ) : null}
         </section>
         <form
           className="mt-4 max-w-lg space-y-3 rounded-panel border border-line bg-panel p-4"

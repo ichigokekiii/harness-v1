@@ -24,7 +24,7 @@ export const navigation: Record<Role, NavItem[]> = {
     { href: "/forms", label: "Forms" },
   ],
   institution_admin: [
-    { href: "/admin/queue", label: "Queue" },
+    { href: "/admin/queue", label: "OCR review" },
     { href: "/admin/documents", label: "Documents" },
     { href: "/admin/people", label: "People" },
     { href: "/admin/tickets", label: "Tickets" },

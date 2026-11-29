@@ -32,8 +32,9 @@ import { Mark } from "@/components/mark";
 import { cn } from "@/lib/cn";
 import type { Role } from "@/lib/domain";
 import { navigation } from "@/lib/rbac";
+import { applySchoolColors, readSchoolColors, subscribeSchoolColors } from "@/lib/school-colors";
 
-type Me = { userId: string; role: Role; name: string; username: string };
+type Me = { userId: string; role: Role; name: string; username: string; institutionId: string | null; institutionName: string };
 type ThreadList = { threads: { id: string; title: string; updatedAt: string; preview: string }[] };
 type BoardList = { boards: { id: string; title: string }[] };
 
@@ -44,6 +45,7 @@ const icons: Record<string, React.ComponentType<{ size?: number; weight?: "regul
   Forms: ClipboardText,
   Eval: Timer,
   Queue: Queue,
+  "OCR review": Queue,
   Documents: Files,
   People: Users,
   Tickets: ClipboardText,
@@ -154,6 +156,11 @@ export function Shell({ children }: { children: React.ReactNode }) {
     else if (pathname.startsWith("/space/")) setCollapsed(true);
   }, [pathname]);
 
+  const schoolOn = useSyncExternalStore(subscribeSchoolColors, readSchoolColors, () => false);
+  useEffect(() => {
+    applySchoolColors(me.data?.institutionId ?? null, schoolOn);
+  }, [me.data?.institutionId, schoolOn]);
+
   if (me.isLoading) {
     return <div className="min-h-dvh bg-root" role="status" aria-label="Loading Tabi" />;
   }
@@ -188,17 +195,18 @@ export function Shell({ children }: { children: React.ReactNode }) {
           <SidebarBody me={me.data} collapsed={collapsed} onSearch={() => setPalette(true)} onMode={goMode} onSignedOut={() => router.push("/login")} />
         </aside>
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-20 flex h-12 items-center gap-1 bg-root/90 px-2 backdrop-blur md:hidden">
+          <header className="sticky top-0 z-20 grid h-12 grid-cols-[2.5rem_1fr_2.5rem] items-center gap-1 bg-root/90 px-2 backdrop-blur md:hidden">
             <button className="inline-flex size-10 items-center justify-center rounded-lg hover:bg-soft" type="button" aria-label="Open menu" onClick={() => setOpen(true)}>
               <List size={20} />
             </button>
-            {me.data.role === "faculty" ? <ModeSwitch edge onMode={goMode} /> : <Mark href={navigation[me.data.role][0]?.href ?? "/"} />}
-            <span className="flex-1" />
+            <div className="flex justify-center">
+              {me.data.role === "faculty" ? <ModeSwitch edge onMode={goMode} /> : <Mark href={navigation[me.data.role][0]?.href ?? "/"} />}
+            </div>
             {me.data.role === "faculty" ? (
               <Link className="inline-flex size-10 items-center justify-center rounded-lg hover:bg-soft" href="/chat" aria-label="New chat">
                 <NotePencil size={20} />
               </Link>
-            ) : null}
+            ) : <span aria-hidden="true" />}
           </header>
           <div id="content" className={cn("min-w-0 flex-1 transition-opacity duration-200 ease-out motion-reduce:transition-none", contentOn ? "opacity-100" : "opacity-0")}>
             {children}
@@ -208,7 +216,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
       {open ? (
         <div className="fixed inset-0 z-40 bg-black/40 md:hidden" onClick={() => setOpen(false)}>
           <div
-            className="h-full w-[280px] bg-sidebar shadow-pop"
+            className="h-full w-[280px] bg-sidebar shadow-popover"
             onClick={(event) => {
               event.stopPropagation();
               if ((event.target as HTMLElement).closest("a")) setOpen(false);
@@ -258,15 +266,18 @@ function SidebarBody({
   const items = navigation[me.role].filter((item) => !(faculty && (item.label === "Chat" || item.label === "Space")));
   const row = (active: boolean) =>
     cn(
-      "group flex h-9 items-center gap-2.5 rounded-lg px-2 text-[14px] transition-colors",
+      "group flex h-9 items-center gap-2.5 rounded-lg px-2 text-[14px] transition-colors duration-150",
       collapsed && "justify-center px-0",
       active ? "bg-soft text-ink" : "text-ink/85 hover:bg-soft/70 hover:text-ink",
     );
 
   return (
     <div className="flex h-full flex-col">
-      <div className={cn("flex shrink-0 px-2", collapsed ? "flex-col items-center gap-1 py-2" : "h-[52px] items-center justify-between")}>
-        <Mark href={navigation[me.role][0]?.href ?? "/"} compact={collapsed} />
+      <div className={cn("flex shrink-0 px-2 py-2", collapsed ? "flex-col items-center gap-1" : "items-start justify-between")}>
+        <div className={cn("min-w-0", collapsed && "flex justify-center")}>
+          <Mark href={navigation[me.role][0]?.href ?? "/"} compact={collapsed} />
+          {collapsed ? null : <p className="truncate px-1 text-[12px] text-muted">{me.institutionName}</p>}
+        </div>
         <button
           className="inline-flex size-9 items-center justify-center rounded-lg text-secondary hover:bg-soft/70 hover:text-ink"
           type="button"
@@ -366,8 +377,8 @@ function ModeLink({
       aria-current={active ? "page" : undefined}
       onClick={(event) => leaveForMode(event, href, active, onMode)}
       className={cn(
-        "flex h-8 items-center justify-center gap-1.5 rounded-full text-[13px] font-medium transition-colors duration-200",
-        active ? "bg-panel text-ink shadow-[0_1px_2px_rgb(0_0_0/8%)] dark:bg-[#3f3d36] dark:shadow-[0_0_0_1px_rgb(255_255_255/14%)]" : "text-secondary hover:text-ink",
+        "flex h-8 items-center justify-center gap-1.5 rounded-full text-[13px] font-medium transition-colors duration-150",
+        active ? "bg-accent-soft text-accent shadow-resting" : "text-secondary hover:text-ink",
       )}
     >
       <Icon size={15} weight={active ? "fill" : "regular"} />
@@ -395,7 +406,7 @@ function ModeIcon({
       aria-current={active ? "page" : undefined}
       title={label}
       onClick={(event) => leaveForMode(event, href, active, onMode)}
-      className={cn("inline-flex size-9 items-center justify-center rounded-lg", active ? "bg-soft text-ink" : "text-secondary hover:bg-soft/70 hover:text-ink")}
+      className={cn("inline-flex size-9 items-center justify-center rounded-lg transition-colors duration-150", active ? "bg-soft text-ink" : "text-secondary hover:bg-soft/70 hover:text-ink")}
     >
       <Icon size={18} weight={active ? "fill" : "regular"} />
       <span className="sr-only">{label}</span>
@@ -413,7 +424,7 @@ function RecentList({ label, items, activePath }: { label: string; items: { id: 
           return (
             <li key={item.id}>
               <Link
-                className={cn("flex h-9 items-center truncate rounded-lg px-2 text-[14px]", active ? "bg-soft text-ink" : "text-ink/85 hover:bg-soft/70")}
+                className={cn("flex h-9 items-center truncate rounded-lg px-2 text-[14px] transition-colors duration-150", active ? "bg-soft text-ink" : "text-ink/85 hover:bg-soft/70")}
                 href={item.href}
                 aria-current={active ? "page" : undefined}
               >
@@ -470,7 +481,7 @@ function AccountRow({ me, collapsed, onSignedOut }: { me: Me; collapsed: boolean
   return (
     <div ref={ref} className={cn("relative shrink-0 border-t border-line p-2", collapsed ? "flex flex-col items-center gap-1" : "flex items-center gap-1")}>
       {menu ? (
-        <div className="absolute bottom-[calc(100%+4px)] left-2 z-30 w-[236px] rounded-xl bg-elevated p-1.5 shadow-pop" role="menu">
+        <div className="absolute bottom-[calc(100%+4px)] left-2 z-30 w-[236px] rounded-xl bg-elevated p-1.5 shadow-popover" role="menu">
           <div className="px-2.5 pb-2 pt-1.5">
             <p className="truncate text-[14px] font-medium">{me.name}</p>
             <p className="truncate text-[12px] text-muted">{me.username}</p>
@@ -491,7 +502,7 @@ function AccountRow({ me, collapsed, onSignedOut }: { me: Me; collapsed: boolean
         type="button"
         aria-haspopup="menu"
         aria-expanded={menu}
-        aria-label={collapsed ? `Account, ${me.name}` : undefined}
+        aria-label={collapsed ? `${initials}, account for ${me.name}` : undefined}
         onClick={() => setMenu((value) => !value)}
       >
         <span className="grid size-7 shrink-0 place-items-center rounded-full bg-primary text-[11px] font-semibold text-primary-ink">{initials}</span>
@@ -539,7 +550,7 @@ function Palette({ role, onClose }: { role: Role; onClose: () => void }) {
   return (
     <div className="fixed inset-0 z-50 flex justify-center bg-black/25 px-4 pt-[14vh] dark:bg-black/50" onClick={onClose}>
       <div
-        className="h-fit w-full max-w-[560px] overflow-hidden rounded-2xl bg-elevated shadow-pop"
+        className="h-fit w-full max-w-[560px] overflow-hidden rounded-2xl bg-elevated shadow-popover"
         onClick={(event) => event.stopPropagation()}
         role="dialog"
         aria-label="Command palette"
@@ -600,7 +611,7 @@ export function Panel({ title, action, children }: { title: string; action?: Rea
   return (
     <section className="mx-auto w-full max-w-[1080px] px-5 pb-12 pt-8 md:px-10 md:pt-12">
       <div className="mb-7 flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-[22px] font-normal tracking-[-0.02em] sm:text-[28px]">{title}</h1>
+        <h1 className="text-xl font-semibold tracking-[-0.02em] sm:text-2xl">{title}</h1>
         {action}
       </div>
       {children}

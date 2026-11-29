@@ -5,6 +5,30 @@ import type { AgentEntry, Board, Shape, Tool } from "@/lib/domain";
 
 type Snap = { shapes: Shape[]; log: AgentEntry[] };
 
+/** A board shape plus Space-only fields. `rotation` is degrees clockwise around the center; missing means 0. */
+export type SpaceShape = Shape & { rotation?: number };
+
+export function normalizeDeg(value: number) {
+  if (!Number.isFinite(value)) return 0;
+  const deg = ((value % 360) + 360) % 360;
+  return Math.round(deg * 10) / 10;
+}
+
+export function rotationOf(shape: Shape) {
+  const value = (shape as SpaceShape).rotation;
+  return typeof value === "number" ? normalizeDeg(value) : 0;
+}
+
+/** Older boards have no rotation, and a bad value from the server must not reach CSS. */
+function migrateRotation(shape: Shape): Shape {
+  const value = (shape as SpaceShape).rotation;
+  if (value === undefined) return shape;
+  const next: SpaceShape = { ...shape };
+  if (typeof value === "number" && Number.isFinite(value) && normalizeDeg(value) !== 0) next.rotation = normalizeDeg(value);
+  else delete next.rotation;
+  return next;
+}
+
 type SpaceState = {
   board: Board | null;
   past: Snap[];
@@ -14,7 +38,7 @@ type SpaceState = {
   load: (board: Board) => void;
   setTool: (tool: Tool) => void;
   select: (id: string | null) => void;
-  patch: (id: string, partial: Partial<Shape>) => void;
+  patch: (id: string, partial: Partial<SpaceShape>) => void;
   remember: (before: Snap) => void;
   addShape: (shape: Shape) => void;
   removeSelected: () => void;
@@ -31,7 +55,7 @@ export const useSpace = create<SpaceState>((set) => ({
   selectedId: null,
   tool: "select",
   load: (board) => {
-    const shapes = nestParts(structuredClone(board.shapes));
+    const shapes = nestParts(structuredClone(board.shapes)).map(migrateRotation);
     set({ board: { ...structuredClone(board), shapes }, past: [], future: [], selectedId: shapes[0]?.id ?? null });
   },
   setTool: (tool) => set({ tool }),

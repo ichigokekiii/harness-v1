@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 850 1100" width="850" height="1100">
+  <defs>
+    <linearGradient id="bed" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#d9d7d0"/>
+      <stop offset="1" stop-color="#cfccc4"/>
+    </linearGradient>
+    <linearGradient id="paper" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#ebe8de"/>
+      <stop offset="0.05" stop-color="#f7f5ee"/>
+      <stop offset="0.95" stop-color="#f7f5ee"/>
+      <stop offset="1" stop-color="#e8e5da"/>
+    </linearGradient>
+  </defs>
+  <rect width="850" height="1100" fill="url(#bed)"/>
+  <g transform="rotate(0.5 425 550)">
+    <rect x="34" y="30" width="782" height="1040" fill="url(#paper)"/>
+    <g font-family="'Courier New', Courier, monospace" fill="#36352f">
+      <text x="90" y="130" font-size="28" font-weight="700">Pond visit notes</text>
+      <text x="90" y="250" font-size="21">Producers were the plants at the edge.</text>
+    </g>
+  </g>
+</svg>

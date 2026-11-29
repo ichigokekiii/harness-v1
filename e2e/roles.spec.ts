@@ -12,7 +12,7 @@ test("faculty, admin, and super admin land on their own homes", async ({ page })
 
   await login(page, "admin");
   await expect(page).toHaveURL(/\/admin\/queue$/);
-  await expect(page.getByRole("heading", { name: "Queue" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "OCR review" })).toBeVisible();
 
   await login(page, "superadmin");
   await expect(page).toHaveURL(/\/super-admin$/);

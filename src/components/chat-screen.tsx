@@ -2,6 +2,7 @@
 
 import { ArrowUp, At, CaretDown, Check, Copy, FileText, Plus, Warning, X } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { motion, useReducedMotion } from "motion/react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { call } from "@/api/client";
@@ -88,7 +89,7 @@ function ChatColumn({ threadId }: { threadId?: string }) {
         {empty ? (
           <div className="flex flex-1 flex-col items-center justify-center px-4 pb-[12vh]">
             <div className="w-full max-w-[768px]">
-              <h1 className="mb-7 text-balance text-center text-[28px] font-normal tracking-[-0.02em]">What are we teaching today?</h1>
+              <h1 className="mb-7 text-balance text-center text-2xl font-semibold tracking-[-0.02em]">What are we teaching today?</h1>
               {modelDown ? <OfflineNote onRestore={() => offline.mutate("up")} /> : null}
               {composer}
             </div>
@@ -322,17 +323,34 @@ function ThreadBody({
   onTicket: () => void;
   ticketDone: boolean;
 }) {
+  const [seen] = useState(() => new Set(messages.map((message) => message.id)));
+  const reduceMotion = useReducedMotion();
+
+  useEffect(() => {
+    for (const message of messages) seen.add(message.id);
+  }, [messages, seen]);
+
   return (
     <div className="space-y-8 pt-6">
-      {messages.map((message) =>
-        message.role === "user" ? (
-          <article key={message.id} className="flex justify-end">
+      {messages.map((message) => {
+        const isNew = !seen.has(message.id);
+        const entrance = reduceMotion
+          ? {}
+          : {
+              initial: isNew ? { opacity: 0, y: 8 } : false,
+              animate: { opacity: 1, y: 0 },
+              transition: { duration: 0.22, ease: [0.16, 1, 0.3, 1] as const },
+            };
+        return message.role === "user" ? (
+          <motion.article key={message.id} className="flex justify-end" {...entrance}>
             <p className="max-w-[78%] whitespace-pre-wrap rounded-[22px] bg-bubble px-4 py-2.5 text-[15px] leading-6">{message.content}</p>
-          </article>
+          </motion.article>
         ) : (
-          <AssistantTurn key={message.id} message={message} onCite={onCite} onTicket={onTicket} ticketDone={ticketDone} />
-        ),
-      )}
+          <motion.div key={message.id} {...entrance}>
+            <AssistantTurn message={message} onCite={onCite} onTicket={onTicket} ticketDone={ticketDone} />
+          </motion.div>
+        );
+      })}
     </div>
   );
 }
@@ -435,6 +453,7 @@ function AssistantTurn({
 
 function SourceRail({ citation, onClose }: { citation: Citation; onClose: () => void }) {
   const closeRef = useRef<HTMLButtonElement>(null);
+  const reduceMotion = useReducedMotion();
   const overlay = useSyncExternalStore(
     (onStoreChange) => {
       const media = window.matchMedia("(max-width: 1023px)");
@@ -460,14 +479,17 @@ function SourceRail({ citation, onClose }: { citation: Citation; onClose: () => 
   }, [onClose]);
 
   return (
-    <aside
-      className="fixed inset-0 z-30 flex flex-col bg-panel lg:static lg:w-[440px] lg:shrink-0 lg:border-l lg:border-line"
+    <motion.aside
+      className="fixed inset-0 z-30 flex flex-col bg-panel shadow-popover lg:static lg:w-[440px] lg:shrink-0 lg:border-l lg:border-line lg:shadow-none"
       data-mp-def="source-rail"
       data-mp-id={`source-${citation.id}`}
       role="dialog"
       aria-modal={overlay || undefined}
       aria-label="Source"
-      onKeyDown={(event) => {
+      initial={reduceMotion ? false : { opacity: 0, x: 24 }}
+      animate={{ opacity: 1, x: 0 }}
+      transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+      onKeyDown={(event: React.KeyboardEvent<HTMLElement>) => {
         if (overlay && event.key === "Tab") {
           event.preventDefault();
           closeRef.current?.focus();
@@ -501,6 +523,6 @@ function SourceRail({ citation, onClose }: { citation: Citation; onClose: () => 
           </div>
         </article>
       </div>
-    </aside>
+    </motion.aside>
   );
 }

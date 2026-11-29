@@ -1,0 +1,136 @@
+"use client";
+
+import { ArrowUp, Check } from "@phosphor-icons/react";
+import { useState } from "react";
+import { FileCard, lessonCover } from "@/components/file-card";
+import { useSpace } from "@/components/space-store";
+import { LayerTree } from "@/components/space/space-layers";
+import { newShape } from "@/components/space/space-utils";
+import { cn } from "@/lib/cn";
+import type { LibraryDocument } from "@/lib/domain";
+import { LOCAL_MODEL } from "@/lib/model";
+
+type Tab = "agent" | "library" | "layers";
+
+export function SpaceSidePanel({
+  documents,
+  phone,
+  hidden,
+  prompt,
+  onPromptChange,
+  onDraft,
+}: {
+  documents: LibraryDocument[];
+  phone: boolean;
+  hidden: boolean;
+  prompt: string;
+  onPromptChange: (value: string) => void;
+  onDraft: () => void;
+}) {
+  const board = useSpace((state) => state.board)!;
+  const selectedId = useSpace((state) => state.selectedId);
+  const select = useSpace((state) => state.select);
+  const addShape = useSpace((state) => state.addShape);
+  const [tab, setTab] = useState<Tab>("agent");
+  return (
+    <section className={cn("flex min-h-0 flex-col border-r border-line bg-sidebar", hidden && "hidden")}>
+      <div className="flex gap-0.5 px-2 pt-2" role="tablist" aria-label="Side panel">
+        {(
+          [
+            ["agent", "Agent"],
+            ["library", "Library"],
+            ["layers", "Layers"],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            className={cn("h-8 rounded-md px-2.5 text-[13px]", tab === id ? "bg-soft font-medium text-ink" : "text-secondary hover:text-ink")}
+            type="button"
+            role="tab"
+            aria-selected={tab === id}
+            onClick={() => setTab(id)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {tab === "agent" ? (
+        <div className="flex min-h-0 flex-1 flex-col">
+          <ol className="flex-1 space-y-2.5 overflow-auto px-3 py-3">
+            {board.log.map((entry) =>
+              entry.kind === "user" ? (
+                <li key={entry.id} className="rounded-lg border border-line bg-root px-3 py-2 text-[13px] leading-5">
+                  {entry.text}
+                </li>
+              ) : entry.kind === "step" ? (
+                <li key={entry.id} className="flex items-center gap-2 px-1 text-[13px] text-muted">
+                  <Check size={13} />
+                  {entry.label}
+                </li>
+              ) : (
+                <li key={entry.id} className="px-1 text-[13px] leading-5">
+                  {entry.text}
+                </li>
+              ),
+            )}
+          </ol>
+          <form
+            className="p-2.5"
+            onSubmit={(event) => {
+              event.preventDefault();
+              onDraft();
+            }}
+          >
+            <div className="rounded-xl border border-line bg-panel px-2.5 pb-2 pt-2.5 focus-within:border-ink/25">
+              <label className="sr-only" htmlFor="agent-prompt">Agent prompt</label>
+              <textarea
+                id="agent-prompt"
+                rows={2}
+                className="block max-h-40 w-full resize-none bg-transparent text-[13px] leading-5 [field-sizing:content] focus-visible:outline-none"
+                placeholder="Plan, draft, or revise a section"
+                value={prompt}
+                onChange={(event) => onPromptChange(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.shiftKey) {
+                    event.preventDefault();
+                    event.currentTarget.form?.requestSubmit();
+                  }
+                }}
+              />
+              <div className="mt-1.5 flex items-center gap-1.5">
+                <span className="rounded-full bg-soft px-2 py-0.5 text-[11px] text-secondary">Agent</span>
+                <span className="text-[11px] text-muted">{LOCAL_MODEL}</span>
+                <button
+                  className="ml-auto inline-flex size-7 items-center justify-center rounded-full bg-primary text-primary-ink hover:bg-primary-hover disabled:bg-soft disabled:text-muted"
+                  type="submit"
+                  aria-label="Draft section"
+                >
+                  <ArrowUp size={14} weight="bold" />
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      ) : null}
+      {tab === "library" ? (
+        <ul className="space-y-3 overflow-auto p-3">
+          {documents.map((doc, index) => (
+            <li key={doc.id}>
+              <button
+                className="w-full cursor-grab text-left active:cursor-grabbing"
+                type="button"
+                draggable={!phone}
+                title="Drag onto the canvas or click to add"
+                onDragStart={(event) => event.dataTransfer.setData("text/plain", doc.title)}
+                onClick={() => addShape(newShape("frame", 140, 160, doc.title))}
+              >
+                <FileCard title={doc.title} preview={doc.title} image={lessonCover(index)} compact />
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {tab === "layers" ? <LayerTree shapes={board.shapes} selectedId={selectedId} onSelect={select} /> : null}
+    </section>
+  );
+}

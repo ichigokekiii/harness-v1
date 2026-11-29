@@ -1,24 +1,104 @@
 "use client";
 
-import { Check, Eye, Flag, Prohibit, TextT, UploadSimple, UserPlus, X } from "@phosphor-icons/react";
+import { Archive, Check, Eye, Flag, Prohibit, TextT, UploadSimple, UserPlus, X } from "@phosphor-icons/react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { call } from "@/api/client";
-import { Bars } from "@/components/bars";
+import { countPerDay, formatCount, RankedBars, Sparkline } from "@/components/charts";
 import { Panel, Shell, StateMessage } from "@/components/shell";
-import type { AuditEvent, Health, LibraryDocument, PublicAccount, QueueItem, Ticket } from "@/lib/domain";
+import type { AuditEvent, LibraryDocument, PublicAccount, QueueItem, Ticket } from "@/lib/domain";
 
 function Frame({ children }: { children: React.ReactNode }) {
-  return <Shell>{children}</Shell>;
+  return (
+    <Shell>
+      {/* Restrained first-mount row entrance for admin lists. Scoped here (not globals.css,
+          which another agent owns) and skipped entirely under prefers-reduced-motion. */}
+      <style>{`
+        @keyframes harness-row-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+        .harness-row-in { animation: harness-row-in 160ms ease-out both; }
+        @media (prefers-reduced-motion: reduce) { .harness-row-in { animation: none; } }
+      `}</style>
+      {children}
+    </Shell>
+  );
+}
+
+/** Tracks which ids have already been rendered once, so refetches/polling don't replay the entrance. */
+function useRowEntrance<T extends string>(ids: T[]) {
+  const seen = useRef<Set<T>>(new Set());
+  const isFirstSeen = (id: T) => !seen.current.has(id);
+  useEffect(() => {
+    ids.forEach((id) => seen.current.add(id));
+  }, [ids]);
+  return isFirstSeen;
 }
 
 const field = "mt-1.5 h-10 w-full rounded-lg border border-line bg-root px-3 text-[14px]";
 const labelClass = "block text-[13px] font-medium text-secondary";
 const quietButton = "inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[13px] text-secondary hover:bg-soft hover:text-ink";
+
+const schoolName: Record<string, string> = {
+  "inst-sample": "Sample Academy",
+  "inst-north": "North Demo School",
+};
+
+const roleLabels: Record<string, string> = {
+  faculty: "Faculty",
+  institution_admin: "Institution admin",
+  super_admin: "Super admin",
+};
+
+function roleLabel(role: string) {
+  return roleLabels[role] ?? role;
+}
+
+function withRoleLabels(text: string) {
+  return text.replace(/\b(institution_admin|super_admin|faculty)\b/g, (slug) => roleLabel(slug).toLowerCase());
+}
+
+const scopeLabels: Record<string, string> = { institution: "Institution", department: "Department", personal: "Personal", private: "Private" };
+
+function plainLabel(value: string) {
+  return scopeLabels[value] ?? value.charAt(0).toUpperCase() + value.slice(1).replaceAll("_", " ");
+}
+
+const samplePages: Record<string, string> = {
+  "queue-worksheet": "/samples/queue-worksheet.svg",
+  "queue-share": "/samples/queue-share.svg",
+};
+
+function needsPerson(item: QueueItem) {
+  return item.status === "needs_transcription" || item.handwritten || item.confidence < 70;
+}
+
+function queueStatus(item: QueueItem) {
+  if (item.status === "approved") return "Approved";
+  if (item.status === "rejected") return "Rejected";
+  if (needsPerson(item)) return "Needs a person";
+  return "Needs review";
+}
+
+function documentStatus(status: LibraryDocument["status"]) {
+  if (status === "approved") return "Approved";
+  if (status === "pending") return "Waiting";
+  if (status === "rejected") return "Rejected";
+  if (status === "superseded") return "Removed from search";
+  return status;
+}
+
+export function AuditLine({ event, school }: { event: AuditEvent; school?: string }) {
+  const when = new Date(event.at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  return (
+    <li className="px-4 py-3.5 text-[14px] leading-6 text-secondary">
+      <span className="font-medium text-ink">{event.actor}</span> · {event.action} · {withRoleLabels(event.detail)}
+      <p className="mt-1 text-[12px] text-muted">{school ? `${school} · ${when}` : when}</p>
+    </li>
+  );
+}
 
 export function QueueScreen() {
   const query = useQuery({ queryKey: ["queue"], queryFn: () => call<{ items: QueueItem[] }>("/api/harness/queue") });
@@ -26,11 +106,14 @@ export function QueueScreen() {
     mutationFn: (file: File) => call("/api/harness/queue/upload", { method: "POST", body: { name: file.name, mime: file.type } }),
     onSuccess: () => void query.refetch(),
   });
-  const items = query.data?.items ?? [];
+  const items = [...(query.data?.items ?? [])].sort((a, b) => Number(needsPerson(b)) - Number(needsPerson(a)));
+  const personCount = items.filter((item) => queueStatus(item) === "Needs a person").length;
+  const reviewCount = items.filter((item) => queueStatus(item) === "Needs review").length;
+  const isFirstSeen = useRowEntrance(items.map((item) => item.id));
   return (
     <Frame>
       <Panel
-        title="Queue"
+        title="OCR review"
         action={
           <label className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-4 text-sm font-medium text-primary-ink">
             <UploadSimple size={16} />
@@ -39,30 +122,38 @@ export function QueueScreen() {
           </label>
         }
       >
+        <p className="mb-6 text-[14px] text-secondary">Scans wait here until you approve the reading. Open a row to compare the page and the text.</p>
         {upload.isError ? <p className="mb-4 text-[14px] text-danger" role="alert">{upload.error.message}</p> : null}
         {query.isLoading ? <p className="text-[14px] text-muted" role="status">Loading the queue</p> : null}
         {query.isError ? <StateMessage title="Queue unavailable" body="Try again." onRetry={() => void query.refetch()} /> : null}
-        {!query.isLoading && items.length === 0 ? <StateMessage title="Queue is clear" body="New scans and faculty shares land here." /> : null}
+        {!query.isLoading && !query.isError && items.length === 0 ? <StateMessage title="Nothing to review" body="New scans and faculty shares wait here until you approve the reading." /> : null}
         {items.length > 0 ? (
-          <section className="mb-6 rounded-panel border border-line bg-panel p-5">
-            <h2 className="mb-4 text-[13px] font-medium">Read confidence</h2>
-            <Bars rows={items.map((item) => ({ label: item.title, value: item.confidence, max: 100, suffix: `${item.confidence}%` }))} />
-          </section>
+          <p className="mb-4 text-[14px] text-secondary tabular-nums">
+            <span className="font-medium text-ink">{formatCount(personCount)}</span> need a person ·{" "}
+            <span className="font-medium text-ink">{formatCount(reviewCount)}</span> ready for a quick review
+          </p>
         ) : null}
         {items.length > 0 ? (
-          <ul className="divide-y divide-line rounded-panel border border-line bg-panel md:hidden">
-            {items.map((item) => (
-              <li key={item.id} className="px-4 py-3.5">
-                <Link className="text-[14px] font-medium" href={`/admin/queue/${item.id}`}>{item.title}</Link>
-                <p className="mt-1 text-[13px] text-muted">
-                  {item.confidence}% · {item.handwritten ? "Handwritten" : "Typed"} · {item.status.replaceAll("_", " ")}
-                </p>
+          <ul className="divide-y divide-line rounded-panel bg-panel shadow-resting md:hidden">
+            {items.map((item, index) => (
+              <li
+                key={item.id}
+                className={`flex items-center justify-between gap-3 px-4 py-3.5 transition-shadow hover:z-10 hover:rounded-lg hover:shadow-hover ${isFirstSeen(item.id) ? "harness-row-in" : ""}`}
+                style={isFirstSeen(item.id) ? { animationDelay: `${Math.min(index * 25, 120)}ms` } : undefined}
+              >
+                <div className="min-w-0">
+                  <Link className="text-[14px] font-medium" href={`/admin/queue/${item.id}`}>{item.title}</Link>
+                  <p className="mt-1 text-[13px] text-muted">
+                    {item.confidence}% · {item.handwritten ? "Handwritten" : "Typed"} · {queueStatus(item)}
+                  </p>
+                </div>
+                <Link className="inline-flex h-8 shrink-0 items-center rounded-full bg-primary px-3 text-[13px] font-medium text-primary-ink" href={`/admin/queue/${item.id}`} aria-label={`Review ${item.title}`}>Review</Link>
               </li>
             ))}
           </ul>
         ) : null}
         {items.length > 0 ? (
-          <div className="mt-6 hidden overflow-x-auto rounded-panel border border-line bg-panel md:block">
+          <div className="mt-6 hidden overflow-x-auto rounded-panel bg-panel shadow-resting md:block">
             <table className="w-full min-w-[720px] text-left text-[14px]">
               <thead className="text-[12px] text-muted">
                 <tr>
@@ -71,11 +162,16 @@ export function QueueScreen() {
                   <th className="px-4 py-3 font-medium">Handwritten</th>
                   <th className="px-4 py-3 font-medium">Status</th>
                   <th className="px-4 py-3 font-medium">Source</th>
+                  <th className="px-4 py-3 font-medium"><span className="sr-only">Review</span></th>
                 </tr>
               </thead>
               <tbody>
-                {items.map((item) => (
-                  <tr key={item.id} className="border-t border-line">
+                {items.map((item, index) => (
+                  <tr
+                    key={item.id}
+                    className={`border-t border-line transition-shadow hover:relative hover:z-10 hover:shadow-hover ${isFirstSeen(item.id) ? "harness-row-in" : ""}`}
+                    style={isFirstSeen(item.id) ? { animationDelay: `${Math.min(index * 25, 120)}ms` } : undefined}
+                  >
                     <td className="px-4 py-3.5">
                       <Link className="font-medium hover:underline" href={`/admin/queue/${item.id}`}>
                         {item.title}
@@ -88,14 +184,18 @@ export function QueueScreen() {
                       </span>
                     </td>
                     <td className="px-4 py-3.5">{item.handwritten ? "Handwritten" : "Typed"}</td>
-                    <td className="px-4 py-3.5">{item.status.replaceAll("_", " ")}</td>
+                    <td className="px-4 py-3.5">{queueStatus(item)}</td>
                     <td className="px-4 py-3.5 text-secondary">{item.source === "faculty_share" ? "Faculty share" : "Upload"}</td>
+                    <td className="px-4 py-3.5">
+                      <Link className="inline-flex h-8 items-center rounded-full bg-primary px-3 text-[13px] font-medium text-primary-ink" href={`/admin/queue/${item.id}`}>Review</Link>
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         ) : null}
+        {items.length > 0 ? <p className="mt-3 text-[12px] text-muted">Confidence is a sample score until OCR runs on a real scan.</p> : null}
       </Panel>
     </Frame>
   );
@@ -117,7 +217,7 @@ export function ReviewScreen({ id }: { id: string }) {
   const form = useForm<z.infer<typeof reviewSchema>>({
     resolver: zodResolver(reviewSchema),
     values: item
-      ? { ...item.metadata, ocrText: item.ocrText }
+      ? { ...item.metadata, ocrText: item.ocrText && item.ocrText !== item.title ? item.ocrText : "" }
       : { subject: "", grade: "", type: "", department: "", visibility: "department", ocrText: "" },
   });
   const review = useMutation({
@@ -133,31 +233,38 @@ export function ReviewScreen({ id }: { id: string }) {
   });
   return (
     <Frame>
-      <Panel title={item?.title ?? "Review"}>
+      <Panel title={item?.title ?? "OCR review"}>
+        <Link className="mb-4 inline-flex text-[14px] text-secondary hover:text-ink" href="/admin/queue">Back to OCR review</Link>
         {query.isLoading ? <p className="text-[14px] text-muted" role="status">Loading the scan</p> : null}
         {query.isError ? <StateMessage title="Scan missing" body="It may have moved." /> : null}
         {item ? (
           <div className="grid items-start gap-6 lg:grid-cols-2">
-            <article className="min-h-[480px] rounded-lg bg-white px-7 py-8 text-[14px] leading-7 text-[#26251e] shadow-[0_1px_2px_rgb(38_37_30/8%),0_8px_24px_-12px_rgb(38_37_30/25%)] ring-1 ring-black/5">
-              <p className="text-[12px] text-[#67665f]">Page {item.page}</p>
-              <div className="mt-8 space-y-4">
-                {item.scanLines.map((line) => (
-                  <p key={line} className={item.handwritten ? "italic" : ""}>
-                    {line}
-                  </p>
-                ))}
-              </div>
-            </article>
-            <form className="space-y-4 rounded-panel border border-line bg-panel p-5" onSubmit={(event) => event.preventDefault()}>
+            <figure className="min-w-0 rounded-panel bg-panel p-3 shadow-resting">
+              {/* eslint-disable-next-line @next/next/no-img-element -- static sample SVG, no optimisation needed */}
+              <img
+                className="block aspect-[17/22] w-full rounded-lg bg-soft object-contain"
+                src={samplePages[item.id] ?? "/samples/page-generic.svg"}
+                alt={
+                  samplePages[item.id]
+                    ? `Sample scan of page ${item.page}, ${item.handwritten ? "handwritten" : "typed"}: ${item.scanLines.join(". ")}`
+                    : `Placeholder page for ${item.title}. No scan image is stored yet.`
+                }
+              />
+              <figcaption className="mt-2 text-[12px] text-muted">
+                Page image · page {item.page} of {item.pageCount} · {item.handwritten ? "Handwritten" : "Typed"} · {item.confidence}% sample score
+              </figcaption>
+            </figure>
+            <form className="space-y-4 rounded-panel bg-panel p-5 shadow-resting" onSubmit={(event) => event.preventDefault()}>
+              <p className="text-[13px] font-medium text-ink">OCR review · {queueStatus(item)}</p>
               <label className={labelClass}>
-                Editable text
-                <textarea className="mt-1.5 min-h-40 w-full rounded-lg border border-line bg-root px-3 py-2.5 text-[14px] leading-6" {...form.register("ocrText")} />
+                Extracted text
+                <textarea className="mt-1.5 min-h-40 w-full rounded-lg border border-line bg-root px-3 py-2.5 text-[14px] leading-6" placeholder="Not read yet" {...form.register("ocrText")} />
               </label>
               <div className="grid gap-4 sm:grid-cols-2">
                 {(["subject", "grade", "type", "department"] as const).map((name) => (
                   <label key={name} className={`${labelClass} capitalize`}>
                     {name}
-                    <input className={field} {...form.register(name)} />
+                    <input className={field} placeholder="Not detected" {...form.register(name)} />
                   </label>
                 ))}
               </div>
@@ -200,19 +307,39 @@ export function DocumentsScreen() {
     onSuccess: () => void query.refetch(),
   });
   const docs = query.data?.documents ?? [];
+  const approvedCount = docs.filter((doc) => doc.status === "approved").length;
+  const waitingCount = docs.filter((doc) => doc.status === "pending").length;
+  const removedCount = docs.filter((doc) => doc.status === "superseded" || doc.status === "rejected").length;
+  const isFirstSeen = useRowEntrance(docs.map((doc) => doc.id));
   return (
     <Frame>
       <Panel title="Documents">
         {query.isLoading ? <p className="text-[14px] text-muted" role="status">Loading documents</p> : null}
-        {!query.isLoading && docs.length === 0 ? <StateMessage title="No documents" body="Approved scans appear here." /> : null}
+        {query.isError ? <StateMessage title="Documents unavailable" body="Try again." onRetry={() => void query.refetch()} /> : null}
+        {!query.isLoading && !query.isError && docs.length === 0 ? <StateMessage title="No documents yet" body="Scans you approve in OCR review show up here." /> : null}
         {docs.length > 0 ? (
-          <ul className="divide-y divide-line rounded-panel border border-line bg-panel">
-            {docs.map((doc) => (
-              <li key={doc.id} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4 py-3.5">
+          <p className="mb-4 text-[14px] text-secondary tabular-nums">
+            <span className="font-medium text-ink">{formatCount(approvedCount)}</span> approved ·{" "}
+            <span className="font-medium text-ink">{formatCount(waitingCount)}</span> waiting ·{" "}
+            <span className="font-medium text-ink">{formatCount(removedCount)}</span> removed from search
+          </p>
+        ) : null}
+        {docs.some((doc) => doc.status === "approved") ? (
+          <p className="mb-4 text-[14px] text-secondary" role="note">Approved documents are not searchable yet. Search turns on once the index is connected.</p>
+        ) : null}
+        {docs.length > 0 ? (
+          <ul className="divide-y divide-line rounded-panel bg-panel shadow-resting">
+            {docs.map((doc, index) => (
+              <li
+                id={doc.id}
+                key={doc.id}
+                className={`flex flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4 py-3.5 transition-shadow hover:z-10 hover:rounded-lg hover:shadow-hover ${isFirstSeen(doc.id) ? "harness-row-in" : ""}`}
+                style={isFirstSeen(doc.id) ? { animationDelay: `${Math.min(index * 25, 120)}ms` } : undefined}
+              >
                 <div className="min-w-0">
                   <p className="truncate text-[14px] font-medium">{doc.title}</p>
                   <p className="mt-0.5 text-[12px] text-muted">
-                    {doc.scope} · {doc.visibility} · {doc.status} · v{doc.version}
+                    Scope: {plainLabel(doc.scope)} · Visible to: {plainLabel(doc.visibility)} · {documentStatus(doc.status)} · v{doc.version}
                   </p>
                 </div>
                 <div className="flex items-center gap-1">
@@ -220,10 +347,12 @@ export function DocumentsScreen() {
                     <Eye size={15} />
                     Toggle visibility
                   </button>
-                  <button className={quietButton} type="button" onClick={() => update.mutate({ id: doc.id, status: "superseded" })}>
-                    <Flag size={15} />
-                    Supersede
-                  </button>
+                  {doc.status === "superseded" ? null : (
+                    <button className={quietButton} type="button" onClick={() => update.mutate({ id: doc.id, status: "superseded" })}>
+                      <Flag size={15} />
+                      Remove from search
+                    </button>
+                  )}
                 </div>
               </li>
             ))}
@@ -259,10 +388,19 @@ export function PeopleScreen() {
     mutationFn: (body: { id: string; status: "active" | "disabled" }) => call(`/api/harness/people/${body.id}/status`, { method: "POST", body }),
     onSuccess: () => void query.refetch(),
   });
+  const people = query.data?.people ?? [];
+  const activeCount = people.filter((person) => person.status === "active").length;
+  const disabledCount = people.filter((person) => person.status === "disabled").length;
   return (
     <Frame>
       <Panel title="People">
-        <form className="mb-6 grid gap-4 rounded-panel border border-line bg-panel p-5 sm:grid-cols-2" onSubmit={form.handleSubmit((values) => invite.mutate(values))}>
+        {people.length > 0 ? (
+          <p className="mb-4 text-[14px] text-secondary tabular-nums">
+            <span className="font-medium text-ink">{formatCount(activeCount)}</span> active ·{" "}
+            <span className="font-medium text-ink">{formatCount(disabledCount)}</span> disabled
+          </p>
+        ) : null}
+        <form className="mb-6 grid gap-4 rounded-panel bg-panel p-5 shadow-resting sm:grid-cols-2" onSubmit={form.handleSubmit((values) => invite.mutate(values))}>
           <label className={labelClass}>Name<input className={field} {...form.register("name")} /></label>
           <label className={labelClass}>Email<input className={field} {...form.register("email")} /></label>
           <label className={labelClass}>Department<input className={field} {...form.register("department")} /></label>
@@ -279,12 +417,14 @@ export function PeopleScreen() {
             Invite
           </button>
         </form>
-        <ul className="divide-y divide-line rounded-panel border border-line bg-panel">
-          {(query.data?.people ?? []).map((person) => (
-            <li key={person.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
+        <ul className="divide-y divide-line rounded-panel bg-panel shadow-resting">
+          {people.map((person) => (
+            <li key={person.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 transition-shadow hover:z-10 hover:rounded-lg hover:shadow-hover">
               <div className="min-w-0">
                 <p className="text-[14px] font-medium">{person.name}</p>
-                <p className="mt-0.5 text-[12px] text-muted">{person.role} · {person.department} · {person.status}</p>
+                <p className="mt-0.5 text-[12px] text-muted">
+                  {roleLabel(person.role)} · {person.department} · {person.status === "pending" ? "Waiting" : person.status === "active" ? "On" : "Off"}
+                </p>
               </div>
               {person.status === "pending" ? (
                 <p className="text-[13px] text-muted">Waiting for approval</p>
@@ -313,26 +453,56 @@ export function TicketsScreen() {
     onSuccess: () => void query.refetch(),
   });
   const tickets = query.data?.tickets ?? [];
+  const openCount = tickets.filter((ticket) => ticket.status === "open").length;
+  const resolvedCount = tickets.filter((ticket) => ticket.status !== "open").length;
+  const isFirstSeen = useRowEntrance(tickets.map((ticket) => ticket.id));
   return (
     <Frame>
       <Panel title="Tickets">
-        {tickets.length === 0 ? <StateMessage title="No tickets" body="Missing-document reports and retirement requests show up here." /> : null}
+        {query.isLoading ? <p className="text-[14px] text-muted" role="status">Loading tickets</p> : null}
+        {query.isError ? <StateMessage title="Tickets unavailable" body="Try again." onRetry={() => void query.refetch()} /> : null}
+        {!query.isLoading && !query.isError && tickets.length === 0 ? <StateMessage title="No open tickets" body="Missing-document reports and retirement requests from faculty show up here." /> : null}
+        {resolve.isError ? <p className="mb-4 text-[14px] text-danger" role="alert">{resolve.error.message}</p> : null}
         {tickets.length > 0 ? (
-          <ul className="divide-y divide-line rounded-panel border border-line bg-panel">
-            {tickets.map((ticket) => (
-              <li key={ticket.id} className="px-4 py-4">
-                <p className="text-[14px] font-medium">{ticket.title}</p>
+          <p className="mb-4 text-[14px] text-secondary tabular-nums">
+            <span className="font-medium text-ink">{formatCount(openCount)}</span> open ·{" "}
+            <span className="font-medium text-ink">{formatCount(resolvedCount)}</span> resolved
+          </p>
+        ) : null}
+        {tickets.length > 0 ? (
+          <ul className="divide-y divide-line rounded-panel bg-panel shadow-resting">
+            {tickets.map((ticket, index) => (
+              <li
+                key={ticket.id}
+                className={`px-4 py-4 transition-shadow hover:z-10 hover:rounded-lg hover:shadow-hover ${isFirstSeen(ticket.id) ? "harness-row-in" : ""}`}
+                style={isFirstSeen(ticket.id) ? { animationDelay: `${Math.min(index * 25, 120)}ms` } : undefined}
+              >
+                {ticket.documentId ? (
+                  <Link className="text-[14px] font-medium hover:underline" href={`/admin/documents#${ticket.documentId}`}>{ticket.title}</Link>
+                ) : (
+                  <p className="text-[14px] font-medium">{ticket.title}</p>
+                )}
                 <p className="mt-1 text-[14px] leading-6 text-secondary">{ticket.detail}</p>
-                <p className="mt-1 text-[12px] text-muted">{ticket.kind.replaceAll("_", " ")} · {ticket.status}</p>
-                {ticket.status === "open" ? (
+                <p className="mt-1 text-[12px] text-muted">
+                  {ticket.kind === "retirement" ? "Retirement request" : "Missing document"} · {ticket.status === "open" ? "Open" : "Closed"} · from {ticket.openedBy}
+                </p>
+                {ticket.status === "open" && ticket.kind === "retirement" ? (
                   <div className="mt-3 flex gap-2">
-                    <button className="inline-flex h-8 items-center gap-1.5 rounded-full bg-primary px-3 text-[13px] font-medium text-primary-ink" type="button" onClick={() => resolve.mutate({ id: ticket.id, action: "approve" })}>
-                      <Check size={15} />
-                      Approve
+                    <button className="inline-flex h-8 items-center gap-1.5 rounded-full bg-primary px-3 text-[13px] font-medium text-primary-ink" type="button" disabled={resolve.isPending} onClick={() => resolve.mutate({ id: ticket.id, action: "approve" })}>
+                      <Archive size={15} />
+                      Retire
                     </button>
-                    <button className={quietButton} type="button" onClick={() => resolve.mutate({ id: ticket.id, action: "dismiss" })}>
+                    <button className={quietButton} type="button" disabled={resolve.isPending} onClick={() => resolve.mutate({ id: ticket.id, action: "dismiss" })}>
                       <X size={15} />
                       Dismiss
+                    </button>
+                  </div>
+                ) : null}
+                {ticket.status === "open" && ticket.kind === "missing_document" ? (
+                  <div className="mt-3 flex gap-2">
+                    <button className={quietButton} type="button" disabled={resolve.isPending} onClick={() => resolve.mutate({ id: ticket.id, action: "dismiss" })}>
+                      <X size={15} />
+                      Close
                     </button>
                   </div>
                 ) : null}
@@ -350,51 +520,40 @@ export function ActivityScreen() {
     queryKey: ["activity"],
     queryFn: () => call<{ activity: { asked: { label: string; count: number }[]; opened: { title: string; count: number }[] }; recent: AuditEvent[] }>("/api/harness/activity"),
   });
-  const health = useQuery({ queryKey: ["health"], queryFn: () => call<{ health: Health }>("/api/harness/health") });
   const data = query.data;
   return (
     <Frame>
       <Panel title="Activity">
         {query.isLoading ? <p className="text-[14px] text-muted" role="status">Loading activity</p> : null}
-        {health.data ? (
-          <section className="mb-6 rounded-panel border border-line bg-panel p-5">
-            <h2 className="mb-4 text-[13px] font-medium">Health</h2>
-            <Bars rows={healthRows(health.data.health)} />
-          </section>
-        ) : null}
         {data ? (
           <div className="grid gap-6 lg:grid-cols-2">
-            <section className="rounded-panel border border-line bg-panel p-5">
-              <h2 className="mb-4 text-[13px] font-medium">Words people asked</h2>
-              <Bars rows={data.activity.asked.map((item) => ({ label: item.label, value: item.count }))} />
+            <section className="rounded-panel bg-panel p-6 shadow-resting">
+              <h2 className="mb-5 text-lg font-semibold">Words people asked</h2>
+              <RankedBars label="Words people asked" unit="asks" rows={data.activity.asked.map((item) => ({ label: item.label, value: item.count }))} />
             </section>
-            <section className="rounded-panel border border-line bg-panel p-5">
-              <h2 className="mb-4 text-[13px] font-medium">Pages opened</h2>
-              <Bars rows={data.activity.opened.map((item) => ({ label: item.title, value: item.count }))} />
+            <section className="rounded-panel bg-panel p-6 shadow-resting">
+              <h2 className="text-lg font-semibold">Pages opened</h2>
+              <p className="mb-5 mt-0.5 text-[12px] text-muted">Sample counts, not tracked yet</p>
+              <RankedBars label="Pages opened (sample counts)" unit="opens" rows={data.activity.opened.map((item) => ({ label: item.title, value: item.count }))} />
             </section>
           </div>
         ) : null}
         {data && data.recent.length > 0 ? (
-          <ul className="mt-6 divide-y divide-line rounded-panel border border-line bg-panel">
+          <section className="mt-8 rounded-panel bg-panel p-6 shadow-resting">
+            <h2 className="mb-5 text-lg font-semibold">Recent events, last 7 days</h2>
+            <Sparkline label="Recent audit events per day, last 7 days" data={countPerDay(data.recent.map((item) => item.at))} />
+          </section>
+        ) : null}
+        {data && data.recent.length > 0 ? (
+          <ul className="mt-4 divide-y divide-line rounded-panel bg-panel shadow-resting">
             {data.recent.map((item) => (
-              <li key={item.id} className="px-4 py-3.5 text-[14px] text-secondary">
-                <span className="font-medium text-ink">{item.actor}</span> {item.action}
-              </li>
+              <AuditLine key={item.id} event={item} />
             ))}
           </ul>
         ) : null}
       </Panel>
     </Frame>
   );
-}
-
-export function healthRows(health: Health) {
-  return (["model", "ocr", "index"] as const).map((key) => ({
-    label: key === "model" ? "Model" : key === "ocr" ? "OCR" : "Index",
-    value: health[key] === "up" ? 100 : 0,
-    max: 100,
-    suffix: health[key] === "up" ? "100%" : "0%",
-  }));
 }
 
 export function AuditScreen({ scope }: { scope: "admin" | "super" }) {
@@ -412,13 +571,15 @@ export function AuditScreen({ scope }: { scope: "admin" | "super" }) {
         </label>
         {(query.data?.events.length ?? 0) === 0 && !query.isLoading ? <StateMessage title="No events" body="Try a different filter." /> : null}
         {(query.data?.events.length ?? 0) > 0 ? (
-          <ul className="divide-y divide-line rounded-panel border border-line bg-panel">
+          <section className="mb-6 rounded-panel bg-panel p-6 shadow-resting">
+            <h2 className="mb-5 text-lg font-semibold">{q ? "Matching events, last 7 days" : "Events, last 7 days"}</h2>
+            <Sparkline label="Audit events per day, last 7 days" data={countPerDay((query.data?.events ?? []).map((event) => event.at))} />
+          </section>
+        ) : null}
+        {(query.data?.events.length ?? 0) > 0 ? (
+          <ul className="divide-y divide-line rounded-panel bg-panel shadow-resting">
             {query.data?.events.map((event) => (
-              <li key={event.id} className="px-4 py-3.5">
-                <p className="text-[14px] font-medium">{event.actor} · {event.action}</p>
-                <p className="mt-0.5 text-[14px] text-secondary">{event.detail}</p>
-                <p className="mt-1 text-[12px] text-muted">{event.institutionId}</p>
-              </li>
+              <AuditLine key={event.id} event={event} school={scope === "super" ? schoolName[event.institutionId] ?? event.institutionId : undefined} />
             ))}
           </ul>
         ) : null}

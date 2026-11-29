@@ -19,4 +19,22 @@ if (db.users.some((user) => user.password !== "123456")) {
   console.error("Sample passwords drifted.");
   process.exit(1);
 }
+if (db.evalAttempts.some((attempt) => attempt.outcome !== "pending" || attempt.score !== null || attempt.ms !== null)) {
+  console.error("Eval rows must start unscored.");
+  process.exit(1);
+}
+const attendance = db.threads.find((thread) => thread.id === "thread-superseded");
+const firstCite = attendance?.messages.find((message) => message.role === "assistant")?.citations?.[0];
+const current = db.documents.find((doc) => doc.id === firstCite?.docId);
+if (!current || current.status !== "approved" || firstCite?.status !== "current") {
+  console.error("The attendance answer must cite the current memo first.");
+  process.exit(1);
+}
+for (const item of db.queue.filter((entry) => entry.documentId)) {
+  const doc = db.documents.find((entry) => entry.id === item.documentId);
+  if (item.status === "needs_review" && (doc?.scope !== "personal" || doc.shareStatus !== "pending")) {
+    console.error(`Queue item ${item.id} disagrees with its document.`);
+    process.exit(1);
+  }
+}
 console.log("fixtures ok");

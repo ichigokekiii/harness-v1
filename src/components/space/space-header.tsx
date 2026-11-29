@@ -1,0 +1,84 @@
+"use client";
+
+import { Export, FilePdf, FloppyDisk } from "@phosphor-icons/react";
+import { useState } from "react";
+import { useSpace } from "@/components/space-store";
+import { frameCopy } from "@/components/space/space-utils";
+import { cn } from "@/lib/cn";
+
+/** Exports carry a sample label: Space does not read the teacher's file yet (FR-19, gap F8). */
+const SAMPLE_NOTE = "Sample deck from Space. No source file was read. Check every slide before class.";
+
+export function SpaceHeader() {
+  const board = useSpace((state) => state.board)!;
+  const updateBoard = useSpace((state) => state.updateBoard);
+  const [saved, setSaved] = useState(false);
+
+  async function exportPptx() {
+    const { default: PptxGenJS } = await import("pptxgenjs");
+    const pptx = new PptxGenJS();
+    const frames = board.shapes.filter((shape) => shape.kind === "frame" && !shape.parentId);
+    for (const shape of frames) {
+      const slide = pptx.addSlide();
+      slide.background = { color: "F7F7F5" };
+      slide.addText(frameCopy(board.shapes, shape), { x: 0.5, y: 1.4, w: 9, h: 2, fontSize: 28, color: "002D62", fontFace: "Arial" });
+      slide.addText("Sample draft", { x: 0.5, y: 5, w: 9, h: 0.4, fontSize: 10, color: "6B6A63", fontFace: "Arial" });
+    }
+    await pptx.writeFile({ fileName: `${board.title} (sample).pptx` });
+  }
+
+  return (
+    <>
+      <header className="flex min-h-[52px] shrink-0 flex-wrap items-center gap-1.5 border-b border-line px-3 py-1.5">
+        <input
+          className="h-8 min-w-0 flex-1 rounded-md bg-transparent px-2 text-[14px] font-medium hover:bg-soft/70 focus:bg-soft/70 focus-visible:outline-none"
+          aria-label="Board title"
+          value={board.title}
+          onChange={(event) => updateBoard({ title: event.target.value })}
+        />
+        <span className="hidden rounded-full bg-soft px-2 py-0.5 text-[11px] text-secondary sm:inline" title={SAMPLE_NOTE}>
+          Sample frames
+        </span>
+        <div className="hidden items-center rounded-lg bg-soft p-0.5 sm:flex" role="group" aria-label="Board mode">
+          {(["freeform", "slides"] as const).map((mode) => (
+            <button
+              key={mode}
+              className={cn("h-7 rounded-md px-2.5 text-[13px] capitalize", board.mode === mode ? "bg-panel text-ink shadow-[0_1px_2px_rgb(0_0_0/8%)]" : "text-secondary hover:text-ink")}
+              type="button"
+              aria-pressed={board.mode === mode}
+              onClick={() => updateBoard({ mode })}
+            >
+              {mode}
+            </button>
+          ))}
+        </div>
+        <button className="inline-flex h-11 items-center gap-1.5 rounded-lg px-2.5 text-[13px] text-secondary hover:bg-soft hover:text-ink sm:h-8" type="button" onClick={() => setSaved(true)}>
+          <FloppyDisk size={16} /> <span className="hidden sm:inline">{saved ? "Saved" : "Save"}</span>
+        </button>
+        <button className="inline-flex h-11 items-center gap-1.5 rounded-lg px-2.5 text-[13px] text-secondary hover:bg-soft hover:text-ink sm:h-8" type="button" aria-label="Print sample deck as PDF" title={SAMPLE_NOTE} onClick={() => window.print()}>
+          <FilePdf size={16} /> <span className="hidden sm:inline">PDF</span>
+        </button>
+        <button className="inline-flex h-11 items-center gap-1.5 rounded-lg bg-primary px-3 text-[13px] font-medium text-primary-ink hover:bg-primary-hover sm:h-8" type="button" aria-label="Export sample deck as PPTX" title={SAMPLE_NOTE} onClick={() => void exportPptx()}>
+          <Export size={16} /> <span className="hidden sm:inline">PPTX</span>
+        </button>
+      </header>
+      {saved ? <p className="sr-only" role="status">Saved</p> : null}
+    </>
+  );
+}
+
+export function PrintDeck() {
+  const shapes = useSpace((state) => state.board?.shapes ?? []);
+  return (
+    <div className="print-root">
+      <p className="mb-4 px-8 pt-8 text-sm text-[#6b6a63]">{SAMPLE_NOTE}</p>
+      {shapes
+        .filter((shape) => shape.kind === "frame")
+        .map((shape) => (
+          <article key={shape.id} className="mb-6 p-8">
+            <h1 className="text-3xl text-[#002d62]">{frameCopy(shapes, shape)}</h1>
+          </article>
+        ))}
+    </div>
+  );
+}

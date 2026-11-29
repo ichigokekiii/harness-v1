@@ -4,10 +4,33 @@ import { Check } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { call } from "@/api/client";
-import { AuditScreen, healthRows } from "@/components/admin-screens";
-import { Bars } from "@/components/bars";
+import { AuditLine, AuditScreen } from "@/components/admin-screens";
+import { countPerDay, formatCount, RankedBars, Sparkline, StatusPill } from "@/components/charts";
 import { Panel, Shell, StateMessage } from "@/components/shell";
 import type { AuditEvent, Health, PublicAccount } from "@/lib/domain";
+
+const services = [
+  ["model", "Model"],
+  ["ocr", "OCR"],
+  ["index", "Index"],
+] as const;
+
+function SimulatedNote() {
+  return <p className="text-[12px] text-muted">Simulated. Nothing pings the real services yet.</p>;
+}
+
+function StatRow({ stats }: { stats: { label: string; value: number }[] }) {
+  return (
+    <dl className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">
+      {stats.map((stat) => (
+        <div key={stat.label} className="min-w-0">
+          <dt className="text-[12px] text-muted">{stat.label}</dt>
+          <dd className="mt-0.5 text-[18px] font-medium tabular-nums text-ink">{formatCount(stat.value)}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
 
 export function OverviewScreen() {
   const query = useQuery({
@@ -33,38 +56,56 @@ export function OverviewScreen() {
       <Panel title="Overview">
         {query.isLoading ? <p className="text-[14px] text-muted" role="status">Loading the overview</p> : null}
         {data ? (
-          <div className="space-y-6">
-            <section className="rounded-panel border border-line bg-panel p-5">
-              <h2 className="mb-4 text-[13px] font-medium">Right now</h2>
-              <Bars
-                rows={[
+          <div className="space-y-8">
+            <section className="rounded-panel bg-panel p-6 shadow-resting">
+              <h2 className="mb-5 text-lg font-semibold">Right now</h2>
+              <StatRow
+                stats={[
                   { label: "Waiting for approval", value: data.waiting },
                   { label: "Queue", value: data.queue },
                   { label: "Faculty", value: data.roles.faculty ?? 0 },
                   { label: "Slides", value: data.institutionDocs },
                 ]}
               />
-              <Link className="mt-4 inline-flex text-[14px] font-medium text-ink underline underline-offset-4" href="/super-admin/accounts">
+              <Link className="mt-5 inline-flex text-[14px] font-medium text-ink underline underline-offset-4" href="/super-admin/accounts">
                 Review accounts
               </Link>
             </section>
-            <section className="rounded-panel border border-line bg-panel p-5">
-              <h2 className="mb-4 text-[13px] font-medium">Health</h2>
-              <Bars rows={healthRows(data.health)} />
+            <section className="rounded-panel bg-panel p-6 shadow-resting">
+              <div className="mb-4 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                <h2 className="text-lg font-semibold">Health</h2>
+                <SimulatedNote />
+              </div>
+              <ul className="divide-y divide-line">
+                {services.map(([key, label]) => (
+                  <li key={key} className="flex items-center justify-between gap-3 py-2.5 text-[14px]">
+                    <span>{label}</span>
+                    <StatusPill state={data.health[key]} label={label} />
+                  </li>
+                ))}
+              </ul>
             </section>
             {words.data ? (
-              <section className="rounded-panel border border-line bg-panel p-5">
-                <h2 className="mb-4 text-[13px] font-medium">Words people asked</h2>
-                <Bars rows={words.data.activity.asked.map((item) => ({ label: item.label, value: item.count }))} />
+              <section className="rounded-panel bg-panel p-6 shadow-resting">
+                <div className="mb-5 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                  <h2 className="text-lg font-semibold">Words people asked</h2>
+                  <p className="text-[12px] text-muted">Sample counts</p>
+                </div>
+                <RankedBars
+                  label="Words people asked, sample counts"
+                  unit="asks"
+                  rows={words.data.activity.asked.map((item) => ({ label: item.label, value: item.count }))}
+                />
               </section>
             ) : null}
-            <section className="rounded-panel border border-line bg-panel">
-              <h2 className="px-4 pb-1 pt-4 text-[13px] font-medium">Live audit</h2>
+            <section className="rounded-panel bg-panel shadow-resting">
+              <h2 className="px-4 pb-1 pt-5 text-lg font-semibold">Live audit</h2>
+              <div className="px-4 pb-4 pt-3">
+                <Sparkline label="Audit events per day, last 7 days" data={countPerDay(data.audit.map((event) => event.at), 7)} />
+              </div>
               <ul className="divide-y divide-line">
                 {data.audit.map((event) => (
-                  <li key={event.id} className="px-4 py-3.5 text-[14px] leading-6 text-secondary">
-                    <span className="font-medium text-ink">{event.actor}</span> · {event.action} · {event.detail}
-                  </li>
+                  <AuditLine key={event.id} event={event} />
                 ))}
               </ul>
             </section>
@@ -92,9 +133,9 @@ export function AccountsScreen() {
         {query.isLoading ? <p className="text-[14px] text-muted" role="status">Loading accounts</p> : null}
         {!query.isLoading && accounts.length === 0 ? <StateMessage title="No one is waiting" body="New registrations show up here until you approve them." /> : null}
         {accounts.length > 0 ? (
-          <ul className="divide-y divide-line overflow-hidden rounded-panel border border-line bg-panel">
+          <ul className="divide-y divide-line overflow-hidden rounded-panel bg-panel shadow-resting">
             {accounts.map((account) => (
-              <li key={account.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
+              <li key={account.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 transition-shadow hover:z-10 hover:rounded-lg hover:shadow-hover">
                 <div className="min-w-0">
                   <p className="text-[14px] font-medium">{account.name}</p>
                   <p className="mt-0.5 text-[12px] text-muted">{account.username} · {account.email}</p>
@@ -124,20 +165,39 @@ export function InstitutionsScreen() {
         "/api/harness/institutions",
       ),
   });
+  const schools = query.data?.institutions ?? [];
+  const metrics = [
+    ["people", "People"],
+    ["documents", "Documents"],
+    ["queue", "Waiting in queue"],
+  ] as const;
   return (
     <Shell>
       <Panel title="Institutions">
-        {(query.data?.institutions.length ?? 0) === 0 && !query.isLoading ? <p className="text-[14px] text-muted">No schools yet.</p> : null}
-        {(query.data?.institutions.length ?? 0) > 0 ? (
-          <ul className="divide-y divide-line rounded-panel border border-line bg-panel">
+        {query.isLoading ? <p className="text-[14px] text-muted" role="status">Loading schools</p> : null}
+        {schools.length === 0 && !query.isLoading ? <p className="text-[14px] text-muted">No schools yet.</p> : null}
+        {schools.length > 1 ? (
+          <section className="mb-6 rounded-panel bg-panel p-6 shadow-resting">
+            <h2 className="mb-5 text-lg font-semibold">Side by side</h2>
+            <div className="grid gap-6">
+              {metrics.map(([key, title]) => (
+                <div key={key} className="min-w-0">
+                  <h3 className="mb-2 text-[12px] text-muted">{title}</h3>
+                  <RankedBars label={`${title} by school`} rows={schools.map((school) => ({ label: school.name, value: school[key] }))} />
+                </div>
+              ))}
+            </div>
+          </section>
+        ) : null}
+        {schools.length > 0 ? (
+          <ul className="divide-y divide-line rounded-panel bg-panel shadow-resting">
             {query.data?.institutions.map((institution) => (
               <li key={institution.id} className="px-4 py-4">
                 <p className="text-[14px] font-medium">{institution.name}</p>
                 <p className="mt-0.5 text-[12px] text-muted">{institution.city}</p>
-                <p className="mt-2 text-[14px] text-secondary">
-                  {institution.people} people · {institution.documents} slides · {institution.personal} in My folder · {institution.queue} waiting
+                <p className="mt-2 text-[14px] tabular-nums text-secondary">
+                  {formatCount(institution.people)} people · {formatCount(institution.documents)} documents · {formatCount(institution.queue)} waiting
                 </p>
-                {institution.documents === 0 ? <p className="mt-2 text-[14px]">No documents yet.</p> : null}
               </li>
             ))}
           </ul>
@@ -162,35 +222,23 @@ export function HealthScreen() {
   return (
     <Shell>
       <Panel title="Health">
+        <div className="mb-3">
+          <SimulatedNote />
+        </div>
         {health ? (
-          <section className="mb-6 rounded-panel border border-line bg-panel p-5">
-            <h2 className="mb-4 text-[13px] font-medium">Services</h2>
-            <Bars rows={healthRows(health)} />
-          </section>
-        ) : null}
-        {health ? (
-          <ul className="divide-y divide-line overflow-hidden rounded-panel border border-line bg-panel">
-            {(
-              [
-                ["model", "Model"],
-                ["ocr", "OCR"],
-                ["index", "Index"],
-              ] as const
-            ).map(([key, label]) => (
-              <li key={key} className="flex items-center justify-between gap-3 px-4 py-3.5">
+          <ul className="divide-y divide-line overflow-hidden rounded-panel bg-panel shadow-resting">
+            {services.map(([key, label]) => (
+              <li key={key} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
                 <div className="flex items-center gap-3">
-                  <span className={health[key] === "up" ? "size-2 rounded-full bg-success" : "size-2 rounded-full bg-danger"} aria-hidden />
-                  <div>
-                    <p className="text-[14px] font-medium">{label}</p>
-                    <p className="text-[12px] text-muted">{health[key] === "up" ? "Running" : "Offline"}</p>
-                  </div>
+                  <p className="text-[14px] font-medium">{label}</p>
+                  <StatusPill state={health[key]} label={label} />
                 </div>
                 <button
                   className="h-8 rounded-lg px-3 text-[13px] text-secondary hover:bg-soft hover:text-ink"
                   type="button"
                   onClick={() => update.mutate({ [key]: health[key] === "up" ? "down" : "up" })}
                 >
-                  Mark {health[key] === "up" ? "offline" : "running"}
+                  Mark {health[key] === "up" ? "down" : "running"}
                 </button>
               </li>
             ))}

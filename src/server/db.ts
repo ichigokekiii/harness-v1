@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { AuditEvent, DB } from "@/lib/domain";
-import { createSeed } from "@/server/seed";
+import { createSeed, SEED_VERSION } from "@/server/seed";
 
 function dbFile() {
   if (process.env.VERCEL) return path.join("/tmp", "harness-db.json");
@@ -18,7 +18,9 @@ export function loadDb(): DB {
   if (memory) return memory;
   const file = dbFile();
   try {
-    memory = JSON.parse(readFileSync(file, "utf8")) as DB;
+    const stored = JSON.parse(readFileSync(file, "utf8")) as DB;
+    if (stored.seedVersion !== SEED_VERSION) throw new Error("Stale sample store.");
+    memory = stored;
   } catch {
     memory = createSeed();
     saveDb(memory);

@@ -30,6 +30,9 @@ const pairs = [
   ["primary-ink", "primary", 4.5],
   ["danger", "bg-root", 4.5],
   ["warning", "bg-root", 4.5],
+  ["accent-ink", "accent", 4.5],
+  ["accent", "bg-panel", 4.5],
+  ["accent", "accent-soft", 4.5],
   ["cite-ink", "cite", 4.5],
 ];
 

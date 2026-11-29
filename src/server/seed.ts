@@ -46,21 +46,22 @@ const tasks: EvalTask[] = [
   ];
 });
 
-const attempts: EvalAttempt[] = tasks.map((task, index) => {
-  const skipped = index === 3;
-  const timedOut = index === 6;
-  return {
-    taskId: task.id,
-    outcome: skipped ? "skip" : timedOut ? "timeout" : "success",
-    score: skipped || timedOut ? null : 1,
-    ms: skipped || timedOut ? null : 45000 + index * 1000,
-    notes: skipped ? "Skipped." : timedOut ? "Timed out." : "Finished the sample task.",
-    participantId: "",
-  };
-});
+// Every study task starts unscored. Scores come only from a real session.
+const attempts: EvalAttempt[] = tasks.map((task) => ({
+  taskId: task.id,
+  outcome: "pending",
+  score: null,
+  ms: null,
+  notes: "",
+  participantId: "",
+}));
+
+/** Bump when the seed changes so a stale local store resets on load. */
+export const SEED_VERSION = 2;
 
 export function createSeed(): DB {
   return {
+    seedVersion: SEED_VERSION,
     users: [
       {
         id: "user-faculty",
@@ -344,7 +345,7 @@ export function createSeed(): DB {
       },
       {
         id: "thread-superseded",
-        title: "Attendance memo",
+        title: "Attendance policy",
         ownerId: "user-faculty",
         institutionId: "inst-sample",
         updatedAt: now,
@@ -352,25 +353,37 @@ export function createSeed(): DB {
           {
             id: "msg-super-user",
             role: "user",
-            content: "What does the attendance memo say?",
+            content: "What is the attendance policy?",
             createdAt: now,
           },
           {
             id: "msg-super-assistant",
             role: "assistant",
-            kind: "superseded",
+            kind: "grounded",
             createdAt: now,
             source: "sample",
             content:
-              "Attendance memo 2024 (sample) says three unexcused absences start a review. That memo is superseded by Attendance memo 2025 (sample).",
+              "Attendance memo 2025 (sample) says five unexcused absences start a review with the class adviser. For history only: the older Attendance memo 2024 (sample) started a review at three absences. That memo is superseded and no longer applies.",
             segments: [
               {
-                text: "Attendance memo 2024 (sample) says three unexcused absences start a review.",
+                text: "Attendance memo 2025 (sample) says five unexcused absences start a review with the class adviser.",
                 cite: 1,
               },
-              { text: " That memo is superseded by Attendance memo 2025 (sample)." },
+              {
+                text: " For history only: the older Attendance memo 2024 (sample) started a review at three absences. That memo is superseded and no longer applies.",
+              },
             ],
             citations: [
+              {
+                id: "cite-2025",
+                docId: "doc-attendance-new",
+                title: "Attendance memo 2025 (sample)",
+                page: 1,
+                snippet: "Five unexcused absences start a review with the class adviser.",
+                highlightTop: 36,
+                highlightHeight: 16,
+                status: "current",
+              },
               {
                 id: "cite-2024",
                 docId: "doc-attendance-old",
@@ -380,7 +393,7 @@ export function createSeed(): DB {
                 highlightTop: 36,
                 highlightHeight: 16,
                 status: "superseded",
-                note: "Superseded by Attendance memo 2025 (sample).",
+                note: "History only. Attendance memo 2024 (sample) is superseded by Attendance memo 2025 (sample).",
               },
             ],
           },
@@ -491,10 +504,8 @@ export function createSeed(): DB {
         updatedAt: now,
         log: [
           { id: "log-1", kind: "user", text: "A grade 7 writing lesson on showing instead of telling.", at: now },
-          { id: "log-2", kind: "step", label: "Read source", state: "done" },
+          { id: "log-2", kind: "step", label: "Load sample frames", state: "done" },
           { id: "log-3", kind: "step", label: "Draft section", state: "done" },
-          { id: "log-4", kind: "step", label: "Cite page", state: "done" },
-          { id: "log-5", kind: "step", label: "Check gaps", state: "done" },
           { id: "log-6", kind: "note", text: "Draft-AI, teacher edit required." },
         ],
         shapes: [
@@ -537,7 +548,7 @@ export function createSeed(): DB {
       asked: [
         { label: "Grade 7 ecosystems", count: 4 },
         { label: "Lab hours", count: 2 },
-        { label: "Attendance memo", count: 1 },
+        { label: "Attendance policy", count: 1 },
       ],
       opened: [
         { title: "Grade 7 Ecosystems (sample)", count: 6 },

@@ -37,8 +37,8 @@ test("a bad upload is rejected and a share stays pending", async ({ page }) => {
     buffer: Buffer.from("hello"),
   });
   await expect(page.getByText("Use a PDF, JPEG, or PNG.")).toBeVisible();
-  await page.getByRole("button", { name: "Share to institution library" }).click();
-  await expect(page.getByText("share pending")).toBeVisible();
+  await expect(page.getByText(/Waiting for review/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Share to institution library" })).toHaveCount(0);
 });
 
 test("approve updates the queue", async ({ page }) => {
@@ -52,7 +52,7 @@ test("space undo restores a deleted frame", async ({ page }) => {
   await login(page, "faculty");
   await page.goto("/space/board-ecosystems");
   await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
-  const frame = page.getByRole("button", { name: "Show, don't tell", exact: true });
+  const frame = page.getByRole("button", { name: /^Show, don't tell/ });
   await frame.focus();
   await page.keyboard.press("Delete");
   await expect(frame).toHaveCount(0);
@@ -60,7 +60,7 @@ test("space undo restores a deleted frame", async ({ page }) => {
   await expect(frame).toHaveCount(1);
 });
 
-test("eval csv has 10 rows", async ({ page }) => {
+test("eval csv has 10 unscored rows", async ({ page }) => {
   await login(page, "admin");
   const text = await page.evaluate(async () => {
     const response = await fetch("/api/harness/eval/export");
@@ -68,8 +68,8 @@ test("eval csv has 10 rows", async ({ page }) => {
   });
   const rows = text.trim().split("\n");
   expect(rows).toHaveLength(11);
-  expect(text).toContain("skip");
-  expect(text).toContain("timeout");
+  // Eval tasks start unscored.
+  expect(rows.slice(1).every((row) => row.split(",")[3] === "pending")).toBeTruthy();
 });
 
 for (const width of [390, 1280]) {

@@ -19,6 +19,10 @@
   --primary-ink: #f7f7f4;
   --navy: #000033;
   --gold: #fdcc01;
+  --accent: #8a5900;
+  --accent-hover: #714a00;
+  --accent-ink: #fff8ea;
+  --accent-soft: #f6e8cf;
   --danger: #b4232f;
   --danger-ink: #ffffff;
   --warning: #8a5a00;
@@ -26,9 +30,12 @@
   --cite: #f3d56a;
   --cite-ink: #26251e;
   --cite-border: #8a6a12;
-  --focus: #26251e;
+  --focus: #8a5900;
   --shadow: 0 12px 32px -8px rgb(38 37 30 / 18%), 0 0 0 1px rgb(38 37 30 / 8%);
   --shadow-composer: 0 0 0 1px rgb(38 37 30 / 10%), 0 8px 24px -10px rgb(38 37 30 / 22%);
+  --shadow-resting: 0 2px 8px -2px rgb(38 37 30 / 10%), 0 0 0 1px rgb(38 37 30 / 6%);
+  --shadow-hover: 0 8px 20px -6px rgb(38 37 30 / 16%), 0 0 0 1px rgb(38 37 30 / 8%);
+  --shadow-popover: 0 12px 32px -8px rgb(38 37 30 / 18%), 0 0 0 1px rgb(38 37 30 / 8%);
 }
 
 .dark {
@@ -47,6 +54,10 @@
   --primary-hover: #d7d6d5;
   --primary-ink: #14120b;
   --navy: #0c1a33;
+  --accent: #e3b23c;
+  --accent-hover: #ecc568;
+  --accent-ink: #14120b;
+  --accent-soft: #3a2d12;
   --danger: #ff9a9a;
   --danger-ink: #3b0a0a;
   --warning: #f0c36a;
@@ -54,9 +65,56 @@
   --cite: #e6c35c;
   --cite-ink: #1b1913;
   --cite-border: #e6c35c;
-  --focus: #edecec;
+  --focus: #e3b23c;
   --shadow: 0 16px 40px -8px rgb(0 0 0 / 55%), 0 0 0 1px rgb(237 236 236 / 8%);
   --shadow-composer: 0 0 0 1px rgb(237 236 236 / 9%), 0 10px 30px -12px rgb(0 0 0 / 60%);
+  --shadow-resting: 0 2px 10px -2px rgb(0 0 0 / 35%), 0 0 0 1px rgb(237 236 236 / 6%);
+  --shadow-hover: 0 10px 26px -8px rgb(0 0 0 / 45%), 0 0 0 1px rgb(237 236 236 / 8%);
+  --shadow-popover: 0 16px 40px -8px rgb(0 0 0 / 55%), 0 0 0 1px rgb(237 236 236 / 8%);
+}
+
+html[data-school="inst-sample"] {
+  --primary: #1e3a5f;
+  --primary-hover: #2a4d7a;
+  --primary-ink: #f7f7f4;
+  --accent: #1e3a5f;
+  --accent-hover: #2a4d7a;
+  --accent-ink: #f7f7f4;
+  --accent-soft: #dce6f0;
+  --focus: #1e3a5f;
+}
+
+html.dark[data-school="inst-sample"] {
+  --primary: #c5d4e8;
+  --primary-hover: #e4edf6;
+  --primary-ink: #14120b;
+  --accent: #c5d4e8;
+  --accent-hover: #e4edf6;
+  --accent-ink: #14120b;
+  --accent-soft: #1f3550;
+  --focus: #c5d4e8;
+}
+
+html[data-school="inst-north"] {
+  --primary: #1f6b4a;
+  --primary-hover: #2a8660;
+  --primary-ink: #f7f7f4;
+  --accent: #1f6b4a;
+  --accent-hover: #2a8660;
+  --accent-ink: #f7f7f4;
+  --accent-soft: #dcefe5;
+  --focus: #1f6b4a;
+}
+
+html.dark[data-school="inst-north"] {
+  --primary: #b7e0cb;
+  --primary-hover: #d7f0e3;
+  --primary-ink: #14120b;
+  --accent: #b7e0cb;
+  --accent-hover: #d7f0e3;
+  --accent-ink: #14120b;
+  --accent-soft: #163a2a;
+  --focus: #b7e0cb;
 }
 
 @theme inline {
@@ -74,6 +132,10 @@
   --color-primary-ink: var(--primary-ink);
   --color-navy: var(--navy);
   --color-gold: var(--gold);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-soft: var(--accent-soft);
   --color-danger: var(--danger);
   --color-danger-ink: var(--danger-ink);
   --color-warning: var(--warning);
@@ -89,6 +151,29 @@
   --radius-composer: 26px;
   --shadow-pop: var(--shadow);
   --shadow-composer: var(--shadow-composer);
+  --shadow-resting: var(--shadow-resting);
+  --shadow-hover: var(--shadow-hover);
+  --shadow-popover: var(--shadow-popover);
+
+  /* Type scale: use as text-xs/sm/base/lg/xl/2xl utilities (Tailwind v4 reads --text-*). */
+  --text-xs: 12px;
+  --text-xs--line-height: 1.4;
+  --text-sm: 14px;
+  --text-sm--line-height: 1.45;
+  --text-base: 16px;
+  --text-base--line-height: 1.5;
+  --text-lg: 20px;
+  --text-lg--line-height: 1.35;
+  --text-xl: 28px;
+  --text-xl--line-height: 1.2;
+  --text-xl--letter-spacing: -0.02em;
+  --text-2xl: 36px;
+  --text-2xl--line-height: 1.12;
+  --text-2xl--letter-spacing: -0.03em;
+
+  /* Weight pairing: use Tailwind's font-semibold for headings/stat numbers, font-normal for body. */
+  --font-weight-heading: 600;
+  --font-weight-body: 400;
 }
 
 @layer base {
