@@ -8,12 +8,14 @@ import type {
   ChatMessage,
   DB,
   LibraryDocument,
+  QueueItem,
+  RejectReason,
   Role,
   Session,
   Shape,
 } from "@/lib/domain";
 import { publicAccount, roleWords } from "@/lib/domain";
-import { isWaiting } from "@/lib/queue";
+import { canBulkApprove, isWaiting, rejectReasons } from "@/lib/queue";
 import { adminCounts, buildAdminHome, homeRanges, type HomeRange } from "@/server/admin-home";
 import { readSessionToken, tokenFromCookieHeader } from "@/lib/session";
 import { addAudit, loadDb, resetDb, updateDb } from "@/server/db";
@@ -43,6 +45,8 @@ const reviewSchema = z.object({
     visibility: z.enum(["department", "institution"]),
     inputType: z.enum(["scan", "photo", "digital"]).nullable().optional(),
   }),
+  reason: z.enum(["unreadable", "wrong_document", "duplicate", "personal_data", "other"]).optional(),
+  confirmedText: z.boolean().optional(),
 });
 
 const inviteSchema = z.object({
@@ -284,6 +288,73 @@ export async function loginFastApi(email: string, password: string) {
   } catch {
     return null;
   }
+}
+
+/**
+ * Record a decision on a queue page and keep its document in step. A snapshot of the page and its
+ * document is kept on the item so Undo can restore both exactly.
+ */
+function decide(next: DB, item: QueueItem, action: "approve" | "reject" | "needs_transcription", session: Session, options: { reason?: RejectReason }) {
+  const at = new Date().toISOString();
+  const { before: _previous, ...snapshot } = item;
+  void _previous;
+  const doc = item.documentId ? next.documents.find((entry) => entry.id === item.documentId) : undefined;
+  item.before = { item: structuredClone(snapshot), document: doc ? structuredClone(doc) : null };
+  item.status = action === "approve" ? "approved" : action === "reject" ? "rejected" : "needs_transcription";
+  if (action !== "needs_transcription") item.decidedAt = at;
+  if (action === "reject") item.rejectReason = options.reason ?? "other";
+  if (doc && action === "approve") {
+    if (doc.scope === "personal") {
+      doc.scope = "institution";
+      doc.visibility = item.metadata.visibility;
+      doc.subject = item.metadata.subject;
+      doc.grade = item.metadata.grade;
+      doc.department = item.metadata.department;
+    }
+    doc.status = "approved";
+    doc.shareStatus = doc.shareStatus ? "approved" : undefined;
+    doc.approvedAt = at;
+  }
+  if (doc && action === "reject" && doc.scope === "personal") {
+    doc.shareStatus = "rejected";
+    doc.status = "rejected";
+  }
+  if (!doc && action === "approve") {
+    const created: LibraryDocument = {
+      id: nid("doc"),
+      title: item.title,
+      scope: "institution",
+      ownerId: session.userId,
+      institutionId: item.institutionId,
+      department: item.metadata.department,
+      subject: item.metadata.subject,
+      grade: item.metadata.grade,
+      kind: "pdf",
+      visibility: item.metadata.visibility,
+      status: "approved",
+      retrieval: true,
+      version: 1,
+      pageCount: item.pageCount,
+      updatedAt: at,
+      approvedAt: at,
+      versions: [{ version: 1, updatedAt: at, note: "Approved from the queue." }],
+    };
+    next.documents.unshift(created);
+    item.documentId = created.id;
+    item.before.createdDocumentId = created.id;
+  }
+  const page = item.pageCount > 1 ? `, page ${item.page}` : "";
+  addAudit(next, {
+    actor: session.name,
+    action,
+    detail:
+      action === "approve"
+        ? `Approved ${item.title}${page}.`
+        : action === "reject"
+          ? `Rejected ${item.title}${page}: ${rejectReasons[item.rejectReason ?? "other"].toLowerCase()}.`
+          : `Sent ${item.title}${page} back for transcription.`,
+    institutionId: item.institutionId,
+  });
 }
 
 export async function handle(method: string, parts: string[], request: Request) {
@@ -535,17 +606,54 @@ export async function handle(method: string, parts: string[], request: Request) 
     const denied = deny(session, ["institution_admin"]);
     if (denied) return denied;
     if (!session) return fail("Sign in again.", 401);
+    const institutionId = userOf(db, session)?.institutionId ?? "";
     if (method === "GET" && !parts[1]) {
       // Approved and rejected items leave the queue. Their status lives on the document.
-      const institutionId = userOf(db, session)?.institutionId ?? "";
-      return json({
-        items: db.queue.filter((entry) => entry.institutionId === institutionId && isWaiting(entry)),
-      });
+      // Passed lists what was auto-indexed at 95% or more, so an admin can audit what never waited.
+      const mine = db.queue.filter((entry) => entry.institutionId === institutionId);
+      return json({ items: mine.filter(isWaiting), passed: mine.filter((entry) => entry.status === "auto_indexed") });
     }
     if (method === "GET" && parts[1]) {
-      const item = db.queue.find((entry) => entry.id === parts[1]);
+      const item = db.queue.find((entry) => entry.id === parts[1] && entry.institutionId === institutionId);
       if (!item) return fail("Queue item not found.", 404);
       return json({ item });
+    }
+    if (method === "POST" && parts[1] === "approve") {
+      // Bulk approve: quick-check pages only, all or nothing (plan §5.3).
+      const body = z.object({ ids: z.array(z.string()).min(1).max(100) }).safeParse(await request.json().catch(() => ({})));
+      if (!body.success) return fail("Choose pages to approve.", 400);
+      const items = body.data.ids.map((id) => db.queue.find((entry) => entry.id === id && entry.institutionId === institutionId));
+      if (items.some((item) => !item)) return fail("Queue item not found.", 404);
+      const refused = items.filter((item) => item && !canBulkApprove(item));
+      if (refused.length) return fail(`Open ${refused[0]?.title} to review it. Bulk approve is for quick-check pages only.`, 409);
+      updateDb((next) => {
+        for (const id of body.data.ids) {
+          const item = next.queue.find((entry) => entry.id === id);
+          if (item) decide(next, item, "approve", session, {});
+        }
+      });
+      return json({ ok: true });
+    }
+    if (method === "POST" && parts[1] === "undo") {
+      const body = z.object({ ids: z.array(z.string()).min(1).max(100) }).safeParse(await request.json().catch(() => ({})));
+      if (!body.success) return fail("Choose pages to restore.", 400);
+      const items = body.data.ids.map((id) => db.queue.find((entry) => entry.id === id && entry.institutionId === institutionId));
+      if (items.some((item) => !item?.before)) return fail("That decision can no longer be undone.", 409);
+      updateDb((next) => {
+        for (const id of body.data.ids) {
+          const index = next.queue.findIndex((entry) => entry.id === id);
+          const before = next.queue[index]?.before;
+          if (!before) continue;
+          next.queue[index] = structuredClone(before.item);
+          if (before.createdDocumentId) next.documents = next.documents.filter((doc) => doc.id !== before.createdDocumentId);
+          if (before.document) {
+            const docIndex = next.documents.findIndex((doc) => doc.id === before.document?.id);
+            if (docIndex >= 0) next.documents[docIndex] = structuredClone(before.document);
+          }
+          addAudit(next, { actor: session.name, action: "undo_review", detail: `Undid the decision on ${before.item.title}.`, institutionId: before.item.institutionId });
+        }
+      });
+      return json({ ok: true });
     }
     if (method === "POST" && parts[1] === "upload") {
       const body = uploadSchema.safeParse(await request.json().catch(() => ({})));
@@ -584,65 +692,20 @@ export async function handle(method: string, parts: string[], request: Request) 
     if (method === "POST" && parts[2] === "review") {
       const body = reviewSchema.safeParse(await request.json().catch(() => ({})));
       if (!body.success) return fail("Check the metadata.", 400);
-      let missing = false;
+      if (body.data.action === "reject" && !body.data.reason) return fail("Choose why you are rejecting the page.", 400);
+      const item = db.queue.find((entry) => entry.id === parts[1] && entry.institutionId === institutionId);
+      if (!item) return fail("Queue item not found.", 404);
+      if (!isWaiting(item)) return fail("That page was already reviewed.", 409);
+      if (body.data.action === "approve" && item.flags.length && !body.data.confirmedText) {
+        return fail("This page may contain injected instructions. Confirm you checked the text before approving.", 409);
+      }
       updateDb((next) => {
-        const item = next.queue.find((entry) => entry.id === parts[1]);
-        if (!item) {
-          missing = true;
-          return;
-        }
-        item.ocrText = body.data.ocrText;
-        item.metadata = { ...body.data.metadata, inputType: body.data.metadata.inputType === undefined ? item.metadata.inputType : body.data.metadata.inputType };
-        item.status = body.data.action === "approve" ? "approved" : body.data.action === "reject" ? "rejected" : "needs_transcription";
-        if (item.status !== "needs_transcription") item.decidedAt = new Date().toISOString();
-        if (item.documentId) {
-          const doc = next.documents.find((entry) => entry.id === item.documentId);
-          if (doc && body.data.action === "approve") {
-            doc.scope = "institution";
-            doc.visibility = body.data.metadata.visibility;
-            doc.status = "approved";
-            doc.shareStatus = "approved";
-            doc.subject = body.data.metadata.subject;
-            doc.grade = body.data.metadata.grade;
-            doc.department = body.data.metadata.department;
-          }
-          if (doc && body.data.action === "reject") {
-            doc.shareStatus = "rejected";
-            doc.status = "rejected";
-          }
-        } else if (body.data.action === "approve") {
-          next.documents.unshift({
-            id: nid("doc"),
-            title: item.title,
-            scope: "institution",
-            ownerId: session.userId,
-            institutionId: item.institutionId,
-            department: body.data.metadata.department,
-            subject: body.data.metadata.subject,
-            grade: body.data.metadata.grade,
-            kind: "pdf",
-            visibility: body.data.metadata.visibility,
-            status: "approved",
-            retrieval: true,
-            version: 1,
-            pageCount: 1,
-            updatedAt: new Date().toISOString(),
-            versions: [{ version: 1, updatedAt: new Date().toISOString(), note: "Approved from the queue." }],
-          });
-        }
-        addAudit(next, {
-          actor: session.name,
-          action: body.data.action,
-          detail:
-            body.data.action === "approve"
-              ? `Approved ${item.title}.`
-              : body.data.action === "reject"
-                ? `Rejected ${item.title}.`
-                : `Sent ${item.title} back for transcription.`,
-          institutionId: item.institutionId,
-        });
+        const target = next.queue.find((entry) => entry.id === item.id);
+        if (!target) return;
+        target.ocrText = body.data.ocrText;
+        target.metadata = { ...body.data.metadata, inputType: body.data.metadata.inputType === undefined ? target.metadata.inputType : body.data.metadata.inputType };
+        decide(next, target, body.data.action, session, { reason: body.data.reason });
       });
-      if (missing) return fail("Queue item not found.", 404);
       return json({ ok: true });
     }
   }

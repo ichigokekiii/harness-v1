@@ -112,3 +112,67 @@ test.describe("Home", () => {
     expect(open).toBe(5);
   });
 });
+
+test.describe("OCR review queue", () => {
+  const rows = (page: import("@playwright/test").Page) => page.getByRole("table", { name: "Pages waiting for review" }).locator("tbody tr");
+
+  test("lists lowest confidence first and filters by band", async ({ page }) => {
+    await login(page, "admin");
+    await page.goto("/admin/queue");
+    await expect(rows(page)).toHaveCount(12);
+    await expect(rows(page).first()).toContainText("62%");
+    await page.getByRole("button", { name: "Needs a person 3" }).click();
+    await expect(rows(page)).toHaveCount(3);
+    await page.getByRole("button", { name: "Flagged 1" }).click();
+    await expect(rows(page)).toHaveCount(1);
+    await expect(rows(page).first()).toContainText("Possible injected instructions");
+  });
+
+  test("links from Home land filtered", async ({ page }) => {
+    await login(page, "admin");
+    await page.goto("/admin/queue?age=d7");
+    await expect(rows(page)).toHaveCount(1);
+    await expect(rows(page).first()).toContainText("Blurry attendance sheet");
+    await page.getByRole("link", { name: /Clear the age filter/ }).click();
+    await expect(rows(page)).toHaveCount(12);
+    await page.goto("/admin/queue?band=person");
+    await expect(rows(page)).toHaveCount(3);
+  });
+
+  test("bulk approve asks first, then Undo puts the pages back", async ({ page }) => {
+    await login(page, "admin");
+    await page.goto("/admin/queue");
+    await expect(page.getByRole("checkbox", { name: "Select Staff memo draft (sample)" })).toBeDisabled();
+    await expect(page.getByRole("checkbox", { name: "Select Grade 7 worksheet scan (sample)" })).toBeDisabled();
+    await page.getByRole("checkbox", { name: "Select Attendance policy annex (sample)" }).check();
+    await page.getByRole("checkbox", { name: "Select Field trip waiver (sample)" }).check();
+    await page.getByRole("button", { name: "Approve 2" }).click();
+    const dialog = page.getByRole("dialog", { name: "Approve 2 pages?" });
+    await expect(dialog).toContainText("Field trip waiver (sample)");
+    await dialog.getByRole("button", { name: "Approve 2 pages" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Approved 2 pages." })).toBeVisible();
+    await expect(rows(page)).toHaveCount(10);
+    await expect(page.getByRole("navigation", { name: "Primary" }).getByRole("link", { name: "OCR review 10 waiting" })).toBeVisible();
+    await page.getByRole("button", { name: "Undo" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Moved 2 pages back to the queue." })).toBeVisible();
+    await expect(rows(page)).toHaveCount(12);
+    await expect(page.getByRole("navigation", { name: "Primary" }).getByRole("link", { name: "OCR review 12 waiting" })).toBeVisible();
+  });
+
+  test("the server refuses to bulk approve flagged or low pages", async ({ page }) => {
+    await login(page, "admin");
+    const statuses = await page.evaluate(async () => {
+      const post = (ids: string[]) =>
+        fetch("/api/harness/queue/approve", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ids }) }).then((response) => response.status);
+      return [await post(["queue-annex", "queue-memo"]), await post(["queue-worksheet"]), (await (await fetch("/api/harness/counts")).json()).queue];
+    });
+    expect(statuses).toEqual([409, 409, 12]);
+  });
+
+  test("on a phone each card keeps its Review link", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await login(page, "admin");
+    await page.goto("/admin/queue");
+    await expect(page.getByRole("link", { name: "Review Grade 7 worksheet scan (sample)" })).toBeVisible();
+  });
+});

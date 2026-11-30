@@ -1,4 +1,4 @@
-import type { QueueItem } from "@/lib/domain";
+import type { QueueItem, RejectReason } from "@/lib/domain";
 
 /** Pages at or above this confidence are indexed on upload and never wait (paper threshold). */
 export const AUTO_INDEX = 95;
@@ -62,3 +62,11 @@ export function nextToReview(items: QueueItem[], currentId: string): QueueItem |
 export function canBulkApprove(item: QueueItem) {
   return item.status === "needs_review" && bandOf(item) === "quick" && item.flags.length === 0;
 }
+
+export const rejectReasons: Record<RejectReason, string> = {
+  unreadable: "Can't be read",
+  wrong_document: "Wrong document",
+  duplicate: "Duplicate",
+  personal_data: "Contains personal data",
+  other: "Other",
+};

@@ -13,5 +13,5 @@ const tones: Record<BadgeTone, string> = {
 
 /** Status words, never color alone: the text carries the meaning. */
 export function Badge({ tone = "neutral", className, children }: { tone?: BadgeTone; className?: string; children: React.ReactNode }) {
-  return <span className={cn("inline-flex h-5 shrink-0 items-center gap-1 rounded-full px-2 text-12 font-medium tabular-nums", tones[tone], className)}>{children}</span>;
+  return <span className={cn("inline-flex h-5 shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 text-12 font-medium tabular-nums", tones[tone], className)}>{children}</span>;
 }

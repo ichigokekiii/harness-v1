@@ -36,7 +36,7 @@ export function ReviewScreen({ id }: { id: string }) {
     mutationFn: (action: "approve" | "reject" | "needs_transcription") =>
       call(`/api/harness/queue/${id}/review`, {
         method: "POST",
-        body: { action, ocrText: form.getValues("ocrText"), metadata: form.getValues() },
+        body: { action, ocrText: form.getValues("ocrText"), metadata: form.getValues(), reason: action === "reject" ? "other" : undefined },
       }),
     onSuccess: async (_result, action) => {
       const title = item?.title ?? "the scan";

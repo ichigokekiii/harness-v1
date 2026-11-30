@@ -121,6 +121,8 @@ export type QueueStatus = "needs_review" | "approved" | "rejected" | "needs_tran
 /** How the page reached Tabi (Fig 25 "Input type"). null means the reader could not tell. */
 export type InputType = "scan" | "photo" | "digital";
 
+export type RejectReason = "unreadable" | "wrong_document" | "duplicate" | "personal_data" | "other";
+
 /** PR 4: a page whose text reads like an instruction to the model. `line` is the matched text. */
 export type QueueFlag = { kind: "possible_injection"; line: string };
 
@@ -137,6 +139,9 @@ export type QueueItem = {
   /** Words the reader scored under 80%, underlined in the review text. */
   lowWords: string[];
   decidedAt?: string;
+  rejectReason?: RejectReason;
+  /** The page and its document as they were before the last decision, so Undo restores both. */
+  before?: { item: Omit<QueueItem, "before">; document: LibraryDocument | null; createdDocumentId?: string };
   source: "upload" | "faculty_share";
   uploadedBy: string;
   institutionId: string;
