@@ -176,3 +176,107 @@ test.describe("OCR review queue", () => {
     await expect(page.getByRole("link", { name: "Review Grade 7 worksheet scan (sample)" })).toBeVisible();
   });
 });
+
+test.describe("Review loop", () => {
+  type Item = { id: string; ocrText: string; metadata: Record<string, unknown> };
+
+  /** Leave exactly three unflagged pages waiting: the worksheet (62), the annex (88) and the lab handbook (90). */
+  async function leaveThree(page: import("@playwright/test").Page) {
+    const statuses = await page.evaluate(async () => {
+      const post = (path: string, body: unknown) =>
+        fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((response) => response.status);
+      const out: number[] = [];
+      for (const id of ["queue-memo", "queue-blurry"]) {
+        const item = (await (await fetch(`/api/harness/queue/${id}`)).json()).item as Item;
+        out.push(await post(`/api/harness/queue/${id}/review`, { action: "reject", reason: "duplicate", ocrText: item.ocrText, metadata: item.metadata }));
+      }
+      out.push(await post("/api/harness/queue/approve", { ids: ["queue-share", "queue-math", "queue-waiver", "queue-windows", "queue-rules", "queue-seating", "queue-pta"] }));
+      return out;
+    });
+    expect(statuses).toEqual([200, 200, 200]);
+  }
+
+  test("three pages reviewed with the keyboard alone, then Undo", async ({ page }) => {
+    await login(page, "admin");
+    await leaveThree(page);
+    await page.goto("/admin/queue/queue-worksheet");
+    await expect(page.getByText("1 of 3")).toBeVisible();
+    await page.keyboard.press("a");
+    await expect(page).toHaveURL(/queue-annex$/);
+    // The count is pages still waiting: the worksheet left the queue.
+    await expect(page.getByText("1 of 2")).toBeVisible();
+    await page.keyboard.press("a");
+    await expect(page).toHaveURL(/queue-lab$/);
+    await expect(page.getByText("1 of 1")).toBeVisible();
+    await page.keyboard.press("r");
+    const dialog = page.getByRole("dialog", { name: /^Reject Lab safety handbook/ });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Reject page" })).toBeDisabled();
+    await page.keyboard.press("Space");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/\/admin\/queue$/);
+    await expect(page.getByText("Nothing to review")).toBeVisible();
+    await page.getByRole("button", { name: "Undo" }).click();
+    await expect(page).toHaveURL(/queue-lab$/);
+    await expect(page.getByRole("button", { name: /^Approve/ })).toBeEnabled();
+    expect(await page.evaluate(async () => (await (await fetch("/api/harness/counts")).json()).queue)).toBe(1);
+  });
+
+  test("typing in the text does not trigger shortcuts", async ({ page }) => {
+    await login(page, "admin");
+    await page.goto("/admin/queue/queue-annex");
+    await page.getByLabel("Extracted text").click();
+    await page.keyboard.type(" a r n j");
+    await expect(page).toHaveURL(/queue-annex$/);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.getByLabel("Extracted text")).toHaveValue(/ a r n j$/);
+  });
+
+  test("holding A approves one page, not the queue", async ({ page }) => {
+    await login(page, "admin");
+    await page.goto("/admin/queue/queue-annex");
+    await expect(page.getByRole("button", { name: /^Approve/ })).toBeEnabled();
+    await page.keyboard.down("a");
+    await expect(page).not.toHaveURL(/queue-annex$/);
+    await expect(page.getByText("of 11")).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Approve/ })).toBeEnabled();
+    // Still held: the repeats now land on the next page, which is ready and approvable.
+    for (let press = 0; press < 3; press += 1) {
+      await page.keyboard.down("a");
+      await page.waitForTimeout(300);
+    }
+    await page.keyboard.up("a");
+    await page.waitForLoadState("networkidle");
+    expect(await page.evaluate(async () => (await (await fetch("/api/harness/counts")).json()).queue)).toBe(11);
+  });
+
+  test("a page reviewed twice is refused the second time", async ({ page }) => {
+    await login(page, "admin");
+    const statuses = await page.evaluate(async () => {
+      const item = (await (await fetch("/api/harness/queue/queue-annex")).json()).item;
+      const send = () =>
+        fetch("/api/harness/queue/queue-annex/review", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ action: "approve", ocrText: item.ocrText, metadata: item.metadata }),
+        }).then((response) => response.status);
+      return [await send(), await send()];
+    });
+    expect(statuses).toEqual([200, 409]);
+  });
+
+  test("J and K move between pages in review order", async ({ page }) => {
+    await login(page, "admin");
+    await page.goto("/admin/queue/queue-worksheet");
+    await expect(page.getByText("1 of 12")).toBeVisible();
+    await page.keyboard.press("j");
+    await expect(page).toHaveURL(/queue-memo$/);
+    await expect(page.getByText("2 of 12")).toBeVisible();
+    await page.keyboard.press("k");
+    await expect(page).toHaveURL(/queue-worksheet$/);
+    await page.keyboard.press("?");
+    await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeVisible();
+  });
+});

@@ -49,7 +49,7 @@ for (const theme of themes) {
         if (name === "review") {
           // The row link is hidden at phone width; open the seeded review page directly.
           await page.goto(`${base}/admin/queue/queue-worksheet`);
-          await page.getByRole("button", { name: "Approve" }).waitFor();
+          await page.getByRole("button", { name: /^Approve/ }).waitFor();
         }
         await page.screenshot({ path: `${out}${plan.user}-${name}-${tag}.png` });
       }

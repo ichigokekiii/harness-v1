@@ -45,8 +45,9 @@ test("approve updates the queue", async ({ page }) => {
   await login(page, "admin");
   await page.goto("/admin/queue");
   await page.getByRole("link", { name: "Grade 7 worksheet scan (sample)" }).first().click();
-  await page.getByRole("button", { name: "Approve" }).click();
-  await expect(page.getByText(/Status is now approved/)).toBeVisible();
+  await page.getByRole("button", { name: /^Approve/ }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Approved Grade 7 worksheet scan (sample)." })).toBeVisible();
+  await expect(page).not.toHaveURL(/queue-worksheet/);
 });
 
 test("space undo restores a deleted frame", async ({ page }) => {
