@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { RankedBars, Sparkline, StackedBars, StatusPill } from "@/components/charts";
 import { useToast } from "@/components/providers";
-import { Badge, Button, Card, CardHeader, ConfirmDialog, DataTable, EmptyState, ErrorState, Field, Skeleton, StatTile, type Column } from "@/components/ui";
+import { Badge, Button, Card, CardHeader, ConfirmDialog, DataTable, Drawer, EmptyState, ErrorState, Field, RowMenu, Skeleton, StatTile, Tabs, inputClass, type Column } from "@/components/ui";
 
 type Doc = { id: string; title: string; status: "Approved" | "Waiting" | "Removed from search"; approved: string; pages: number };
 
@@ -40,6 +40,24 @@ export function KitShowcase() {
   const toast = useToast();
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [tab, setTab] = useState<"active" | "pending" | "disabled">("pending");
+  const [drawer, setDrawer] = useState(false);
+  const withMenu: Column<Doc>[] = [
+    ...columns,
+    {
+      key: "menu",
+      header: "Actions",
+      cell: (row) => (
+        <RowMenu
+          label={`More actions for ${row.title}`}
+          items={[
+            { label: "Toggle visibility", onSelect: () => toast.push(`Changed who can see ${row.title}.`) },
+            { label: "Delete permanently", tone: "danger", onSelect: () => setConfirm(true) },
+          ]}
+        />
+      ),
+    },
+  ];
 
   return (
     <main className="mx-auto w-full max-w-[1080px] px-5 pb-24 pt-8 md:px-10 md:pt-12">
@@ -140,11 +158,32 @@ export function KitShowcase() {
         </div>
       </Section>
 
-      <Section title="Data table" note="Search, filter chips, sortable headers, row selection with a bulk bar, 25 per page. Stacks into cards on a phone.">
+      <Section title="Tabs, row menu, drawer" note="Phase 1. Tabs carry a count; an urgent count uses the ink badge. The row menu sits in the top layer so a table can't clip it. The drawer holds a short form.">
+        <Tabs
+          label="People"
+          value={tab}
+          onChange={setTab}
+          tabs={[
+            { key: "active", label: "Active", count: 6 },
+            { key: "pending", label: "Pending", count: 2, urgent: true },
+            { key: "disabled", label: "Disabled", count: 1 },
+          ]}
+        />
+        <Button variant="secondary" onClick={() => setDrawer(true)}>
+          Invite person
+        </Button>
+        <Drawer open={drawer} title="Invite person" onClose={() => setDrawer(false)}>
+          <Field label="Name">{(props) => <input {...props} className={inputClass} />}</Field>
+        </Drawer>
+      </Section>
+
+      <Section title="Data table" note="Search, filter chips with counts, sortable headers, row selection with a bulk bar, 25 per page. Stacks into cards on a phone.">
         <DataTable
           label="Documents"
           rows={docs}
-          columns={columns}
+          columns={withMenu}
+          rowLabel={(row) => row.title}
+          canSelect={(row) => row.status !== "Waiting"}
           rowKey={(row) => row.id}
           search={{ placeholder: "Search documents", text: (row) => row.title }}
           filters={[

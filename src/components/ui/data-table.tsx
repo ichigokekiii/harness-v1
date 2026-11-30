@@ -31,6 +31,14 @@ export function DataTable<Row>({
   error = false,
   onRetry,
   empty,
+  rowLabel,
+  canSelect,
+  initialQuery = "",
+  initialFilter,
+  defaultSort,
+  onRowOpen,
+  toolbar,
+  rowClassName,
 }: {
   rows: Row[];
   columns: Column<Row>[];
@@ -45,10 +53,28 @@ export function DataTable<Row>({
   error?: boolean;
   onRetry?: () => void;
   empty?: { title: string; body?: string; action?: React.ReactNode };
+  /** Names the row for its checkbox ("Select Grade 7 worksheet"). */
+  rowLabel?: (row: Row) => string;
+  /** Rows that may not be bulk-selected keep a disabled checkbox. */
+  canSelect?: (row: Row) => boolean;
+  initialQuery?: string;
+  /** Label of the filter chip that starts on. */
+  initialFilter?: string;
+  defaultSort?: { key: string; dir: 1 | -1 };
+  /** Clicking the row (outside its links and controls) opens it. */
+  onRowOpen?: (row: Row) => void;
+  /** Extra controls at the end of the toolbar row. */
+  toolbar?: React.ReactNode;
+  rowClassName?: (row: Row) => string | undefined;
 }) {
-  const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<number | null>(null);
-  const [sort, setSort] = useState<{ key: string; dir: 1 | -1 } | null>(null);
+  const [query, setQuery] = useState(initialQuery);
+  const [filter, setFilter] = useState<number | null>(() => {
+    const index = filters?.findIndex((item) => item.label === initialFilter) ?? -1;
+    return index >= 0 ? index : null;
+  });
+  const [sort, setSort] = useState<{ key: string; dir: 1 | -1 } | null>(defaultSort ?? null);
+  const selectable = (row: Row) => (canSelect ? canSelect(row) : true);
+  const checkboxLabel = (row: Row) => (rowLabel ? `Select ${rowLabel(row)}` : "Select row");
   const [page, setPage] = useState(0);
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
@@ -74,8 +100,9 @@ export function DataTable<Row>({
   const pages = Math.max(1, Math.ceil(visible.length / pageSize));
   const current = Math.min(page, pages - 1);
   const pageRows = visible.slice(current * pageSize, current * pageSize + pageSize);
-  const selectedRows = rows.filter((row) => selected.has(rowKey(row)));
-  const allOnPage = pageRows.length > 0 && pageRows.every((row) => selected.has(rowKey(row)));
+  const selectedRows = rows.filter((row) => selected.has(rowKey(row)) && selectable(row));
+  const selectableOnPage = pageRows.filter(selectable);
+  const allOnPage = selectableOnPage.length > 0 && selectableOnPage.every((row) => selected.has(rowKey(row)));
 
   function toggle(key: string) {
     setSelected((prev) => {
@@ -88,7 +115,7 @@ export function DataTable<Row>({
   function togglePage() {
     setSelected((prev) => {
       const next = new Set(prev);
-      for (const row of pageRows) {
+      for (const row of selectableOnPage) {
         if (allOnPage) next.delete(rowKey(row));
         else next.add(rowKey(row));
       }
@@ -101,7 +128,7 @@ export function DataTable<Row>({
 
   return (
     <div className="min-w-0">
-      {search || filters ? (
+      {search || filters || toolbar ? (
         <div className="mb-3 flex flex-wrap items-center gap-2">
           {search ? (
             <input
@@ -130,9 +157,10 @@ export function DataTable<Row>({
                 filter === index ? "border-ink bg-primary text-primary-ink" : "border-line bg-panel text-secondary hover:text-ink",
               )}
             >
-              {item.label}
+              {item.label} <span className="tabular-nums opacity-80">{rows.filter(item.test).length}</span>
             </button>
           ))}
+          {toolbar}
         </div>
       ) : null}
 
@@ -159,7 +187,9 @@ export function DataTable<Row>({
           <ul className="divide-y divide-line rounded-panel bg-panel shadow-resting md:hidden" aria-label={label}>
             {pageRows.map((row) => (
               <li key={rowKey(row)} className="flex items-start gap-3 px-4 py-3.5">
-                {bulkActions ? <input className="mt-1" type="checkbox" aria-label="Select row" checked={selected.has(rowKey(row))} onChange={() => toggle(rowKey(row))} /> : null}
+                {bulkActions ? (
+                  <input className="mt-1" type="checkbox" aria-label={checkboxLabel(row)} disabled={!selectable(row)} checked={selected.has(rowKey(row)) && selectable(row)} onChange={() => toggle(rowKey(row))} />
+                ) : null}
                 <dl className="grid min-w-0 flex-1 gap-1 text-14">
                   {columns.map((column) => (
                     <div key={column.key} className="flex min-w-0 justify-between gap-3">
@@ -177,7 +207,7 @@ export function DataTable<Row>({
                 <tr>
                   {bulkActions ? (
                     <th className="w-10 px-4 py-3">
-                      <input type="checkbox" aria-label="Select all on this page" checked={allOnPage} onChange={togglePage} />
+                      <input type="checkbox" aria-label="Select all on this page" disabled={selectableOnPage.length === 0} checked={allOnPage} onChange={togglePage} />
                     </th>
                   ) : null}
                   {columns.map((column) => {
@@ -199,10 +229,26 @@ export function DataTable<Row>({
               </thead>
               <tbody>
                 {pageRows.map((row) => (
-                  <tr key={rowKey(row)} className={cn("border-t border-line transition-shadow hover:relative hover:z-10 hover:shadow-hover", selected.has(rowKey(row)) && "bg-soft/50")}>
+                  <tr
+                    key={rowKey(row)}
+                    className={cn(
+                      "border-t border-line transition-shadow hover:relative hover:z-10 hover:shadow-hover",
+                      selected.has(rowKey(row)) && "bg-soft/50",
+                      onRowOpen && "cursor-pointer",
+                      rowClassName?.(row),
+                    )}
+                    onClick={
+                      onRowOpen
+                        ? (event) => {
+                            if ((event.target as HTMLElement).closest("a, button, input, select, label, textarea")) return;
+                            onRowOpen(row);
+                          }
+                        : undefined
+                    }
+                  >
                     {bulkActions ? (
                       <td className="px-4 py-3.5">
-                        <input type="checkbox" aria-label="Select row" checked={selected.has(rowKey(row))} onChange={() => toggle(rowKey(row))} />
+                        <input type="checkbox" aria-label={checkboxLabel(row)} disabled={!selectable(row)} checked={selected.has(rowKey(row)) && selectable(row)} onChange={() => toggle(rowKey(row))} />
                       </td>
                     ) : null}
                     {columns.map((column) => (

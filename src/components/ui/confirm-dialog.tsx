@@ -14,6 +14,7 @@ export function ConfirmDialog({
   confirmLabel,
   tone = "danger",
   loading = false,
+  confirmDisabled = false,
   onConfirm,
   onCancel,
   children,
@@ -24,6 +25,8 @@ export function ConfirmDialog({
   confirmLabel: string;
   tone?: "danger" | "primary";
   loading?: boolean;
+  /** Keep the confirm button off until the dialog's own input is complete (e.g. a reject reason). */
+  confirmDisabled?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
   children?: React.ReactNode;
@@ -55,7 +58,7 @@ export function ConfirmDialog({
         <Button variant="ghost" onClick={onCancel} autoFocus>
           Cancel
         </Button>
-        <Button variant={tone} loading={loading} onClick={onConfirm}>
+        <Button variant={tone} loading={loading} disabled={confirmDisabled} onClick={onConfirm}>
           {confirmLabel}
         </Button>
       </div>

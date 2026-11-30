@@ -10,3 +10,8 @@ export { Field, inputClass } from "./field";
 export { StatTile } from "./stat-tile";
 export type { Delta } from "./stat-tile";
 export { EmptyState, ErrorState, Skeleton } from "./states";
+export { Drawer } from "./drawer";
+export { RowMenu } from "./row-menu";
+export type { RowMenuItem } from "./row-menu";
+export { Tabs } from "./tabs";
+export type { TabItem } from "./tabs";
