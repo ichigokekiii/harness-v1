@@ -342,3 +342,52 @@ test.describe("People", () => {
     await expect(page.getByRole("table", { name: "Disabled people" })).toContainText("Mira Sample");
   });
 });
+
+test.describe("Tickets", () => {
+  test("retiring keeps the document listed as removed from search", async ({ page }) => {
+    await login(page, "admin");
+    await page.goto("/admin/tickets?kind=retirement");
+    await expect(page.getByRole("table", { name: "Open tickets" }).locator("tbody tr")).toHaveCount(2);
+    await page.getByRole("button", { name: "Retire for Retire lab hours memo A" }).click();
+    await page.getByRole("dialog", { name: "Retire lab hours memo A?" }).getByRole("button", { name: "Retire document" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Retired lab hours memo A." })).toBeVisible();
+    await page.goto("/admin/documents");
+    await expect(page.getByRole("row", { name: /Lab hours memo A/ })).toContainText("Removed from search");
+    const retired = await page.evaluate(async () => (await (await fetch("/api/harness/audit")).json()).events.filter((event: { action: string }) => event.action === "retire").length);
+    expect(retired).toBe(1);
+  });
+
+  test("Upload document opens the queue for the ticket's topic", async ({ page }) => {
+    await login(page, "admin");
+    await page.goto("/admin/tickets");
+    await page.getByRole("link", { name: "Upload document for Missing bus schedule" }).click();
+    await expect(page).toHaveURL(/\/admin\/queue\?for=ticket-bus/);
+    await expect(page.getByRole("note")).toContainText("Uploading for: Bus schedule");
+  });
+});
+
+test.describe("Audit", () => {
+  test("the unanswered filter lists this week's 9 gaps", async ({ page }) => {
+    await login(page, "admin");
+    await page.goto("/admin/audit?show=unanswered");
+    await expect(page.getByRole("combobox", { name: "Date range" })).toHaveValue("7");
+    await expect(page.getByRole("table", { name: "Audit events", exact: true }).locator("tbody tr")).toHaveCount(9);
+    await expect(page.getByRole("table", { name: "Audit events", exact: true })).not.toContainText("institution_admin");
+  });
+
+  test("Export CSV downloads the filtered rows with a header, formula-safe", async ({ page }) => {
+    await login(page, "faculty");
+    await page.getByLabel("Message").fill("=1+1 when is the science fair?");
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect(page.getByText("No reliable passage")).toBeVisible();
+    await login(page, "admin");
+    await page.goto("/admin/audit?action=ask&q=science%20fair");
+    await expect(page.getByRole("table", { name: "Audit events", exact: true }).locator("tbody tr")).toHaveCount(1);
+    const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Export CSV" }).click()]);
+    const text = await (await download.createReadStream()).toArray().then((chunks) => Buffer.concat(chunks).toString("utf8"));
+    const lines = text.trim().split("\r\n");
+    expect(lines[0]).toBe("Time,Person,Action,Object");
+    expect(lines).toHaveLength(2);
+    expect(lines[1]).toContain(",Demo Teacher,Question asked,'=1+1 when is the science fair?");
+  });
+});

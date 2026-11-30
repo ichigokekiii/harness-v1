@@ -63,8 +63,8 @@ export function DataTable<Row>({
   defaultSort?: { key: string; dir: 1 | -1 };
   /** Clicking the row (outside its links and controls) opens it. */
   onRowOpen?: (row: Row) => void;
-  /** Extra controls at the end of the toolbar row. */
-  toolbar?: React.ReactNode;
+  /** Extra controls at the end of the toolbar row. A function gets the rows the search and chips leave visible. */
+  toolbar?: React.ReactNode | ((visible: Row[]) => React.ReactNode);
   rowClassName?: (row: Row) => string | undefined;
 }) {
   const [query, setQuery] = useState(initialQuery);
@@ -157,10 +157,10 @@ export function DataTable<Row>({
                 filter === index ? "border-ink bg-primary text-primary-ink" : "border-line bg-panel text-secondary hover:text-ink",
               )}
             >
-              {item.label} <span className="tabular-nums opacity-80">{rows.filter(item.test).length}</span>
+              {item.label} <span className="tabular-nums">{rows.filter(item.test).length}</span>
             </button>
           ))}
-          {toolbar}
+          {typeof toolbar === "function" ? toolbar(visible) : toolbar}
         </div>
       ) : null}
 

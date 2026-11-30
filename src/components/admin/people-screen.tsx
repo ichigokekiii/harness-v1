@@ -133,7 +133,7 @@ export function PeopleScreen({ initialTab }: { initialTab?: string }) {
         header: "Role",
         cell: (row) => (
           <select
-            className={`${inputClass} w-44`}
+            className={inputClass.replace("w-full", "w-44")}
             aria-label={`Role for ${row.name}`}
             value={roles[row.id] ?? "faculty"}
             onChange={(event) => setRoles((current) => ({ ...current, [row.id]: event.target.value as AdminRole }))}

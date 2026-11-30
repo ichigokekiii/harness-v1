@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { ageBucket, bandOf, canBulkApprove, isWaiting, nextToReview, reviewOrder } from "../src/lib/queue";
 import { adminCounts, buildAdminHome } from "../src/server/admin-home";
+import { toCsv } from "../src/lib/csv";
 import { createSeed } from "../src/server/seed";
 
 const banned = ["xavier", "kimi", "google", "xs.edu", "gmail.com"];
@@ -119,4 +120,15 @@ console.log("fixtures ok");
   const empty = buildAdminHome({ ...db3, audit: [] }, "inst-sample", 7, now);
   expect("empty rate", empty.answered.current.percent, null);
   console.log("home fixtures ok");
+}
+
+// CSV export must never run a cell as a formula (plan Review Focus 4).
+{
+  const csv = toCsv([["at", "detail"], ["2026-11-30", "=1+1"], ["x", 'say "hi", then go'], ["y", "@SUM(A1)"]]);
+  const expected = 'at,detail\r\n2026-11-30,\'=1+1\r\nx,"say ""hi"", then go"\r\ny,\'@SUM(A1)';
+  if (csv !== expected) {
+    console.error(`CSV escaping is wrong:\n${csv}`);
+    process.exit(1);
+  }
+  console.log("csv ok");
 }

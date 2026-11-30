@@ -482,6 +482,8 @@ export async function handle(method: string, parts: string[], request: Request) 
           status: "open",
           title: thread?.title ?? "Missing document",
           detail: `${session.name} reported a missing document from ${thread?.title ?? "a chat"}.`,
+          topic: thread?.title,
+          question: [...(thread?.messages ?? [])].reverse().find((message) => message.role === "user")?.content,
           openedBy: session.name,
           institutionId: userOf(next, session)?.institutionId ?? "inst-sample",
           createdAt: new Date().toISOString(),
@@ -932,7 +934,12 @@ export async function handle(method: string, parts: string[], request: Request) 
         if (!ticket) return;
         ticket.status = "done";
         if (ticket.kind === "retirement" && ticket.documentId && body.data.action === "approve") {
-          next.documents = next.documents.filter((doc) => doc.id !== ticket.documentId);
+          // Retire removes it from search and keeps it listed for the audit trail (TC11). Only Delete permanently deletes.
+          const doc = next.documents.find((item) => item.id === ticket.documentId);
+          if (doc) {
+            doc.status = "superseded";
+            doc.supersededBy = undefined;
+          }
         }
         addAudit(next, {
           actor: session.name,
