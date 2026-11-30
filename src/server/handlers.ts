@@ -209,11 +209,14 @@ export async function loginLocal(username: string, password: string) {
   const account = db.users.find(
     (user) => user.username === parsed.data.username && user.password === parsed.data.password,
   );
+  if (account?.status === "declined") {
+    return { error: "Your school's admin declined this account.", status: 403 };
+  }
   if (!account || account.status === "disabled") {
     return { error: "That username and password did not match.", status: 401 };
   }
   if (account.status === "pending") {
-    return { error: "A super admin still needs to approve this account.", status: 403 };
+    return { error: "Your school's admin still needs to approve this account.", status: 403 };
   }
   updateDb((next) => {
     addAudit(next, {
@@ -253,6 +256,7 @@ export async function registerLocal(input: unknown) {
       department: "General",
       institutionId: next.institutions[0]?.id ?? "inst-sample",
       status: "pending",
+      requestedAt: new Date().toISOString(),
     };
     next.users.push(account);
     addAudit(next, {
@@ -714,33 +718,76 @@ export async function handle(method: string, parts: string[], request: Request) 
     const denied = deny(session, ["institution_admin"]);
     if (denied) return denied;
     if (!session) return fail("Sign in again.", 401);
+    const institutionId = userOf(db, session)?.institutionId ?? "";
     if (method === "GET") {
-      // The admin list is the institution library. Private My folder files stay out until a share is approved.
-      const institutionId = userOf(db, session)?.institutionId ?? "";
+      // The admin list is the institution library. Private personal files stay out until a share is approved.
+      const cited = new Map<string, number>();
+      for (const event of db.audit) {
+        if (event.institutionId !== institutionId || event.meta?.kind !== "question") continue;
+        for (const id of event.meta.documentIds) cited.set(id, (cited.get(id) ?? 0) + 1);
+      }
       return json({
-        documents: db.documents.filter((doc) => doc.scope === "institution" && doc.institutionId === institutionId),
+        documents: db.documents
+          .filter((doc) => doc.scope === "institution" && doc.institutionId === institutionId)
+          .map((doc) => ({ ...doc, cited: cited.get(doc.id) ?? 0 })),
       });
+    }
+    const target = db.documents.find((doc) => doc.id === parts[1] && doc.institutionId === institutionId && doc.scope === "institution");
+    if (!target) return fail("Document not found.", 404);
+    if (method === "DELETE" && parts[1]) {
+      // PR 3 (FR-17, TC1): delete permanently. Answers that cite it are wiped, because their text can quote it.
+      updateDb((next) => {
+        next.documents = next.documents.filter((doc) => doc.id !== target.id);
+        next.queue = next.queue.filter((item) => item.documentId !== target.id);
+        for (const ticket of next.tickets) {
+          if (ticket.documentId === target.id && ticket.status === "open") ticket.status = "done";
+        }
+        for (const doc of next.documents) {
+          if (doc.supersededBy === target.id) doc.supersededBy = undefined;
+        }
+        for (const thread of next.threads) {
+          for (const message of thread.messages) {
+            if (!message.citations?.some((citation) => citation.docId === target.id)) continue;
+            message.kind = "decline";
+            message.content = "This answer was removed because its source was deleted.";
+            message.citations = [];
+            message.segments = undefined;
+          }
+        }
+        addAudit(next, { actor: session.name, action: "document_deleted", detail: `Deleted ${target.title} permanently, with its search entries and cached answers.`, institutionId });
+      });
+      return json({ ok: true });
     }
     if (method === "POST" && parts[1]) {
       const body = z
         .object({
-          visibility: z.enum(["department", "institution", "private", "rejected"]).optional(),
-          status: z.enum(["approved", "pending", "rejected", "superseded"]).optional(),
+          visibility: z.enum(["department", "institution"]).optional(),
+          searchable: z.boolean().optional(),
+          supersededBy: z.string().optional(),
         })
         .safeParse(await request.json().catch(() => ({})));
       if (!body.success) return fail("Check the document.", 400);
+      const replacement = body.data.supersededBy ? db.documents.find((doc) => doc.id === body.data.supersededBy && doc.institutionId === institutionId && doc.status === "approved") : undefined;
+      if (body.data.supersededBy && (!replacement || replacement.id === target.id)) return fail("Choose an approved document to replace it.", 400);
       updateDb((next) => {
-        const doc = next.documents.find((item) => item.id === parts[1]);
+        const doc = next.documents.find((item) => item.id === target.id);
         if (!doc) return;
-        if (body.data.visibility) doc.visibility = body.data.visibility;
-        if (body.data.status) {
-          doc.status = body.data.status;
-          doc.version += 1;
-          doc.versions.push({
-            version: doc.version,
-            updatedAt: new Date().toISOString(),
-            note: `Marked ${body.data.status}.`,
-          });
+        if (body.data.visibility) {
+          doc.visibility = body.data.visibility;
+          addAudit(next, { actor: session.name, action: "visibility", detail: `Made ${doc.title} visible to the ${doc.visibility}.`, institutionId });
+        }
+        if (replacement) {
+          doc.status = "superseded";
+          doc.supersededBy = replacement.id;
+          addAudit(next, { actor: session.name, action: "supersede", detail: `Superseded ${doc.title} with ${replacement.title}.`, institutionId });
+        } else if (body.data.searchable === false) {
+          doc.status = "superseded";
+          doc.supersededBy = undefined;
+          addAudit(next, { actor: session.name, action: "remove_from_search", detail: `Removed ${doc.title} from search.`, institutionId });
+        } else if (body.data.searchable === true) {
+          doc.status = "approved";
+          doc.supersededBy = undefined;
+          addAudit(next, { actor: session.name, action: "restore_to_search", detail: `Restored ${doc.title} to search.`, institutionId });
         }
       });
       return json({ ok: true });
@@ -785,6 +832,31 @@ export async function handle(method: string, parts: string[], request: Request) 
       });
       return json({ ok: true });
     }
+    if (method === "POST" && (parts[2] === "approve" || parts[2] === "decline")) {
+      // D8: a school admin approves or declines their own school's sign-ups.
+      const body = z
+        .object({ role: z.enum(["faculty", "institution_admin"]).optional(), reason: z.string().max(300).optional() })
+        .safeParse(await request.json().catch(() => ({})));
+      if (!body.success) return fail("Check the decision.", 400);
+      const institutionId = userOf(db, session)?.institutionId ?? "";
+      const person = db.users.find((item) => item.id === parts[1] && item.institutionId === institutionId && item.role !== "super_admin");
+      if (!person) return fail("Person not found.", 404);
+      if (person.status !== "pending") return fail("That sign-up was already decided.", 409);
+      updateDb((next) => {
+        const account = next.users.find((item) => item.id === person.id);
+        if (!account) return;
+        if (parts[2] === "approve") {
+          account.status = "active";
+          account.role = body.data.role ?? account.role;
+          addAudit(next, { actor: session.name, action: "approve_account", detail: `Approved ${account.name} as ${roleWords(account.role)}.`, institutionId });
+        } else {
+          account.status = "declined";
+          const reason = body.data.reason?.trim();
+          addAudit(next, { actor: session.name, action: "decline_account", detail: `Declined ${account.name}'s sign-up${reason ? `: ${reason}` : "."}`, institutionId });
+        }
+      });
+      return json({ ok: true });
+    }
     if (method === "POST" && parts[2] === "status") {
       const body = z.object({ status: z.enum(["active", "disabled"]) }).safeParse(await request.json().catch(() => ({})));
       if (!body.success) return fail("Choose a status.", 400);
@@ -793,7 +865,7 @@ export async function handle(method: string, parts: string[], request: Request) 
       if (!target || target.institutionId !== institutionId) return fail("Person not found.", 404);
       if (target.role === "super_admin") return fail("Platform accounts are managed by a super admin.", 403);
       if (target.id === session.userId) return fail("You cannot change your own account here.", 403);
-      if (target.status === "pending") return fail("A super admin still needs to approve this account.", 409);
+      if (target.status === "pending") return fail("Approve or decline the sign-up first.", 409);
       updateDb((next) => {
         const person = next.users.find((item) => item.id === target.id);
         if (!person) return;

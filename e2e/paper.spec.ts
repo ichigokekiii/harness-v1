@@ -84,3 +84,40 @@ test.describe("PR 4: injection flag", () => {
     await expect(page.getByRole("row", { name: /Staff memo draft/ })).toContainText("Possible injected instructions");
   });
 });
+
+test.describe("PR 3: hard delete", () => {
+  test("deleting a document removes it from the library, the cited chat and leaves one audit row", async ({ page }) => {
+    await login(page, "admin");
+    await page.goto("/admin/documents");
+    await page.getByRole("button", { name: "More actions for Grade 7 Ecosystems (sample)" }).click();
+    await page.getByRole("menuitem", { name: "Delete permanently" }).click();
+    const dialog = page.getByRole("dialog", { name: "Delete Grade 7 Ecosystems (sample) permanently?" });
+    await expect(dialog).toContainText("search entries");
+    await expect(dialog).toContainText("cached answers");
+    await expect(dialog).toContainText("can't be undone");
+    await dialog.getByRole("button", { name: "Delete permanently" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Deleted Grade 7 Ecosystems (sample) permanently." })).toBeVisible();
+    await expect(page.getByRole("table", { name: "Institution documents" })).not.toContainText("Grade 7 Ecosystems (sample)");
+    const rows = await page.evaluate(async () => (await (await fetch("/api/harness/audit")).json()).events.filter((event: { action: string }) => event.action === "document_deleted").length);
+    expect(rows).toBe(1);
+
+    await login(page, "faculty");
+    await page.goto("/library");
+    await expect(page.getByText("Sample Lab Safety").first()).toBeVisible();
+    await expect(page.getByText("Grade 7 Ecosystems (sample)")).toHaveCount(0);
+    await page.goto("/chat/thread-ecosystems");
+    await expect(page.getByText("This answer was removed because its source was deleted.")).toBeVisible();
+    await expect(page.getByRole("button", { name: /Grade 7 Ecosystems/ })).toHaveCount(0);
+  });
+
+  test("Cancel deletes nothing, and an unknown id is not found", async ({ page }) => {
+    await login(page, "admin");
+    await page.goto("/admin/documents");
+    await page.getByRole("button", { name: "More actions for Sample Lab Safety" }).click();
+    await page.getByRole("menuitem", { name: "Delete permanently" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByRole("table", { name: "Institution documents" })).toContainText("Sample Lab Safety");
+    const status = await page.evaluate(async () => (await fetch("/api/harness/documents/doc-missing", { method: "DELETE" })).status);
+    expect(status).toBe(404);
+  });
+});
