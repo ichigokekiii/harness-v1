@@ -754,6 +754,33 @@ export async function handle(method: string, parts: string[], request: Request) 
       const institutionId = userOf(db, session)?.institutionId ?? "";
       return json({ tickets: db.tickets.filter((ticket) => ticket.institutionId === institutionId) });
     }
+    if (method === "POST" && !parts[1]) {
+      // From the admin Home gap list: file a missing-document ticket for an unanswered topic.
+      const body = z.object({ topic: z.string().trim().min(1).max(120), question: z.string().max(200).optional() }).safeParse(await request.json().catch(() => ({})));
+      if (!body.success) return fail("Name the topic.", 400);
+      const institutionId = userOf(db, session)?.institutionId ?? "";
+      const topic = body.data.topic;
+      if (db.tickets.some((ticket) => ticket.institutionId === institutionId && ticket.status === "open" && ticket.kind === "missing_document" && ticket.topic === topic)) {
+        return fail("A ticket for that topic is already open.", 409);
+      }
+      const id = nid("ticket");
+      updateDb((next) => {
+        next.tickets.unshift({
+          id,
+          kind: "missing_document",
+          status: "open",
+          title: `Missing document: ${topic}`,
+          detail: `Faculty asked about ${topic} and no approved page answered.`,
+          topic,
+          question: body.data.question,
+          openedBy: session.name,
+          institutionId,
+          createdAt: new Date().toISOString(),
+        });
+        addAudit(next, { actor: session.name, action: "ticket", detail: `Opened a ticket for ${topic}.`, institutionId });
+      });
+      return json({ id });
+    }
     if (method === "POST" && parts[2] === "resolve") {
       // approve: retirement tickets only. dismiss or close: any ticket.
       const body = z.object({ action: z.enum(["approve", "dismiss", "close"]) }).safeParse(await request.json().catch(() => ({})));

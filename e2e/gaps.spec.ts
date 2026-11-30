@@ -46,7 +46,7 @@ test("a selected Space object shows the inspector", async ({ page }) => {
 });
 
 const routes: { user: string; path: string }[] = [
-  { user: "admin", path: "/admin/activity" },
+  { user: "admin", path: "/admin" },
   { user: "admin", path: "/admin/queue" },
   { user: "admin", path: "/admin/queue/queue-worksheet" },
   { user: "admin", path: "/admin/audit" },

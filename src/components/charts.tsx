@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { Bar, BarChart, LabelList, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 /*
@@ -46,6 +47,7 @@ export function RankedBars({
   unit = "",
   limit = 8,
   tone = "ink",
+  layout = "axis",
 }: {
   rows: RankedRow[];
   /** Color by meaning; ranked lists of plain counts use "neutral" or the default ink. */
@@ -56,10 +58,48 @@ export function RankedBars({
   unit?: string;
   /** Show at most this many rows, highest first. */
   limit?: number;
+  /** "axis" puts labels on a y-axis (today's look). "list" puts each full label above its bar, for long titles. */
+  layout?: "axis" | "list";
 }) {
   const data = [...rows].sort((a, b) => b.value - a.value).slice(0, limit);
   if (data.length === 0) return <p className="text-14 text-muted">Nothing to show yet.</p>;
   const suffix = unit ? ` ${unit}` : "";
+  if (layout === "list") {
+    const max = Math.max(1, ...data.map((row) => row.value));
+    return (
+      <figure className="m-0">
+        <ul aria-hidden className="space-y-3">
+          {data.map((row) => (
+            <li key={row.label} title={`${row.label}: ${formatCount(row.value)}${suffix}`}>
+              <div className="flex items-baseline justify-between gap-3 text-13">
+                <span className="min-w-0 truncate text-secondary">{row.label}</span>
+                <span className="font-semibold tabular-nums text-ink">{formatCount(row.value)}</span>
+              </div>
+              <div className="mt-1 h-2 overflow-hidden rounded-[4px] bg-soft">
+                <div className="h-full rounded-[4px]" style={{ width: `${(row.value / max) * 100}%`, background: toneColor[tone] }} />
+              </div>
+            </li>
+          ))}
+        </ul>
+        <div className="sr-only">
+        <table>
+          <caption>{label}</caption>
+          <tbody>
+            {data.map((row) => (
+              <tr key={row.label}>
+                <th scope="row">{row.label}</th>
+                <td>
+                  {formatCount(row.value)}
+                  {suffix}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        </div>
+      </figure>
+    );
+  }
   return (
     <figure className="m-0 text-ink">
       <div aria-hidden className="w-full" style={{ height: data.length * 34 + 8 }}>
@@ -94,7 +134,8 @@ export function RankedBars({
           </BarChart>
         </ResponsiveContainer>
       </div>
-      <table className="sr-only">
+      <div className="sr-only">
+        <table>
         <caption>{label}</caption>
         <thead>
           <tr>
@@ -114,6 +155,7 @@ export function RankedBars({
           ))}
         </tbody>
       </table>
+        </div>
     </figure>
   );
 }
@@ -143,6 +185,8 @@ export function Sparkline({
   height = 64,
   tone = "ink",
   kind = "flow",
+  format,
+  min,
 }: {
   /** One entry per day, oldest first. Dates are "YYYY-MM-DD". */
   data: DayCount[];
@@ -156,9 +200,14 @@ export function Sparkline({
    * "level" is a snapshot each day (pages waiting), where a total is meaningless; the header shows the latest value.
    */
   kind?: "flow" | "level";
+  /** Show values as something other than a count, e.g. (n) => `${n}%` for a weekly rate. Replaces `unit`. */
+  format?: (value: number) => string;
+  /** Start the value axis here instead of 0, e.g. 80 for a rate that lives between 80 and 100. Captioned. */
+  min?: number;
 }) {
   if (data.length === 0) return null;
   const total = kind === "flow" ? data.reduce((sum, row) => sum + row.count, 0) : data[data.length - 1].count;
+  const show = (value: number) => (format ? format(value) : `${formatCount(value)} ${value === 1 ? unit.replace(/s$/, "") : unit}`);
   const first = data[0].date;
   const last = data[data.length - 1].date;
   return (
@@ -169,20 +218,20 @@ export function Sparkline({
         </span>
         <span className="tabular-nums">
           {kind === "level" ? "now " : ""}
-          {formatCount(total)} {total === 1 ? unit.replace(/s$/, "") : unit}
+          {show(total)}
         </span>
       </div>
       <div aria-hidden className="mt-1 w-full" style={{ height }}>
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={data} margin={{ top: 6, right: 6, bottom: 2, left: 6 }} accessibilityLayer={false}>
             <XAxis dataKey="date" hide />
-            <YAxis hide domain={[0, (max: number) => Math.max(1, max)]} allowDecimals={false} />
+            <YAxis hide domain={[min ?? 0, (max: number) => Math.max((min ?? 0) + 1, max)]} allowDecimals={false} />
             <Tooltip
               cursor={{ stroke: "var(--text-muted)", strokeWidth: 1 }}
               isAnimationActive={false}
               content={({ active, payload }) => {
                 const row = active ? (payload?.[0]?.payload as DayCount | undefined) : undefined;
-                return row ? <TipBox title={formatDay(row.date)} value={`${formatCount(row.count)} ${row.count === 1 ? unit.replace(/s$/, "") : unit}`} /> : null;
+                return row ? <TipBox title={formatDay(row.date)} value={show(row.count)} /> : null;
               }}
             />
             <Line
@@ -198,7 +247,9 @@ export function Sparkline({
         </ResponsiveContainer>
       </div>
       <div aria-hidden className="h-px w-full bg-[var(--text-muted)] opacity-60" />
-      <table className="sr-only">
+      {min !== undefined ? <p className="mt-1 text-11 text-muted">Scale starts at {show(min)}</p> : null}
+      <div className="sr-only">
+        <table>
         <caption>{label}</caption>
         <thead>
           <tr>
@@ -210,11 +261,12 @@ export function Sparkline({
           {data.map((row) => (
             <tr key={row.date}>
               <th scope="row">{formatDay(row.date)}</th>
-              <td>{formatCount(row.count)}</td>
+              <td>{show(row.count)}</td>
             </tr>
           ))}
         </tbody>
       </table>
+        </div>
     </figure>
   );
 }
@@ -234,7 +286,8 @@ export function StatusPill({ state, label }: { state: "up" | "down"; label?: str
 }
 
 export type StackSeries = { label: string; tone: ChartTone };
-export type StackRow = { label: string; values: number[] };
+/** `href` makes the row label a link to that row's detail (e.g. the queue filtered to one age). */
+export type StackRow = { label: string; values: number[]; href?: string };
 
 /**
  * Horizontal stacked bars, one row per category (e.g. the review queue by age). Each segment is labelled
@@ -245,13 +298,26 @@ export function StackedBars({ rows, series, label, unit = "" }: { rows: StackRow
   const suffix = unit ? ` ${unit}` : "";
   return (
     <figure className="m-0">
-      <div aria-hidden className="space-y-2.5">
+      <div className="space-y-2.5">
         {rows.map((row) => {
           const total = row.values.reduce((sum, value) => sum + value, 0);
           return (
             <div key={row.label} className="grid grid-cols-[88px_1fr_32px] items-center gap-3 text-13">
-              <span className="truncate text-secondary">{row.label}</span>
-              <span className="flex h-5 overflow-hidden rounded-[4px] bg-soft">
+              {row.href ? (
+                <Link className="truncate text-secondary hover:text-ink hover:underline" href={row.href}>
+                  {row.label}
+                  <span className="sr-only">
+                    , {formatCount(total)}
+                    {suffix}
+                  </span>
+                </Link>
+              ) : (
+                <span aria-hidden className="truncate text-secondary">
+                  {row.label}
+                </span>
+              )}
+              {/* 2px surface gap between segments so adjacent fills never touch. */}
+              <span aria-hidden className="flex h-5 gap-[2px] overflow-hidden rounded-[4px] bg-soft">
                 {row.values.map((value, index) =>
                   value > 0 ? (
                     <span
@@ -269,7 +335,9 @@ export function StackedBars({ rows, series, label, unit = "" }: { rows: StackRow
                   ) : null,
                 )}
               </span>
-              <span className="text-right font-medium tabular-nums">{total}</span>
+              <span aria-hidden className="text-right font-medium tabular-nums">
+                {total}
+              </span>
             </div>
           );
         })}
@@ -282,7 +350,8 @@ export function StackedBars({ rows, series, label, unit = "" }: { rows: StackRow
           </span>
         ))}
       </figcaption>
-      <table className="sr-only">
+      <div className="sr-only">
+        <table>
         <caption>{label}</caption>
         <thead>
           <tr>
@@ -308,6 +377,7 @@ export function StackedBars({ rows, series, label, unit = "" }: { rows: StackRow
           ))}
         </tbody>
       </table>
+        </div>
     </figure>
   );
 }

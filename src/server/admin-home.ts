@@ -23,7 +23,7 @@ export type AdminHome = {
     level: DayCount[];
     buckets: { key: AgeBucket; person: number; quick: number }[];
   };
-  answered: { current: Rate; previous: Rate; weekly: DayCount[]; topics: { topic: string; count: number; ticketId: string | null }[] };
+  answered: { current: Rate; previous: Rate; weekly: DayCount[]; topics: { topic: string; count: number; ticketId: string | null; question: string }[] };
   helpful: {
     current: Rate;
     previous: Rate;
@@ -108,6 +108,7 @@ export function buildAdminHome(db: DB, institutionId: string, days: HomeRange, n
     topic,
     count,
     ticketId: openTickets.find((ticket) => ticket.kind === "missing_document" && ticket.topic === topic)?.id ?? null,
+    question: current.find(({ meta }) => meta.topic === topic && !meta.answered)?.event.detail ?? topic,
   }));
   const down = current.filter(({ meta }) => meta.rating === "down");
   const docTitle = (id: string | undefined) => {
