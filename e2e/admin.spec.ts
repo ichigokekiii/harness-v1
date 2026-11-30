@@ -7,6 +7,44 @@ test.beforeEach(async ({ page }) => {
   await reset(page);
 });
 
+test.describe("Nav badges", () => {
+  test("badges show waiting pages, pending sign-ups and open tickets", async ({ page }) => {
+    await login(page, "admin");
+    const nav = page.getByRole("navigation", { name: "Primary" });
+    await expect(nav.getByRole("link", { name: "OCR review 12 waiting" })).toBeVisible();
+    await expect(nav.getByRole("link", { name: "People 2 pending" })).toBeVisible();
+    await expect(nav.getByRole("link", { name: "Tickets 4 open" })).toBeVisible();
+    await expect(nav.getByRole("link", { name: "Home" })).toHaveAttribute("aria-current", "page");
+    await expect(nav.getByRole("link", { name: "Activity" })).toHaveCount(0);
+  });
+
+  test("after one approval the badge, Home and the queue all read 11", async ({ page }) => {
+    await login(page, "admin");
+    const status = await page.evaluate(async () => {
+      const item = (await (await fetch("/api/harness/queue/queue-annex")).json()).item;
+      const response = await fetch("/api/harness/queue/queue-annex/review", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "approve", ocrText: item.ocrText, metadata: item.metadata }),
+      });
+      return response.status;
+    });
+    expect(status).toBe(200);
+    await page.goto("/admin");
+    await expect(page.getByRole("navigation", { name: "Primary" }).getByRole("link", { name: "OCR review 11 waiting" })).toBeVisible();
+    await expect(page.getByRole("link", { name: /Waiting for review/ })).toContainText("11");
+    await expect(page.getByText("11 pages waiting now.")).toBeVisible();
+    const queue = await page.evaluate(async () => (await (await fetch("/api/harness/queue")).json()).items.length);
+    expect(queue).toBe(11);
+  });
+
+  test("the old Activity address lands on Home", async ({ page }) => {
+    await login(page, "admin");
+    await page.goto("/admin/activity");
+    await expect(page).toHaveURL(/\/admin$/);
+  });
+});
+
 test.describe("Home", () => {
   test("waiting shows 12 and the age table sums to 12", async ({ page }) => {
     await login(page, "admin");

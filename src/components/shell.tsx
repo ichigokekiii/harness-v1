@@ -2,12 +2,12 @@
 
 import {
   Books,
-  ChartBar,
   ChatCircle,
   ClipboardText,
   Files,
   Gear,
   Heartbeat,
+  House,
   List,
   MagnifyingGlass,
   Moon,
@@ -31,7 +31,8 @@ import { call } from "@/api/client";
 import { Mark } from "@/components/mark";
 import { cn } from "@/lib/cn";
 import type { Role } from "@/lib/domain";
-import { navigation } from "@/lib/rbac";
+import { Badge } from "@/components/ui/badge";
+import { navigation, type NavBadge } from "@/lib/rbac";
 import { applySchoolColors, readSchoolColors, subscribeSchoolColors } from "@/lib/school-colors";
 
 type Me = { userId: string; role: Role; name: string; username: string; institutionId: string | null; institutionName: string };
@@ -49,7 +50,7 @@ const icons: Record<string, React.ComponentType<{ size?: number; weight?: "regul
   Documents: Files,
   People: Users,
   Tickets: ClipboardText,
-  Activity: ChartBar,
+  Home: House,
   Audit: Pulse,
   Overview: SquaresFour,
   Accounts: UserPlus,
@@ -77,6 +78,18 @@ function useThreads(enabled: boolean) {
     queryFn: () => call<ThreadList>("/api/harness/threads"),
   });
 }
+
+/** Nav badge counts for the institution admin, from the same rules as the Home tiles. */
+function useCounts(enabled: boolean) {
+  return useQuery({
+    queryKey: ["counts"],
+    enabled,
+    refetchInterval: 30_000,
+    queryFn: () => call<Record<NavBadge, number>>("/api/harness/counts"),
+  });
+}
+
+const badgeWords: Record<NavBadge, string> = { queue: "waiting", people: "pending", tickets: "open" };
 
 function useBoards(enabled: boolean) {
   return useQuery({
@@ -263,6 +276,7 @@ function SidebarBody({
   const inSpace = inSpacePath(pathname);
   const threads = useThreads(faculty && !inSpace);
   const boards = useBoards(faculty && inSpace);
+  const counts = useCounts(me.role === "institution_admin");
   const items = navigation[me.role].filter((item) => !(faculty && (item.label === "Chat" || item.label === "Space")));
   const row = (active: boolean) =>
     cn(
@@ -309,10 +323,26 @@ function SidebarBody({
           const Icon = icons[item.label] ?? SquaresFour;
           const deeper = items.some((other) => other.href.length > item.href.length && other.href.startsWith(`${item.href}/`) && pathname.startsWith(other.href));
           const active = !deeper && (pathname === item.href || pathname.startsWith(`${item.href}/`));
+          const count = item.badge ? (counts.data?.[item.badge] ?? 0) : 0;
           return (
-            <Link key={item.href} href={item.href} aria-current={active ? "page" : undefined} title={item.label} className={row(active)}>
+            <Link key={item.href} href={item.href} aria-current={active ? "page" : undefined} title={item.label} className={cn(row(active), "relative")}>
               <Icon size={18} weight={active ? "fill" : "regular"} />
               {collapsed ? <span className="sr-only">{item.label}</span> : item.label}
+              {count > 0 && item.badge ? (
+                collapsed ? (
+                  <>
+                    <span aria-hidden className="absolute right-2 top-1.5 size-1.5 rounded-full bg-ink" />
+                    <span className="sr-only">
+                      , {count} {badgeWords[item.badge]}
+                    </span>
+                  </>
+                ) : (
+                  <Badge tone="count" className="ml-auto">
+                    {count}
+                    <span className="sr-only"> {badgeWords[item.badge]}</span>
+                  </Badge>
+                )
+              ) : null}
             </Link>
           );
         })}

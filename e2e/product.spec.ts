@@ -43,7 +43,8 @@ test("a bad upload is rejected and a share stays pending", async ({ page }) => {
 
 test("approve updates the queue", async ({ page }) => {
   await login(page, "admin");
-  await page.getByRole("link", { name: "Grade 7 worksheet scan (sample)" }).click();
+  await page.goto("/admin/queue");
+  await page.getByRole("link", { name: "Grade 7 worksheet scan (sample)" }).first().click();
   await page.getByRole("button", { name: "Approve" }).click();
   await expect(page.getByText(/Status is now approved/)).toBeVisible();
 });

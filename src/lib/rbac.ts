@@ -1,8 +1,12 @@
 import type { Role } from "@/lib/domain";
 
+/** Which /api/harness/counts number a nav row shows as a badge (plan §5.1, D17). */
+export type NavBadge = "queue" | "people" | "tickets";
+
 export type NavItem = {
   href: string;
   label: string;
+  badge?: NavBadge;
 };
 
 const rules: { prefix: string; roles: Role[] }[] = [
@@ -24,11 +28,11 @@ export const navigation: Record<Role, NavItem[]> = {
     { href: "/forms", label: "Forms" },
   ],
   institution_admin: [
-    { href: "/admin/queue", label: "OCR review" },
+    { href: "/admin", label: "Home" },
+    { href: "/admin/queue", label: "OCR review", badge: "queue" },
     { href: "/admin/documents", label: "Documents" },
-    { href: "/admin/people", label: "People" },
-    { href: "/admin/tickets", label: "Tickets" },
-    { href: "/admin/activity", label: "Activity" },
+    { href: "/admin/people", label: "People", badge: "people" },
+    { href: "/admin/tickets", label: "Tickets", badge: "tickets" },
     { href: "/admin/audit", label: "Audit" },
     { href: "/eval", label: "Eval" },
   ],
@@ -52,7 +56,7 @@ export function canVisit(role: Role, pathname: string) {
 }
 
 export function homeFor(role: Role) {
-  if (role === "institution_admin") return "/admin/queue";
+  if (role === "institution_admin") return "/admin";
   if (role === "super_admin") return "/super-admin";
   return "/chat";
 }

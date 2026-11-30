@@ -11,8 +11,8 @@ test("faculty, admin, and super admin land on their own homes", async ({ page })
   await expect(page.getByRole("heading", { name: "What are we teaching today?" })).toBeVisible();
 
   await login(page, "admin");
-  await expect(page).toHaveURL(/\/admin\/queue$/);
-  await expect(page.getByRole("heading", { name: "OCR review" })).toBeVisible();
+  await expect(page).toHaveURL(/\/admin$/);
+  await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();
 
   await login(page, "superadmin");
   await expect(page).toHaveURL(/\/super-admin$/);
