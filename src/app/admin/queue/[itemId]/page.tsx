@@ -1,4 +1,4 @@
-import { ReviewScreen } from "@/components/admin-screens";
+import { ReviewScreen } from "@/components/admin/review-screen";
 
 export default async function Page({ params }: { params: Promise<{ itemId: string }> }) {
   const { itemId } = await params;

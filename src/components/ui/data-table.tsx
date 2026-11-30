@@ -15,7 +15,7 @@ export type Column<Row> = {
 };
 
 /**
- * Today's queue table (admin-screens.tsx) as one reusable piece: search, sort, filter chips,
+ * Today's queue table (admin/queue-screen.tsx) as one reusable piece: search, sort, filter chips,
  * row selection with a bulk bar, 25 per page, and empty/loading/error slots. Stacks into cards below md.
  */
 export function DataTable<Row>({

@@ -1,4 +1,4 @@
-import { TicketsScreen } from "@/components/admin-screens";
+import { TicketsScreen } from "@/components/admin/tickets-screen";
 
 export default function Page() {
   return <TicketsScreen />;

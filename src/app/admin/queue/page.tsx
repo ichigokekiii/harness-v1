@@ -1,4 +1,4 @@
-import { QueueScreen } from "@/components/admin-screens";
+import { QueueScreen } from "@/components/admin/queue-screen";
 
 export default function Page() {
   return <QueueScreen />;
