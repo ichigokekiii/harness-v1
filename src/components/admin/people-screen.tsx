@@ -9,7 +9,7 @@ import { z } from "zod";
 import { call } from "@/api/client";
 import { Frame, roleLabel } from "@/components/admin/frame";
 import { useToast } from "@/components/providers";
-import { Panel } from "@/components/shell";
+import { Panel, useMe } from "@/components/shell";
 import { Badge, Button, ConfirmDialog, DataTable, Drawer, Field, inputClass, Tabs, type Column } from "@/components/ui";
 import type { PublicAccount } from "@/lib/domain";
 
@@ -50,6 +50,7 @@ export function PeopleScreen({ initialTab }: { initialTab?: string }) {
   const query = useQuery({ queryKey: ["people"], queryFn: () => call<{ people: PublicAccount[] }>("/api/harness/people") });
   const client = useQueryClient();
   const toast = useToast();
+  const me = useMe();
   const [tab, setTab] = useState<Tab>(initialTab === "pending" || initialTab === "disabled" ? initialTab : "active");
   const [roles, setRoles] = useState<Record<string, AdminRole>>({});
   const [decline, setDecline] = useState<PublicAccount | null>(null);
@@ -118,11 +119,14 @@ export function PeopleScreen({ initialTab }: { initialTab?: string }) {
       {
         key: "action",
         header: "Access",
-        cell: (row) => (
-          <Button variant="ghost" size="sm" onClick={() => setDisable(row)}>
-            Disable<span className="sr-only"> {row.name}</span>
-          </Button>
-        ),
+        cell: (row) =>
+          row.id === me.data?.userId ? (
+            <span className="text-12 text-muted">You</span>
+          ) : (
+            <Button variant="ghost" size="sm" onClick={() => setDisable(row)}>
+              Disable<span className="sr-only"> {row.name}</span>
+            </Button>
+          ),
       },
     ],
     pending: [
