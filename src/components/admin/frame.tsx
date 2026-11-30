@@ -2,7 +2,9 @@
 
 import { useEffect, useRef } from "react";
 import { Shell } from "@/components/shell";
+import { actionLabel } from "@/lib/audit";
 import type { AuditEvent, LibraryDocument, QueueItem } from "@/lib/domain";
+import { bandOf } from "@/lib/queue";
 
 export function Frame({ children }: { children: React.ReactNode }) {
   return (
@@ -64,7 +66,7 @@ export const samplePages: Record<string, string> = {
 };
 
 export function needsPerson(item: QueueItem) {
-  return item.status === "needs_transcription" || item.handwritten || item.confidence < 70;
+  return bandOf(item) === "person";
 }
 
 export function queueStatus(item: QueueItem) {
@@ -86,7 +88,7 @@ export function AuditLine({ event, school }: { event: AuditEvent; school?: strin
   const when = new Date(event.at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   return (
     <li className="px-4 py-3.5 text-14 leading-6 text-secondary">
-      <span className="font-medium text-ink">{event.actor}</span> · {event.action} · {withRoleLabels(event.detail)}
+      <span className="font-medium text-ink">{event.actor}</span> · {actionLabel(event.action)} · {withRoleLabels(event.detail)}
       <p className="mt-1 text-12 text-muted">{school ? `${school} · ${when}` : when}</p>
     </li>
   );

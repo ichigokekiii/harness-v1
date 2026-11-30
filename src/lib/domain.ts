@@ -42,6 +42,8 @@ export type Account = {
   department: string;
   institutionId: string;
   status: "active" | "disabled" | "pending";
+  /** When a pending sign-up asked to join. */
+  requestedAt?: string;
 };
 
 export type PublicAccount = Omit<Account, "password">;
@@ -108,10 +110,19 @@ export type LibraryDocument = {
   pageCount: number;
   updatedAt: string;
   shareStatus?: "pending" | "approved" | "rejected";
+  approvedAt?: string;
+  /** The document that replaced this one, when status is "superseded" by a newer version. */
+  supersededBy?: string;
   versions: { version: number; updatedAt: string; note: string }[];
 };
 
-export type QueueStatus = "needs_review" | "approved" | "rejected" | "needs_transcription";
+export type QueueStatus = "needs_review" | "approved" | "rejected" | "needs_transcription" | "auto_indexed";
+
+/** How the page reached Tabi (Fig 25 "Input type"). null means the reader could not tell. */
+export type InputType = "scan" | "photo" | "digital";
+
+/** PR 4: a page whose text reads like an instruction to the model. `line` is the matched text. */
+export type QueueFlag = { kind: "possible_injection"; line: string };
 
 export type QueueItem = {
   id: string;
@@ -122,6 +133,10 @@ export type QueueItem = {
   confidence: number;
   handwritten: boolean;
   status: QueueStatus;
+  flags: QueueFlag[];
+  /** Words the reader scored under 80%, underlined in the review text. */
+  lowWords: string[];
+  decidedAt?: string;
   source: "upload" | "faculty_share";
   uploadedBy: string;
   institutionId: string;
@@ -133,6 +148,7 @@ export type QueueItem = {
     type: string;
     department: string;
     visibility: "department" | "institution";
+    inputType: InputType | null;
   };
   createdAt: string;
 };
@@ -147,18 +163,54 @@ export type Ticket = {
   title: string;
   detail: string;
   documentId?: string;
+  /** Missing-document tickets: the unanswered topic and the question that raised it. */
+  topic?: string;
+  question?: string;
   openedBy: string;
   institutionId: string;
   createdAt: string;
 };
 
+export type AuditAction =
+  | "login"
+  | "register"
+  | "ask"
+  | "source_opened"
+  | "ticket"
+  | "upload"
+  | "approve"
+  | "reject"
+  | "needs_transcription"
+  | "undo_review"
+  | "invite"
+  | "enable"
+  | "disable"
+  | "approve_account"
+  | "decline_account"
+  | "retire"
+  | "dismiss"
+  | "close"
+  | "visibility"
+  | "remove_from_search"
+  | "restore_to_search"
+  | "supersede"
+  | "document_deleted";
+
+export type FeedbackReason = "wrong" | "not_in_documents" | "outdated" | "other";
+
+/** Usage facts carried on audit rows, so every dashboard count is computed from one log (PR 5). */
+export type AuditMeta =
+  | { kind: "question"; topic: string; answered: boolean; documentIds: string[]; rating?: "up" | "down"; reason?: FeedbackReason }
+  | { kind: "source_opened"; title: string; page: number; documentId?: string };
+
 export type AuditEvent = {
   id: string;
   at: string;
   actor: string;
-  action: string;
+  action: AuditAction;
   detail: string;
   institutionId: string;
+  meta?: AuditMeta;
 };
 
 export type Align = "left" | "center" | "right";

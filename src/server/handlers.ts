@@ -12,6 +12,7 @@ import type {
   Shape,
 } from "@/lib/domain";
 import { publicAccount, roleWords } from "@/lib/domain";
+import { isWaiting } from "@/lib/queue";
 import { readSessionToken, tokenFromCookieHeader } from "@/lib/session";
 import { addAudit, loadDb, resetDb, updateDb } from "@/server/db";
 
@@ -38,6 +39,7 @@ const reviewSchema = z.object({
     type: z.string(),
     department: z.string(),
     visibility: z.enum(["department", "institution"]),
+    inputType: z.enum(["scan", "photo", "digital"]).nullable().optional(),
   }),
 });
 
@@ -455,6 +457,8 @@ export async function handle(method: string, parts: string[], request: Request) 
           confidence: 90,
           handwritten: false,
           status: "needs_review",
+          flags: [],
+          lowWords: [],
           source: "faculty_share",
           uploadedBy: session.name,
           institutionId: doc.institutionId,
@@ -466,6 +470,7 @@ export async function handle(method: string, parts: string[], request: Request) 
             type: doc.kind,
             department: doc.department,
             visibility: "institution",
+            inputType: "digital",
           },
           createdAt: new Date().toISOString(),
         });
@@ -500,9 +505,7 @@ export async function handle(method: string, parts: string[], request: Request) 
       // Approved and rejected items leave the queue. Their status lives on the document.
       const institutionId = userOf(db, session)?.institutionId ?? "";
       return json({
-        items: db.queue.filter(
-          (entry) => entry.institutionId === institutionId && (entry.status === "needs_review" || entry.status === "needs_transcription"),
-        ),
+        items: db.queue.filter((entry) => entry.institutionId === institutionId && isWaiting(entry)),
       });
     }
     if (method === "GET" && parts[1]) {
@@ -524,6 +527,8 @@ export async function handle(method: string, parts: string[], request: Request) 
           confidence: 70,
           handwritten: false,
           status: "needs_review",
+          flags: [],
+          lowWords: [],
           source: "upload",
           uploadedBy: session.name,
           institutionId: userOf(next, session)?.institutionId ?? "inst-sample",
@@ -535,6 +540,7 @@ export async function handle(method: string, parts: string[], request: Request) 
             type: kind,
             department: userOf(next, session)?.department ?? "Records",
             visibility: "department",
+            inputType: kind === "image" ? "photo" : null,
           },
           createdAt: new Date().toISOString(),
         });
@@ -552,8 +558,9 @@ export async function handle(method: string, parts: string[], request: Request) 
           return;
         }
         item.ocrText = body.data.ocrText;
-        item.metadata = body.data.metadata;
+        item.metadata = { ...body.data.metadata, inputType: body.data.metadata.inputType === undefined ? item.metadata.inputType : body.data.metadata.inputType };
         item.status = body.data.action === "approve" ? "approved" : body.data.action === "reject" ? "rejected" : "needs_transcription";
+        if (item.status !== "needs_transcription") item.decidedAt = new Date().toISOString();
         if (item.documentId) {
           const doc = next.documents.find((entry) => entry.id === item.documentId);
           if (doc && body.data.action === "approve") {
@@ -937,7 +944,7 @@ export async function handle(method: string, parts: string[], request: Request) 
       people: db.users.filter((user) => user.institutionId === institution.id).length,
       documents: db.documents.filter((doc) => doc.institutionId === institution.id && doc.scope === "institution").length,
       personal: db.documents.filter((doc) => doc.institutionId === institution.id && doc.scope === "personal").length,
-      queue: db.queue.filter((item) => item.institutionId === institution.id && item.status === "needs_review").length,
+      queue: db.queue.filter((item) => item.institutionId === institution.id && isWaiting(item)).length,
     }));
     return json({ institutions: rows });
   }
@@ -983,7 +990,7 @@ export async function handle(method: string, parts: string[], request: Request) 
         person.status = "active";
         addAudit(next, {
           actor: session.name,
-          action: "approve",
+          action: "approve_account",
           detail: `Approved ${person.name}.`,
           institutionId: person.institutionId,
         });
@@ -997,7 +1004,7 @@ export async function handle(method: string, parts: string[], request: Request) 
     const denied = deny(session, ["super_admin"]);
     if (denied) return denied;
     return json({
-      queue: db.queue.filter((item) => item.status === "needs_review").length,
+      queue: db.queue.filter(isWaiting).length,
       roles: {
         faculty: db.users.filter((user) => user.role === "faculty").length,
         institution_admin: db.users.filter((user) => user.role === "institution_admin").length,

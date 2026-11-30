@@ -1,4 +1,6 @@
-import type { DB, EvalAttempt, EvalTask, Shape } from "@/lib/domain";
+import type { AuditEvent, DB, EvalAttempt, EvalTask, Shape } from "@/lib/domain";
+import { sampleAdminAudit, samplePeople, sampleQueue, sampleTickets } from "@/server/sample-admin";
+import { sampleUsage } from "@/server/sample-usage";
 
 const now = "2026-03-02T09:00:00.000Z";
 
@@ -57,10 +59,22 @@ const attempts: EvalAttempt[] = tasks.map((task) => ({
 }));
 
 /** Bump when the seed changes so a stale local store resets on load. */
-export const SEED_VERSION = 2;
+export const SEED_VERSION = 3;
 
-export function createSeed(): DB {
-  return {
+/** `at` is the moment the sample store is made; admin queue ages and usage weeks count back from it. */
+export function createSeed(at: Date = new Date()): DB {
+  const clock = at.getTime();
+  const queue = sampleQueue(clock);
+  const people = samplePeople(clock);
+  const tickets = sampleTickets(clock);
+  const fixed: AuditEvent[] = [
+    { id: "audit-1", at: now, actor: "Demo Teacher", action: "ask", detail: "Asked about Grade 7 ecosystems.", institutionId: "inst-sample" },
+    { id: "audit-2", at: now, actor: "Demo Registrar", action: "upload", detail: "Uploaded Grade 7 worksheet scan (sample).", institutionId: "inst-sample" },
+  ];
+  const audit = [...sampleUsage(clock), ...sampleAdminAudit(queue, people, tickets).map((row, index) => ({ id: `audit-a-${index}`, ...row })), ...fixed].sort(
+    (a, b) => Date.parse(b.at) - Date.parse(a.at),
+  );
+  const db: DB = {
     seedVersion: SEED_VERSION,
     users: [
       {
@@ -400,99 +414,9 @@ export function createSeed(): DB {
         ],
       },
     ],
-    queue: [
-      {
-        id: "queue-worksheet",
-        title: "Grade 7 worksheet scan (sample)",
-        page: 1,
-        pageCount: 1,
-        confidence: 62,
-        handwritten: true,
-        status: "needs_review",
-        source: "upload",
-        uploadedBy: "Demo Registrar",
-        institutionId: "inst-sample",
-        scanLines: [
-          "Sample Academy",
-          "Grade 7 Ecosystems worksheet",
-          "Name: Demo Student",
-          "1. A producer makes its own food.",
-        ],
-        ocrText: "Sample Academy\nGrade 7 Ecosystems worksheet\nName: Demo Student\n1. A producer makes its own food.",
-        metadata: {
-          subject: "Science",
-          grade: "Grade 7",
-          type: "Worksheet",
-          department: "Science",
-          visibility: "department",
-        },
-        createdAt: now,
-      },
-      {
-        id: "queue-share",
-        documentId: "doc-notes",
-        title: "My field notes (sample)",
-        page: 1,
-        pageCount: 1,
-        confidence: 96,
-        handwritten: false,
-        status: "needs_review",
-        source: "faculty_share",
-        uploadedBy: "Demo Teacher",
-        institutionId: "inst-sample",
-        scanLines: ["Pond visit notes", "Producers were the plants at the edge."],
-        ocrText: "Pond visit notes. Producers were the plants at the edge.",
-        metadata: {
-          subject: "Science",
-          grade: "Grade 7",
-          type: "Notes",
-          department: "Science",
-          visibility: "institution",
-        },
-        createdAt: now,
-      },
-    ],
-    tickets: [
-      {
-        id: "ticket-bus",
-        kind: "missing_document",
-        status: "open",
-        title: "Missing bus schedule",
-        detail: "Demo Teacher asked for a bus schedule. No approved page matched.",
-        openedBy: "Demo Teacher",
-        institutionId: "inst-sample",
-        createdAt: now,
-      },
-      {
-        id: "ticket-retire",
-        kind: "retirement",
-        status: "open",
-        title: "Retire lab hours memo A",
-        detail: "Demo Teacher asked to retire Lab hours memo A (sample).",
-        documentId: "doc-hours-a",
-        openedBy: "Demo Teacher",
-        institutionId: "inst-sample",
-        createdAt: now,
-      },
-    ],
-    audit: [
-      {
-        id: "audit-1",
-        at: now,
-        actor: "Demo Teacher",
-        action: "ask",
-        detail: "Asked about Grade 7 ecosystems.",
-        institutionId: "inst-sample",
-      },
-      {
-        id: "audit-2",
-        at: now,
-        actor: "Demo Registrar",
-        action: "upload",
-        detail: "Uploaded Grade 7 worksheet scan (sample).",
-        institutionId: "inst-sample",
-      },
-    ],
+    queue,
+    tickets,
+    audit,
     boards: [
       {
         id: "board-ecosystems",
@@ -556,4 +480,11 @@ export function createSeed(): DB {
       ],
     },
   };
+  db.users.push(...people);
+  for (const doc of db.documents) {
+    if (doc.status === "approved" && doc.scope === "institution") doc.approvedAt = doc.updatedAt;
+  }
+  const old = db.documents.find((doc) => doc.id === "doc-attendance-old");
+  if (old) old.supersededBy = "doc-attendance-new";
+  return db;
 }
