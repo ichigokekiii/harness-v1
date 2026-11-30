@@ -69,7 +69,7 @@ function ChatColumn({ threadId }: { threadId?: string }) {
 
   function openSource(citation: Citation) {
     setSource(citation);
-    void call("/api/harness/activity/open", { method: "POST", body: { title: citation.title } });
+    void call("/api/harness/activity/open", { method: "POST", body: { title: citation.title, docId: citation.docId, page: citation.page } });
   }
 
   const composer = (

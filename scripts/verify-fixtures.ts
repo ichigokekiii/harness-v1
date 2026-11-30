@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { ageBucket, bandOf, canBulkApprove, isWaiting, nextToReview, reviewOrder } from "../src/lib/queue";
+import { adminCounts, buildAdminHome } from "../src/server/admin-home";
 import { createSeed } from "../src/server/seed";
 
 const banned = ["xavier", "kimi", "google", "xs.edu", "gmail.com"];
@@ -74,4 +75,48 @@ console.log("fixtures ok");
   if (nextToReview(waiting, last!.id)?.id !== first.id) fail("Next wraps to the first page.");
   if (nextToReview([first], first.id) !== null) fail("Next never returns the current page.");
   console.log("phase 1 fixtures ok");
+}
+
+// Phase 1 Home: every tile reads one builder, so the numbers reconcile (plan §5.2).
+{
+  const now = new Date("2026-11-30T12:00:00.000Z");
+  const db3 = createSeed(now);
+  const fail = (message: string) => {
+    console.error(message);
+    process.exit(1);
+  };
+  for (const days of [7, 30, 90] as const) {
+    const home = buildAdminHome(db3, "inst-sample", days, now);
+    const counts = adminCounts(db3, "inst-sample");
+    const ageSum = home.waiting.buckets.reduce((sum, row) => sum + row.person + row.quick, 0);
+    const lastLevel = home.waiting.level.at(-1)?.count;
+    if (new Set([ageSum, home.waiting.total, counts.queue, lastLevel]).size !== 1) fail(`${days}d: waiting does not reconcile (${ageSum}, ${home.waiting.total}, ${counts.queue}, ${lastLevel})`);
+    const topicSum = home.answered.topics.reduce((sum, row) => sum + row.count, 0);
+    if (topicSum !== home.answered.current.total - home.answered.current.hits) fail(`${days}d: unanswered topics sum ${topicSum}`);
+    const reasonSum = home.helpful.reasons.reduce((sum, row) => sum + row.count, 0);
+    if (reasonSum !== home.helpful.current.total - home.helpful.current.hits) fail(`${days}d: reasons sum ${reasonSum}`);
+    if (home.attention.needsPerson !== home.waiting.buckets.reduce((sum, row) => sum + row.person, 0)) fail(`${days}d: needs a person disagrees`);
+  }
+  const week = buildAdminHome(db3, "inst-sample", 7, now);
+  const expect = (label: string, actual: unknown, wanted: unknown) => {
+    if (JSON.stringify(actual) !== JSON.stringify(wanted)) fail(`${label}: expected ${JSON.stringify(wanted)}, got ${JSON.stringify(actual)}`);
+  };
+  expect("waiting", [week.waiting.total, week.waiting.previous], [12, 9]);
+  expect("oldest", week.waiting.oldest?.days, 9);
+  expect("answered", week.answered.current, { hits: 91, total: 100, percent: 91 });
+  expect("answered before", week.answered.previous.percent, 94);
+  expect("helpful", week.helpful.current, { hits: 46, total: 50, percent: 92 });
+  expect("topics", week.answered.topics.map((row) => [row.topic, row.count, Boolean(row.ticketId)]), [
+    ["Assessment windows this term", 4, true],
+    ["Bus schedule", 2, true],
+    ["PE uniform policy", 2, false],
+    ["Field trip forms 2026", 1, false],
+  ]);
+  expect("attention", week.attention, { needsPerson: 3, flagged: 1, retirements: 2, signups: 2 });
+  expect("counts", adminCounts(db3, "inst-sample"), { queue: 12, people: 2, tickets: 4 });
+  expect("latest", week.helpful.latest.length, 3);
+  expect("weekly", week.answered.weekly.map((row) => row.count), [95, 94, 96, 95, 93, 94, 94, 91]);
+  const empty = buildAdminHome({ ...db3, audit: [] }, "inst-sample", 7, now);
+  expect("empty rate", empty.answered.current.percent, null);
+  console.log("home fixtures ok");
 }

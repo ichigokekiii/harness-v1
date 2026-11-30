@@ -310,11 +310,6 @@ export type Health = {
   index: ServiceState;
 };
 
-export type Activity = {
-  asked: { label: string; count: number }[];
-  opened: { title: string; count: number }[];
-};
-
 export type DB = {
   seedVersion?: number;
   users: Account[];
@@ -329,7 +324,6 @@ export type DB = {
   evalAttempts: EvalAttempt[];
   institutions: Institution[];
   health: Health;
-  activity: Activity;
 };
 
 export function publicAccount(account: Account): PublicAccount {

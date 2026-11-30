@@ -468,17 +468,6 @@ export function createSeed(at: Date = new Date()): DB {
     evalTasks: tasks,
     evalAttempts: attempts,
     health: { model: "up", ocr: "up", index: "up" },
-    activity: {
-      asked: [
-        { label: "Grade 7 ecosystems", count: 4 },
-        { label: "Lab hours", count: 2 },
-        { label: "Attendance policy", count: 1 },
-      ],
-      opened: [
-        { title: "Grade 7 Ecosystems (sample)", count: 6 },
-        { title: "Sample Lab Safety", count: 3 },
-      ],
-    },
   };
   db.users.push(...people);
   for (const doc of db.documents) {

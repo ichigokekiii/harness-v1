@@ -3,6 +3,7 @@ import { z } from "zod";
 import type {
   Account,
   AnswerKind,
+  AuditEvent,
   Board,
   ChatMessage,
   DB,
@@ -13,6 +14,7 @@ import type {
 } from "@/lib/domain";
 import { publicAccount, roleWords } from "@/lib/domain";
 import { isWaiting } from "@/lib/queue";
+import { adminCounts, buildAdminHome, homeRanges, type HomeRange } from "@/server/admin-home";
 import { readSessionToken, tokenFromCookieHeader } from "@/lib/session";
 import { addAudit, loadDb, resetDb, updateDb } from "@/server/db";
 
@@ -92,6 +94,26 @@ function deny(session: Session | null, roles: Role[]) {
 
 function userOf(db: DB, session: Session) {
   return db.users.find((user) => user.id === session.userId) ?? null;
+}
+
+/** The topic a question is filed under, also used as the new chat's title. */
+function questionTopic(text: string) {
+  return text.trim().slice(0, 64);
+}
+
+/** "Most asked" and "Most opened" for the activity endpoint, computed from audit rows (PR 5). */
+function activityFrom(events: AuditEvent[]) {
+  const asked = new Map<string, number>();
+  const opened = new Map<string, number>();
+  for (const event of events) {
+    if (event.meta?.kind === "question") asked.set(event.meta.topic, (asked.get(event.meta.topic) ?? 0) + 1);
+    if (event.meta?.kind === "source_opened") opened.set(event.meta.title, (opened.get(event.meta.title) ?? 0) + 1);
+  }
+  const ranked = (counts: Map<string, number>) => [...counts.entries()].sort((a, b) => b[1] - a[1]);
+  return {
+    asked: ranked(asked).map(([label, count]) => ({ label, count })),
+    opened: ranked(opened).map(([title, count]) => ({ title, count })),
+  };
 }
 
 function classify(name: string, mime: string) {
@@ -301,6 +323,7 @@ export async function handle(method: string, parts: string[], request: Request) 
       const live = await maybeLiveAnswer(session, text);
       const knownId = routeQuestion(text);
       let threadId = knownId;
+      let reply: ChatMessage | undefined;
       updateDb((next) => {
         const owner = userOf(next, session);
         const known = knownId ? next.threads.find((thread) => thread.id === knownId) : undefined;
@@ -313,7 +336,7 @@ export async function handle(method: string, parts: string[], request: Request) 
         if (live) {
           const created = {
             id: nid("thread"),
-            title: text.slice(0, 64),
+            title: questionTopic(text),
             ownerId: session.userId,
             institutionId: owner?.institutionId ?? "inst-sample",
             updatedAt: new Date().toISOString(),
@@ -321,15 +344,19 @@ export async function handle(method: string, parts: string[], request: Request) 
           };
           next.threads.unshift(created);
           threadId = created.id;
+          reply = live;
         } else if (known && next.health.model === "down") {
           const assistant = known.messages.find((message) => message.role === "assistant");
           known.messages.push(userMessage);
-          if (assistant) known.messages.push(searchCopy(assistant));
+          if (assistant) {
+            reply = searchCopy(assistant);
+            known.messages.push(reply);
+          }
           known.updatedAt = new Date().toISOString();
         } else if (!known) {
           const created = {
             id: nid("thread"),
-            title: text.slice(0, 64),
+            title: questionTopic(text),
             ownerId: session.userId,
             institutionId: owner?.institutionId ?? "inst-sample",
             updatedAt: new Date().toISOString(),
@@ -351,15 +378,22 @@ export async function handle(method: string, parts: string[], request: Request) 
           };
           next.threads.unshift(created);
           threadId = created.id;
+          reply = created.messages[1];
+        } else {
+          reply = known.messages.find((message) => message.role === "assistant");
         }
-        const asked = next.activity.asked.find((item) => item.label === (known?.title ?? text.slice(0, 48)));
-        if (asked) asked.count += 1;
-        else next.activity.asked.unshift({ label: text.slice(0, 48), count: 1 });
+        const citations = reply?.kind === "decline" ? [] : (reply?.citations ?? []);
         addAudit(next, {
           actor: session.name,
           action: "ask",
           detail: text.slice(0, 120),
           institutionId: owner?.institutionId ?? "inst-sample",
+          meta: {
+            kind: "question",
+            topic: known?.title ?? questionTopic(text),
+            answered: citations.length > 0,
+            documentIds: [...new Set(citations.map((citation) => citation.docId))],
+          },
         });
       });
       return json({ threadId });
@@ -757,7 +791,26 @@ export async function handle(method: string, parts: string[], request: Request) 
   if (method === "GET" && parts[0] === "activity") {
     const denied = deny(session, ["institution_admin", "super_admin"]);
     if (denied) return denied;
-    return json({ activity: db.activity, recent: db.audit.slice(0, 8) });
+    if (!session) return fail("Sign in again.", 401);
+    const institutionId = userOf(db, session)?.institutionId ?? "";
+    const events = session.role === "super_admin" ? db.audit : db.audit.filter((event) => event.institutionId === institutionId);
+    return json({ activity: activityFrom(events), recent: events.slice(0, 8) });
+  }
+
+  if (method === "GET" && parts[0] === "admin" && parts[1] === "home") {
+    const denied = deny(session, ["institution_admin"]);
+    if (denied) return denied;
+    if (!session) return fail("Sign in again.", 401);
+    const days = Number(new URL(request.url).searchParams.get("days") ?? 7);
+    if (!homeRanges.includes(days as HomeRange)) return fail("Choose 7, 30, or 90 days.", 400);
+    return json(buildAdminHome(db, userOf(db, session)?.institutionId ?? "", days as HomeRange, new Date()));
+  }
+
+  if (method === "GET" && parts[0] === "counts") {
+    const denied = deny(session, ["institution_admin"]);
+    if (denied) return denied;
+    if (!session) return fail("Sign in again.", 401);
+    return json(adminCounts(db, userOf(db, session)?.institutionId ?? ""));
   }
 
   if (parts[0] === "audit" && method === "GET") {
@@ -1039,12 +1092,19 @@ export async function handle(method: string, parts: string[], request: Request) 
     const denied = deny(session, ["faculty"]);
     if (denied) return denied;
     if (!session) return fail("Sign in again.", 401);
-    const body = z.object({ title: z.string().min(1) }).safeParse(await request.json().catch(() => ({})));
+    const body = z
+      .object({ title: z.string().min(1), docId: z.string().optional(), page: z.number().int().positive().optional() })
+      .safeParse(await request.json().catch(() => ({})));
     if (!body.success) return fail("Missing title.", 400);
+    const page = body.data.page ?? 1;
     updateDb((next) => {
-      const opened = next.activity.opened.find((item) => item.title === body.data.title);
-      if (opened) opened.count += 1;
-      else next.activity.opened.unshift({ title: body.data.title, count: 1 });
+      addAudit(next, {
+        actor: session.name,
+        action: "source_opened",
+        detail: `Opened ${body.data.title}, page ${page}.`,
+        institutionId: userOf(next, session)?.institutionId ?? "inst-sample",
+        meta: { kind: "source_opened", title: body.data.title, page, documentId: body.data.docId },
+      });
     });
     return json({ ok: true });
   }
