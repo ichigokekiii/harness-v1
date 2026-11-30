@@ -1,90 +1,149 @@
 "use client";
 
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { Archive, X } from "@phosphor-icons/react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { call } from "@/api/client";
-import { formatCount } from "@/components/charts";
+import { Frame } from "@/components/admin/frame";
 import { useToast } from "@/components/providers";
-import { Panel, StateMessage } from "@/components/shell";
+import { Panel } from "@/components/shell";
+import { Badge, Button, buttonClass, ConfirmDialog, DataTable, Tabs, type Column } from "@/components/ui";
 import type { Ticket } from "@/lib/domain";
-import { Frame, useRowEntrance, quietButton } from "@/components/admin/frame";
 
-export function TicketsScreen() {
-  const query = useQuery({ queryKey: ["tickets"], queryFn: () => call<{ tickets: Ticket[] }>("/api/harness/tickets") });
+/* Plan §5.5 Tickets: the ticket's kind decides its actions, and each ticket links to what started it. */
+
+type Action = "approve" | "dismiss" | "close";
+
+function age(at: string, now: number) {
+  const days = Math.floor((now - Date.parse(at)) / 86_400_000);
+  if (days < 1) return "today";
+  return `${days} ${days === 1 ? "day" : "days"} ago`;
+}
+
+export function TicketsScreen({ kind }: { kind?: string }) {
+  const client = useQueryClient();
   const toast = useToast();
+  const query = useQuery({ queryKey: ["tickets"], queryFn: () => call<{ tickets: Ticket[] }>("/api/harness/tickets") });
+  const [tab, setTab] = useState<"open" | "done">("open");
+  const [retiring, setRetiring] = useState<Ticket | null>(null);
+  const tickets = query.data?.tickets ?? [];
+  const now = query.dataUpdatedAt;
+  const groups = { open: tickets.filter((ticket) => ticket.status === "open"), done: tickets.filter((ticket) => ticket.status !== "open") };
+
   const resolve = useMutation({
-    mutationFn: (body: { id: string; action: "approve" | "dismiss" }) => call(`/api/harness/tickets/${body.id}/resolve`, { method: "POST", body }),
-    onSuccess: (_result, body) => {
-      const ticket = query.data?.tickets.find((item) => item.id === body.id);
+    mutationFn: (body: { ticket: Ticket; action: Action }) => call(`/api/harness/tickets/${body.ticket.id}/resolve`, { method: "POST", body: { action: body.action } }),
+    onSuccess: async (_result, { ticket, action }) => {
       toast.push(
-        body.action === "approve"
-          ? `Retired ${ticket?.title.replace(/^Retire /, "") ?? "the document"}.`
-          : ticket?.kind === "retirement"
+        action === "approve"
+          ? `Retired ${ticket.title.replace(/^Retire /, "")}. It is out of search and still listed in Documents.`
+          : action === "dismiss"
             ? "Dismissed the retirement request."
-            : "Closed the ticket.",
+            : `Closed ${ticket.title}.`,
       );
-      void query.refetch();
+      setRetiring(null);
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ["tickets"] }),
+        client.invalidateQueries({ queryKey: ["counts"] }),
+        client.invalidateQueries({ queryKey: ["admin-home"] }),
+        client.invalidateQueries({ queryKey: ["documents"] }),
+      ]);
+    },
+    onError: (error) => {
+      setRetiring(null);
+      toast.push(error.message);
     },
   });
-  const tickets = query.data?.tickets ?? [];
-  const openCount = tickets.filter((ticket) => ticket.status === "open").length;
-  const resolvedCount = tickets.filter((ticket) => ticket.status !== "open").length;
-  const isFirstSeen = useRowEntrance(tickets.map((ticket) => ticket.id));
+
+  const columns: Column<Ticket>[] = [
+    {
+      key: "ticket",
+      header: "Ticket",
+      sortValue: (ticket) => ticket.title,
+      cell: (ticket) => (
+        <div className="min-w-0 max-w-md text-right md:text-left">
+          <p className="font-medium">{ticket.title}</p>
+          <p className="mt-0.5 text-13 text-secondary">{ticket.detail}</p>
+          {ticket.documentId ? (
+            <Link className="mt-1 inline-block text-12 text-secondary hover:text-ink hover:underline" href={`/admin/documents?doc=${ticket.documentId}`}>
+              Open the document →
+            </Link>
+          ) : ticket.question ? (
+            <Link className="mt-1 inline-block text-12 text-secondary hover:text-ink hover:underline" href={`/admin/audit?q=${encodeURIComponent(ticket.question)}`}>
+              See the question: {ticket.question} →
+            </Link>
+          ) : null}
+        </div>
+      ),
+    },
+    { key: "kind", header: "Kind", sortValue: (ticket) => ticket.kind, cell: (ticket) => <Badge tone={ticket.kind === "retirement" ? "warning" : "info"}>{ticket.kind === "retirement" ? "Retirement request" : "Missing document"}</Badge> },
+    { key: "from", header: "From", sortValue: (ticket) => ticket.createdAt, cell: (ticket) => <span className="whitespace-nowrap text-secondary">{ticket.openedBy}, {age(ticket.createdAt, now)}</span> },
+    {
+      key: "actions",
+      header: "Actions",
+      cell: (ticket) =>
+        ticket.status !== "open" ? (
+          <Badge>Closed</Badge>
+        ) : ticket.kind === "retirement" ? (
+          <span className="inline-flex gap-2">
+            <Button size="sm" onClick={() => setRetiring(ticket)}>
+              Retire<span className="sr-only"> for {ticket.title}</span>
+            </Button>
+            <Button size="sm" variant="ghost" disabled={resolve.isPending} onClick={() => resolve.mutate({ ticket, action: "dismiss" })}>
+              Dismiss<span className="sr-only"> {ticket.title}</span>
+            </Button>
+          </span>
+        ) : (
+          <span className="inline-flex gap-2">
+            <Link className={buttonClass("secondary", "sm")} href={`/admin/queue?for=${ticket.id}`}>
+              Upload document<span className="sr-only"> for {ticket.title}</span>
+            </Link>
+            <Button size="sm" variant="ghost" disabled={resolve.isPending} onClick={() => resolve.mutate({ ticket, action: "close" })}>
+              Close<span className="sr-only"> {ticket.title}</span>
+            </Button>
+          </span>
+        ),
+    },
+  ];
+
   return (
     <Frame>
-      <Panel title="Tickets">
-        {query.isLoading ? <p className="text-14 text-muted" role="status">Loading tickets</p> : null}
-        {query.isError ? <StateMessage title="Tickets unavailable" body="Try again." onRetry={() => void query.refetch()} /> : null}
-        {!query.isLoading && !query.isError && tickets.length === 0 ? <StateMessage title="No open tickets" body="Missing-document reports and retirement requests from faculty show up here." /> : null}
-        {resolve.isError ? <p className="mb-4 text-14 text-danger" role="alert">{resolve.error.message}</p> : null}
-        {tickets.length > 0 ? (
-          <p className="mb-4 text-14 text-secondary tabular-nums">
-            <span className="font-medium text-ink">{formatCount(openCount)}</span> open ·{" "}
-            <span className="font-medium text-ink">{formatCount(resolvedCount)}</span> resolved
-          </p>
-        ) : null}
-        {tickets.length > 0 ? (
-          <ul className="divide-y divide-line rounded-panel bg-panel shadow-resting">
-            {tickets.map((ticket, index) => (
-              <li
-                key={ticket.id}
-                className={`px-4 py-4 transition-shadow hover:z-10 hover:rounded-lg hover:shadow-hover ${isFirstSeen(ticket.id) ? "harness-row-in" : ""}`}
-                style={isFirstSeen(ticket.id) ? { animationDelay: `${Math.min(index * 25, 120)}ms` } : undefined}
-              >
-                {ticket.documentId ? (
-                  <Link className="text-14 font-medium hover:underline" href={`/admin/documents#${ticket.documentId}`}>{ticket.title}</Link>
-                ) : (
-                  <p className="text-14 font-medium">{ticket.title}</p>
-                )}
-                <p className="mt-1 text-14 leading-6 text-secondary">{ticket.detail}</p>
-                <p className="mt-1 text-12 text-muted">
-                  {ticket.kind === "retirement" ? "Retirement request" : "Missing document"} · {ticket.status === "open" ? "Open" : "Closed"} · from {ticket.openedBy}
-                </p>
-                {ticket.status === "open" && ticket.kind === "retirement" ? (
-                  <div className="mt-3 flex gap-2">
-                    <button className="inline-flex h-8 items-center gap-1.5 rounded-full bg-primary px-3 text-13 font-medium text-primary-ink disabled:opacity-60" type="button" disabled={resolve.isPending} onClick={() => resolve.mutate({ id: ticket.id, action: "approve" })}>
-                      <Archive size={15} />
-                      Retire
-                    </button>
-                    <button className={quietButton} type="button" disabled={resolve.isPending} onClick={() => resolve.mutate({ id: ticket.id, action: "dismiss" })}>
-                      <X size={15} />
-                      Dismiss
-                    </button>
-                  </div>
-                ) : null}
-                {ticket.status === "open" && ticket.kind === "missing_document" ? (
-                  <div className="mt-3 flex gap-2">
-                    <button className={quietButton} type="button" disabled={resolve.isPending} onClick={() => resolve.mutate({ id: ticket.id, action: "dismiss" })}>
-                      <X size={15} />
-                      Close
-                    </button>
-                  </div>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        ) : null}
+      <Panel title="Tickets" description="Missing-document reports and retirement requests from faculty.">
+        <Tabs
+          label="Tickets"
+          value={tab}
+          onChange={setTab}
+          tabs={[
+            { key: "open", label: "Open", count: groups.open.length, urgent: true },
+            { key: "done", label: "Resolved", count: groups.done.length },
+          ]}
+        />
+        <DataTable
+          key={tab}
+          label={tab === "open" ? "Open tickets" : "Resolved tickets"}
+          rows={groups[tab]}
+          columns={columns}
+          rowKey={(ticket) => ticket.id}
+          loading={query.isLoading}
+          error={query.isError}
+          onRetry={() => void query.refetch()}
+          defaultSort={{ key: "from", dir: -1 }}
+          search={{ placeholder: "Search tickets", text: (ticket) => `${ticket.title} ${ticket.detail} ${ticket.openedBy}` }}
+          filters={[
+            { label: "Missing document", test: (ticket) => ticket.kind === "missing_document" },
+            { label: "Retirement request", test: (ticket) => ticket.kind === "retirement" },
+          ]}
+          initialFilter={kind === "retirement" ? "Retirement request" : kind === "missing_document" ? "Missing document" : undefined}
+          empty={tab === "open" ? { title: "No open tickets", body: "Missing-document reports and retirement requests from faculty show up here." } : { title: "Nothing resolved yet" }}
+        />
+        <ConfirmDialog
+          open={Boolean(retiring)}
+          title={`${retiring?.title ?? "Retire the document"}?`}
+          body="The document is removed from search. It stays listed in Documents, marked Removed from search, for the audit trail."
+          confirmLabel="Retire document"
+          loading={resolve.isPending}
+          onCancel={() => setRetiring(null)}
+          onConfirm={() => retiring && resolve.mutate({ ticket: retiring, action: "approve" })}
+        />
       </Panel>
     </Frame>
   );
