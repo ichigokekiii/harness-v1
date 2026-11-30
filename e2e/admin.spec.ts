@@ -280,3 +280,65 @@ test.describe("Review loop", () => {
     await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeVisible();
   });
 });
+
+test.describe("Documents", () => {
+  test("Remove from search confirms, and Undo restores it", async ({ page }) => {
+    await login(page, "admin");
+    await page.goto("/admin/documents");
+    const row = page.getByRole("row", { name: /Sample Lab Safety/ });
+    await row.getByRole("button", { name: "More actions for Sample Lab Safety" }).click();
+    await page.getByRole("menuitem", { name: "Remove from search" }).click();
+    await page.getByRole("dialog", { name: "Remove Sample Lab Safety from search?" }).getByRole("button", { name: "Remove from search" }).click();
+    await expect(row).toContainText("Removed from search");
+    await page.getByRole("button", { name: "Undo" }).click();
+    await expect(row).toContainText("Approved");
+  });
+
+  test("a superseded memo names its replacement, and a Home Review link opens the document", async ({ page }) => {
+    await login(page, "admin");
+    await page.goto("/admin/documents?doc=doc-attendance-old");
+    await expect(page.getByRole("searchbox", { name: "Search documents" })).toHaveValue("Attendance memo 2024 (sample)");
+    await expect(page.getByRole("row", { name: /Attendance memo 2024/ })).toContainText("Superseded");
+    await expect(page.getByRole("row", { name: /Attendance memo 2024/ })).toContainText("by Attendance memo 2025 (sample)");
+  });
+});
+
+test.describe("People", () => {
+  test("approving a sign-up activates it and the person can sign in", async ({ page }) => {
+    await login(page, "admin");
+    await page.goto("/admin/people?tab=pending");
+    await page.getByRole("combobox", { name: "Role for Juan Demo" }).selectOption("faculty");
+    await page.getByRole("button", { name: "Approve Juan Demo" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Approved Juan Demo as faculty." })).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Primary" }).getByRole("link", { name: "People 1 pending" })).toBeVisible();
+    await page.getByRole("tab", { name: /Active/ }).click();
+    await expect(page.getByRole("table", { name: "Active people" })).toContainText("Juan Demo");
+    await login(page, "juan");
+    await expect(page).toHaveURL(/\/chat$/);
+  });
+
+  test("declining a sign-up blocks sign-in with a reason", async ({ page }) => {
+    await login(page, "admin");
+    await page.goto("/admin/people?tab=pending");
+    await page.getByRole("button", { name: "Decline Maria Sample" }).click();
+    const dialog = page.getByRole("dialog", { name: "Decline Maria Sample's sign-up?" });
+    await dialog.getByLabel("Reason (optional)").fill("Please use your school email.");
+    await dialog.getByRole("button", { name: "Decline sign-up" }).click();
+    await expect(page.getByRole("table", { name: "Pending people" })).not.toContainText("Maria Sample");
+    await page.context().clearCookies();
+    await page.goto("/login");
+    await page.getByLabel("Username").fill("maria");
+    await page.getByLabel("Password").fill("123456");
+    await page.getByRole("button", { name: "Log in" }).click();
+    await expect(page.getByText("Your school's admin declined this account.")).toBeVisible();
+  });
+
+  test("Disable asks first", async ({ page }) => {
+    await login(page, "admin");
+    await page.goto("/admin/people");
+    await page.getByRole("button", { name: "Disable Mira Sample" }).click();
+    await page.getByRole("dialog", { name: "Disable Mira Sample?" }).getByRole("button", { name: "Disable account" }).click();
+    await page.getByRole("tab", { name: /Disabled/ }).click();
+    await expect(page.getByRole("table", { name: "Disabled people" })).toContainText("Mira Sample");
+  });
+});

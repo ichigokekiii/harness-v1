@@ -41,7 +41,7 @@ export type Account = {
   role: Role;
   department: string;
   institutionId: string;
-  status: "active" | "disabled" | "pending";
+  status: "active" | "disabled" | "pending" | "declined";
   /** When a pending sign-up asked to join. */
   requestedAt?: string;
 };

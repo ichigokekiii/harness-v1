@@ -17,7 +17,7 @@ test("an attendance question cites the 2025 memo", async ({ page }) => {
 test("people does not list the super admin", async ({ page }) => {
   await login(page, "admin");
   await page.goto("/admin/people");
-  await expect(page.getByText("Demo Teacher").first()).toBeVisible();
+  await expect(page.getByRole("table", { name: "Active people" })).toContainText("Demo Teacher");
   await expect(page.getByText("Demo Operator")).toHaveCount(0);
 });
 

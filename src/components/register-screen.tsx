@@ -44,12 +44,12 @@ export function RegisterScreen() {
         <div className="w-full max-w-[400px]">
           <h1 className="text-22 font-medium leading-7 tracking-[-0.02em]">
             Create an account
-            <span className="block text-muted">A super admin approves it before you can sign in.</span>
+            <span className="block text-muted">Your school&apos;s admin approves it before you can sign in.</span>
           </h1>
           {done ? (
             <div className="mt-8 space-y-4">
               <p className="text-15 leading-6" role="status">
-                Your account is waiting. You can sign in after a super admin approves it.
+                Your account is waiting. You can sign in after your school&apos;s admin approves it.
               </p>
               <Link className="inline-flex h-10 items-center text-15 font-medium text-ink underline underline-offset-4" href="/login">
                 Back to sign in
