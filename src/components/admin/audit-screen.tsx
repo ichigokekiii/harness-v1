@@ -52,12 +52,13 @@ export function AuditScreen({ scope, initial = {} }: { scope: "admin" | "super";
   function exportCsv(list: AuditEvent[]) {
     const header = ["Time", "Person", "Action", "Object", ...(scope === "super" ? ["School"] : [])];
     const body = list.map((event) => [event.at, event.actor, actionLabel(event.action), withRoleLabels(event.detail), ...(scope === "super" ? [schoolName[event.institutionId] ?? event.institutionId] : [])]);
-    const url = URL.createObjectURL(new Blob([toCsv([header, ...body])], { type: "text/csv;charset=utf-8" }));
+    const url = URL.createObjectURL(new Blob(["\uFEFF", toCsv([header, ...body])], { type: "text/csv;charset=utf-8" }));
     const link = document.createElement("a");
     link.href = url;
     link.download = "tabi-audit.csv";
     link.click();
-    URL.revokeObjectURL(url);
+    // Revoking at once can cancel the download in Safari and Firefox.
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   // inputClass is w-full; filters in a toolbar size to their content.

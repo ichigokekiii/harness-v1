@@ -298,12 +298,23 @@ export async function loginFastApi(email: string, password: string) {
  * Record a decision on a queue page and keep its document in step. A snapshot of the page and its
  * document is kept on the item so Undo can restore both exactly.
  */
-function decide(next: DB, item: QueueItem, action: "approve" | "reject" | "needs_transcription", session: Session, options: { reason?: RejectReason }) {
+function decide(
+  next: DB,
+  item: QueueItem,
+  action: "approve" | "reject" | "needs_transcription",
+  session: Session,
+  options: { reason?: RejectReason; edits?: Pick<QueueItem, "ocrText" | "metadata"> },
+) {
   const at = new Date().toISOString();
   const { before: _previous, ...snapshot } = item;
   void _previous;
   const doc = item.documentId ? next.documents.find((entry) => entry.id === item.documentId) : undefined;
+  // Snapshot first, then apply the reviewer's edits, so Undo returns the page exactly as it was.
   item.before = { item: structuredClone(snapshot), document: doc ? structuredClone(doc) : null };
+  if (options.edits) {
+    item.ocrText = options.edits.ocrText;
+    item.metadata = options.edits.metadata;
+  }
   item.status = action === "approve" ? "approved" : action === "reject" ? "rejected" : "needs_transcription";
   if (action !== "needs_transcription") item.decidedAt = at;
   if (action === "reject") item.rejectReason = options.reason ?? "other";
@@ -628,14 +639,15 @@ export async function handle(method: string, parts: string[], request: Request) 
       // Bulk approve: quick-check pages only, all or nothing (plan §5.3).
       const body = z.object({ ids: z.array(z.string()).min(1).max(100) }).safeParse(await request.json().catch(() => ({})));
       if (!body.success) return fail("Choose pages to approve.", 400);
-      const items = body.data.ids.map((id) => db.queue.find((entry) => entry.id === id && entry.institutionId === institutionId));
+      const ids = [...new Set(body.data.ids)];
+      const items = ids.map((id) => db.queue.find((entry) => entry.id === id && entry.institutionId === institutionId));
       if (items.some((item) => !item)) return fail("Queue item not found.", 404);
       const refused = items.filter((item) => item && !canBulkApprove(item));
       if (refused.length) return fail(`Open ${refused[0]?.title} to review it. Bulk approve is for quick-check pages only.`, 409);
       updateDb((next) => {
-        for (const id of body.data.ids) {
+        for (const id of ids) {
           const item = next.queue.find((entry) => entry.id === id);
-          if (item) decide(next, item, "approve", session, {});
+          if (item && canBulkApprove(item)) decide(next, item, "approve", session, {});
         }
       });
       return json({ ok: true });
@@ -708,9 +720,13 @@ export async function handle(method: string, parts: string[], request: Request) 
       updateDb((next) => {
         const target = next.queue.find((entry) => entry.id === item.id);
         if (!target) return;
-        target.ocrText = body.data.ocrText;
-        target.metadata = { ...body.data.metadata, inputType: body.data.metadata.inputType === undefined ? target.metadata.inputType : body.data.metadata.inputType };
-        decide(next, target, body.data.action, session, { reason: body.data.reason });
+        decide(next, target, body.data.action, session, {
+          reason: body.data.reason,
+          edits: {
+            ocrText: body.data.ocrText,
+            metadata: { ...body.data.metadata, inputType: body.data.metadata.inputType === undefined ? target.metadata.inputType : body.data.metadata.inputType },
+          },
+        });
       });
       return json({ ok: true });
     }

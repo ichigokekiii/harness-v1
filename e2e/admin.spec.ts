@@ -385,9 +385,51 @@ test.describe("Audit", () => {
     await expect(page.getByRole("table", { name: "Audit events", exact: true }).locator("tbody tr")).toHaveCount(1);
     const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Export CSV" }).click()]);
     const text = await (await download.createReadStream()).toArray().then((chunks) => Buffer.concat(chunks).toString("utf8"));
-    const lines = text.trim().split("\r\n");
+    expect(text.startsWith("\uFEFF")).toBe(true);
+    const lines = text.replace(/^\uFEFF/, "").trim().split("\r\n");
     expect(lines[0]).toBe("Time,Person,Action,Object");
     expect(lines).toHaveLength(2);
     expect(lines[1]).toContain(",Demo Teacher,Question asked,'=1+1 when is the science fair?");
+  });
+});
+
+test.describe("Review fixes", () => {
+  test("bulk approve ignores a repeated id, and Undo restores the page", async ({ page }) => {
+    await login(page, "admin");
+    const result = await page.evaluate(async () => {
+      const post = (path: string, body: unknown) => fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((response) => response.status);
+      const approve = await post("/api/harness/queue/approve", { ids: ["queue-annex", "queue-annex"] });
+      const undo = await post("/api/harness/queue/undo", { ids: ["queue-annex"] });
+      const counts = (await (await fetch("/api/harness/counts")).json()).queue;
+      const approvals = (await (await fetch("/api/harness/audit")).json()).events.filter((event: { action: string; detail: string }) => event.action === "approve" && event.detail.includes("Attendance policy annex")).length;
+      return [approve, undo, counts, approvals];
+    });
+    expect(result).toEqual([200, 200, 12, 1]);
+  });
+
+  test("Undo restores the text as it was before the edit", async ({ page }) => {
+    await login(page, "admin");
+    await page.goto("/admin/queue/queue-annex");
+    const text = page.getByLabel("Extracted text");
+    const original = await text.inputValue();
+    await text.fill("Edited by the reviewer");
+    await page.getByRole("button", { name: /^Approve/ }).click();
+    await page.getByRole("button", { name: "Undo" }).click();
+    await expect(page).toHaveURL(/queue-annex$/);
+    await expect(page.getByLabel("Extracted text")).toHaveValue(original);
+  });
+
+  test("a page decided elsewhere stops offering actions after the 409", async ({ page }) => {
+    await login(page, "admin");
+    await page.goto("/admin/queue/queue-annex");
+    await expect(page.getByRole("button", { name: /^Approve/ })).toBeEnabled();
+    await page.evaluate(async () => {
+      const item = (await (await fetch("/api/harness/queue/queue-annex")).json()).item;
+      await fetch("/api/harness/queue/queue-annex/review", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "approve", ocrText: item.ocrText, metadata: item.metadata }) });
+    });
+    await page.keyboard.press("a");
+    await expect(page.getByRole("status").filter({ hasText: "already reviewed" })).toBeVisible();
+    await expect(page.getByText("It is no longer in the queue.")).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Approve/ })).toBeDisabled();
   });
 });

@@ -37,3 +37,11 @@ The running UI uses the Cursor reading column and docked composer for Chat, and 
 ## Page viewer
 
 Citations open an HTML page with a yellow passage. `react-pdf` was left out so the worker and a sample PDF would not become a second document system. The passage and the page number are the thing a teacher checks.
+
+## Admin data (Phase 1, 2026-11-30)
+
+Usage is not a separate store. A question writes an `ask` audit row with `meta.kind = "question"` (topic, answered, cited documents, and later a rating), and opening a citation writes a `source_opened` row. The admin Home, Most asked and Most opened are computed from these rows in `src/server/admin-home.ts`, so the same code reads real usage when FastAPI writes the log.
+
+Retire removes a document from search and keeps it listed for the audit trail (TC11). Only Delete permanently removes it, with its queue pages and the chat answers that cited it (PR 3).
+
+Every queue decision stores a snapshot of the page and its document on the item (`before`), and Undo restores both. Bulk approve and the review screen share one `decide()`.

@@ -170,9 +170,10 @@ function Review({
       await refresh();
       router.push(next ? `/admin/queue/${next.id}` : "/admin/queue");
     },
-    onError: (error) => {
+    onError: async (error) => {
       setRejecting(false);
       toast.push(error.message);
+      await refresh();
     },
   });
 
