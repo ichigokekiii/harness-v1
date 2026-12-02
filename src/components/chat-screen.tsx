@@ -13,7 +13,7 @@ import { FileCard } from "@/components/file-card";
 import { useToast } from "@/components/providers";
 import { Shell } from "@/components/shell";
 import { Button } from "@/components/ui/button";
-import type { ChatMessage, Health, Thread } from "@/lib/domain";
+import type { ChatMessage, FeedbackReason, Health, Thread } from "@/lib/domain";
 
 type ThreadResponse = { thread: Thread; health: Health };
 type Citation = NonNullable<ChatMessage["citations"]>[number];
@@ -51,6 +51,35 @@ function ChatColumn({ threadId }: { threadId?: string }) {
     mutationFn: () => call(`/api/harness/threads/${threadId}/ticket`, { method: "POST", body: {} }),
     onSuccess: () => toast.push("Sent to your school's admins."),
     onError: () => toast.push("Couldn't send the report. Try again."),
+  });
+  const rate = useMutation({
+    mutationFn: (input: { messageId: string; rating: "up" | "down" | null; reason?: FeedbackReason }) =>
+      call(`/api/harness/threads/${threadId}/messages/${input.messageId}/feedback`, { method: "POST", body: { rating: input.rating, reason: input.reason } }),
+    // The thumb answers the click at once; a failed save puts the old one back.
+    onMutate: async (input) => {
+      await client.cancelQueries({ queryKey: ["thread", threadId] });
+      const previous = client.getQueryData<ThreadResponse>(["thread", threadId]);
+      client.setQueryData<ThreadResponse>(["thread", threadId], (data) =>
+        data
+          ? {
+              ...data,
+              thread: {
+                ...data.thread,
+                messages: data.thread.messages.map((message) =>
+                  message.id === input.messageId ? { ...message, feedback: input.rating ?? undefined, reason: input.rating === "down" ? input.reason : undefined } : message,
+                ),
+              },
+            }
+          : data,
+      );
+      return { previous };
+    },
+    onSuccess: (_data, input) => toast.push(input.rating ? "Thanks. Your school's admins see this." : "Rating removed."),
+    onError: (_error, _input, context) => {
+      if (context?.previous) client.setQueryData(["thread", threadId], context.previous);
+      toast.push("Couldn't save your rating. Try again.");
+    },
+    onSettled: () => client.invalidateQueries({ queryKey: ["thread", threadId] }),
   });
   const offline = useMutation({
     mutationFn: (model: "up" | "down") => call("/api/harness/health", { method: "PUT", body: { model } }),
@@ -112,6 +141,8 @@ function ChatColumn({ threadId }: { threadId?: string }) {
       onTicket={() => ticket.mutate()}
       ticketDone={ticket.isSuccess}
       ticketPending={ticket.isPending}
+      onRate={(message, rating, reason) => rate.mutate({ messageId: message.id, rating, reason })}
+      ratePending={rate.isPending}
       busy={stream.busy}
       canEdit={Boolean(threadId) && !stream.busy}
       editingId={editingId}
@@ -258,6 +289,8 @@ function ThreadBody({
   onTicket,
   ticketDone,
   ticketPending,
+  onRate,
+  ratePending,
   busy,
   canEdit,
   editingId,
@@ -271,6 +304,8 @@ function ThreadBody({
   onTicket: () => void;
   ticketDone: boolean;
   ticketPending: boolean;
+  onRate: (message: ChatMessage, rating: "up" | "down" | null, reason?: FeedbackReason) => void;
+  ratePending: boolean;
   busy: boolean;
   canEdit: boolean;
   editingId: string | null;
@@ -324,6 +359,8 @@ function ThreadBody({
               onTicket={onTicket}
               ticketDone={ticketDone}
               ticketPending={ticketPending}
+              onRate={(rating, reason) => onRate(message, rating, reason)}
+              ratePending={ratePending}
             />
           </motion.div>
         );
@@ -341,6 +378,8 @@ function AssistantTurn({
   onTicket,
   ticketDone,
   ticketPending,
+  onRate,
+  ratePending,
 }: {
   message: ChatMessage;
   latest: boolean;
@@ -350,6 +389,8 @@ function AssistantTurn({
   onTicket: () => void;
   ticketDone: boolean;
   ticketPending: boolean;
+  onRate: (rating: "up" | "down" | null, reason?: FeedbackReason) => void;
+  ratePending: boolean;
 }) {
   const earlier = message.earlier ?? [];
   const total = earlier.length + 1;
@@ -438,6 +479,7 @@ function AssistantTurn({
           version={total > 1 ? { index, total, onChange: (next) => setPicked({ key: versionKey, index: next }) } : null}
           onRegenerate={latest && viewingLatest && saved && status === "done" ? onAgain : null}
           regenerateDisabled={busy}
+          feedback={viewingLatest && saved && status === "done" ? { rating: message.feedback, onRate, disabled: ratePending } : null}
           report={viewingLatest && (shown.kind === "decline" || shown.kind === "search") ? { onTicket, done: ticketDone, pending: ticketPending } : null}
         />
       ) : null}

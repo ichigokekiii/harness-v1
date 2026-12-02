@@ -1,10 +1,12 @@
 "use client";
 
-import { ArrowsClockwise, CaretLeft, CaretRight, Check, Copy, PencilSimple } from "@phosphor-icons/react";
-import { useEffect, useRef, useState } from "react";
+import { ArrowsClockwise, CaretLeft, CaretRight, Check, Copy, PencilSimple, ThumbsDown, ThumbsUp } from "@phosphor-icons/react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useToast } from "@/components/providers";
 import { Button } from "@/components/ui/button";
-import type { ChatMessage, Citation } from "@/lib/domain";
+import { feedbackReasons } from "@/lib/audit";
+import { cn } from "@/lib/cn";
+import type { ChatMessage, Citation, FeedbackReason } from "@/lib/domain";
 import { copyWithSources } from "@/lib/markdown-citations";
 
 const iconButton = "inline-flex size-8 items-center justify-center rounded-lg text-muted hover:bg-soft hover:text-ink disabled:pointer-events-none disabled:opacity-40";
@@ -26,6 +28,121 @@ export function VersionPager({ index, total, onChange }: { index: number; total:
   );
 }
 
+export type AnswerFeedback = {
+  rating: "up" | "down" | undefined;
+  onRate: (rating: "up" | "down" | null, reason?: FeedbackReason) => void;
+  disabled: boolean;
+};
+
+/**
+ * Thumbs under a saved answer. A thumbs up sends at once. A thumbs down asks for a reason first. The active thumb takes
+ * the rating back. The reason picker is a native popover, so it sits in the top layer and the chat column cannot clip it.
+ */
+function FeedbackButtons({ rating, onRate, disabled }: AnswerFeedback) {
+  const id = useId();
+  const down = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  // The menu is only in the page while it is open: the composer reads an open `[role=menu]` to let Esc close it before Esc stops a stream.
+  const [open, setOpen] = useState(false);
+
+  // Shown and placed in the same frame, so it never flashes at the page corner.
+  useLayoutEffect(() => {
+    if (!open) return;
+    menu.current?.showPopover();
+    place();
+    focusItem(1);
+  }, [open]);
+
+  function place() {
+    const anchor = down.current?.getBoundingClientRect();
+    const panel = menu.current;
+    if (!anchor || !panel) return;
+    const width = panel.offsetWidth || 220;
+    panel.style.left = `${Math.max(8, Math.min(anchor.left, window.innerWidth - width - 8))}px`;
+    const below = anchor.bottom + 4;
+    panel.style.top = below + panel.offsetHeight > window.innerHeight - 8 ? `${Math.max(8, anchor.top - panel.offsetHeight - 4)}px` : `${below}px`;
+  }
+
+  function focusItem(step: number) {
+    const options = [...(menu.current?.querySelectorAll<HTMLButtonElement>("[role=menuitem]") ?? [])];
+    if (!options.length) return;
+    const index = options.indexOf(document.activeElement as HTMLButtonElement);
+    options[(index + step + options.length) % options.length]?.focus();
+  }
+
+  return (
+    <>
+      <button
+        className={cn(iconButton, rating === "up" && "bg-soft text-ink")}
+        type="button"
+        aria-label="Good answer"
+        aria-pressed={rating === "up"}
+        title="Good answer"
+        disabled={disabled}
+        onClick={() => onRate(rating === "up" ? null : "up")}
+      >
+        <ThumbsUp size={16} weight={rating === "up" ? "fill" : "regular"} />
+      </button>
+      <button
+        ref={down}
+        className={cn(iconButton, rating === "down" && "bg-soft text-ink")}
+        type="button"
+        aria-label="Bad answer"
+        aria-pressed={rating === "down"}
+        aria-haspopup="menu"
+        title="Bad answer"
+        disabled={disabled}
+        onClick={() => {
+          if (rating === "down") onRate(null);
+          else setOpen(true);
+        }}
+      >
+        <ThumbsDown size={16} weight={rating === "down" ? "fill" : "regular"} />
+      </button>
+      {open ? (
+        <div
+          ref={menu}
+          id={id}
+          popover="auto"
+          role="menu"
+          aria-label="Why was it not helpful?"
+          className="fixed m-0 w-56 rounded-xl bg-elevated p-1.5 text-ink shadow-popover"
+          onToggle={(event) => {
+            // Esc or a click outside closed it.
+            if ((event as unknown as { newState: string }).newState === "closed") setOpen(false);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "ArrowDown") {
+              event.preventDefault();
+              focusItem(1);
+            }
+            if (event.key === "ArrowUp") {
+              event.preventDefault();
+              focusItem(-1);
+            }
+          }}
+        >
+          {(Object.keys(feedbackReasons) as FeedbackReason[]).map((reason) => (
+            <button
+              key={reason}
+              type="button"
+              role="menuitem"
+              className="flex h-9 w-full items-center rounded-lg px-2.5 text-left text-14 hover:bg-soft focus-visible:bg-soft focus-visible:outline-none"
+              onClick={() => {
+                setOpen(false);
+                down.current?.focus();
+                onRate("down", reason);
+              }}
+            >
+              {feedbackReasons[reason]}
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </>
+  );
+}
+
 /** The row under an answer: version pager, Copy (with the sources), Regenerate, and the missing-document report. */
 export function AnswerActions({
   content,
@@ -33,6 +150,7 @@ export function AnswerActions({
   version,
   onRegenerate,
   regenerateDisabled,
+  feedback,
   report,
 }: {
   /** The body being shown, which may be an earlier version. */
@@ -42,6 +160,8 @@ export function AnswerActions({
   /** Only the latest body of the last answer can be regenerated. */
   onRegenerate: (() => void) | null;
   regenerateDisabled: boolean;
+  /** Only the latest body of a saved, finished answer can be rated. */
+  feedback: AnswerFeedback | null;
   report: { onTicket: () => void; done: boolean; pending: boolean } | null;
 }) {
   const [copied, setCopied] = useState(false);
@@ -68,6 +188,7 @@ export function AnswerActions({
       <button className={iconButton} type="button" aria-label={copied ? "Copied" : "Copy answer"} title={copied ? "Copied" : "Copy"} onClick={() => void copy()}>
         {copied ? <Check size={16} /> : <Copy size={16} />}
       </button>
+      {feedback ? <FeedbackButtons {...feedback} /> : null}
       {onRegenerate ? (
         <button className={iconButton} type="button" aria-label="Regenerate" title="Regenerate" disabled={regenerateDisabled} onClick={onRegenerate}>
           <ArrowsClockwise size={16} />

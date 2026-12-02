@@ -628,4 +628,121 @@ test.describe("chat", () => {
       expect(copied).not.toContain("⟦");
     });
   });
+  test.describe("Feedback", () => {
+    type Home = { helpful: { current: { hits: number; total: number }; reasons: { reason: string; count: number }[]; latest: { question: string; reason: string }[] } };
+    type Rated = { thread: { messages: { id: string; role: string; feedback?: string; reason?: string }[] } };
+
+    async function adminHome(page: Page) {
+      await login(page, "admin");
+      return (await api<Home>(page, "GET", "admin/home?days=7")).data.helpful;
+    }
+
+    /** Mira has no copy of the ecosystems chat, so her question is a new answer with an audit row of its own. */
+    async function askAsMira(page: Page) {
+      await login(page, "mira");
+      await page.goto("/chat?pace=10");
+      await page.getByLabel("Message").fill(ecosystems);
+      await page.getByRole("button", { name: "Send" }).click();
+      await page.waitForURL(/\/chat\/thread-/);
+      await expect(page.getByRole("button", { name: "Regenerate" })).toBeEnabled({ timeout: 15_000 });
+      return new URL(page.url()).pathname.split("/").at(-1) ?? "";
+    }
+
+    async function answerId(page: Page, threadId: string) {
+      const read = await api<Rated>(page, "GET", `threads/${threadId}`);
+      return { id: read.data.thread.messages.find((message) => message.role === "assistant")?.id ?? "", read };
+    }
+
+    test("a thumbs down with a reason shows on the admin Home", async ({ page }) => {
+      const before = await adminHome(page);
+      const threadId = await askAsMira(page);
+      await expect(page.getByRole("button", { name: "Good answer" })).toHaveAttribute("aria-pressed", "false");
+      await page.getByRole("button", { name: "Bad answer" }).click();
+      const menu = page.getByRole("menu", { name: "Why was it not helpful?" });
+      await expect(menu.getByRole("menuitem")).toHaveText(["Wrong answer", "Not in the documents", "Outdated", "Other"]);
+      await menu.getByRole("menuitem", { name: "Outdated" }).click();
+      await expect(page.getByText("Thanks. Your school's admins see this.")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Bad answer" })).toHaveAttribute("aria-pressed", "true");
+      await expect(page.getByRole("button", { name: "Good answer" })).toHaveAttribute("aria-pressed", "false");
+      // The rating is saved: it survives a reload.
+      await page.goto(`/chat/${threadId}`);
+      await expect(page.getByRole("button", { name: "Bad answer" })).toHaveAttribute("aria-pressed", "true");
+
+      const after = await adminHome(page);
+      expect(after.current.total).toBe(before.current.total + 1);
+      expect(after.current.hits).toBe(before.current.hits);
+      expect(after.latest[0]).toMatchObject({ question: ecosystems, reason: "outdated" });
+      const count = (home: typeof after, reason: string) => home.reasons.find((row) => row.reason === reason)?.count ?? 0;
+      expect(count(after, "outdated")).toBe(count(before, "outdated") + 1);
+      await page.goto("/admin");
+      const card = page.locator("section").filter({ has: page.getByRole("heading", { name: "Answers rated not helpful" }) }).last();
+      // The newest not-helpful answer leads the list, with the reason the teacher picked.
+      const newest = card.getByRole("listitem").filter({ hasText: /Cited:|No source cited/ }).first();
+      await expect(newest.locator("p").first()).toHaveText(ecosystems);
+      await expect(newest.getByText("Outdated", { exact: true })).toBeVisible();
+    });
+
+    test("switching from down to up counts once", async ({ page }) => {
+      const before = await adminHome(page);
+      const threadId = await askAsMira(page);
+      await page.getByRole("button", { name: "Bad answer" }).click();
+      await page.getByRole("menuitem", { name: "Wrong answer" }).click();
+      await expect(page.getByRole("button", { name: "Bad answer" })).toHaveAttribute("aria-pressed", "true");
+      await page.getByRole("button", { name: "Good answer" }).click();
+      await expect(page.getByRole("button", { name: "Good answer" })).toHaveAttribute("aria-pressed", "true");
+      await expect(page.getByRole("button", { name: "Bad answer" })).toHaveAttribute("aria-pressed", "false");
+      const { id } = await answerId(page, threadId);
+      await expect.poll(async () => (await api<Rated>(page, "GET", `threads/${threadId}`)).data.thread.messages.find((message) => message.id === id)?.feedback).toBe("up");
+      const read = await api<Rated>(page, "GET", `threads/${threadId}`);
+      expect(read.data.thread.messages.find((message) => message.id === id)?.reason).toBeUndefined();
+
+      const up = await adminHome(page);
+      expect(up.current.total).toBe(before.current.total + 1);
+      expect(up.current.hits).toBe(before.current.hits + 1);
+      expect(up.reasons).toEqual(before.reasons);
+
+      // Clicking the active thumb takes the rating back.
+      await login(page, "mira");
+      await page.goto(`/chat/${threadId}`);
+      await page.getByRole("button", { name: "Good answer" }).click();
+      await expect(page.getByRole("button", { name: "Good answer" })).toHaveAttribute("aria-pressed", "false");
+      await expect.poll(async () => (await adminHome(page)).current.total).toBe(before.current.total);
+    });
+
+    test("only a saved, finished answer can be rated, in your own thread", async ({ page }) => {
+      const threadId = await askAsMira(page);
+      const { id } = await answerId(page, threadId);
+      const url = (thread: string, message: string) => `threads/${thread}/messages/${message}/feedback`;
+      expect((await api(page, "POST", url(threadId, "msg-nope"), { rating: "up" })).status).toBe(404);
+      expect((await api(page, "POST", url("thread-nope", id), { rating: "up" })).status).toBe(404);
+      // A question is not an answer.
+      const asked = (await api<Rated>(page, "GET", `threads/${threadId}`)).data.thread.messages.find((message) => message.role === "user");
+      expect((await api(page, "POST", url(threadId, asked?.id ?? ""), { rating: "up" })).status).toBe(404);
+      expect((await api(page, "POST", url(threadId, id), { rating: "up", reason: "wrong" })).status).toBe(400);
+      expect((await api(page, "POST", url(threadId, id), { rating: "sideways" })).status).toBe(400);
+      expect((await api(page, "POST", url(threadId, id), { rating: "down", reason: "rude" })).status).toBe(400);
+      // Another user's thread is not found, even with the right ids.
+      await login(page, "faculty");
+      expect((await api(page, "POST", url(threadId, id), { rating: "up" })).status).toBe(404);
+      await login(page, "admin");
+      expect((await api(page, "POST", url(threadId, id), { rating: "up" })).status).toBe(403);
+      // The failed tries changed nothing.
+      await login(page, "mira");
+      expect((await api<Rated>(page, "GET", `threads/${threadId}`)).data.thread.messages.find((message) => message.id === id)?.feedback).toBeUndefined();
+    });
+
+    test("an answer with no audit row takes the rating on the message only", async ({ page }) => {
+      const before = await adminHome(page);
+      await login(page, "faculty");
+      const read = await api<Rated>(page, "GET", "threads/thread-ecosystems");
+      const id = read.data.thread.messages.find((message) => message.role === "assistant")?.id ?? "";
+      const rated = await api(page, "POST", `threads/thread-ecosystems/messages/${id}/feedback`, { rating: "down", reason: "outdated" });
+      expect(rated.status).toBe(200);
+      const after = await api<Rated>(page, "GET", "threads/thread-ecosystems");
+      expect(after.data.thread.messages.find((message) => message.id === id)).toMatchObject({ feedback: "down", reason: "outdated" });
+      const home = await adminHome(page);
+      expect(home.current).toEqual(before.current);
+      expect(home.reasons).toEqual(before.reasons);
+    });
+  });
 });

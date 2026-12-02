@@ -175,7 +175,7 @@ export function Bento({ data, links }: { data: AdminHome; links: HomeLinks }) {
             value={helpful.current.percent === null ? "None yet" : `${helpful.current.percent}%`}
             unit={helpful.current.total ? `${formatCount(helpful.current.hits)} of ${formatCount(helpful.current.total)}` : undefined}
             delta={rateDelta(helpful.current, helpful.previous, days)}
-            note={helpful.current.total ? `Rated answers, last ${days} days. Sample ratings.` : "No ratings yet"}
+            note={helpful.current.total ? `Rated answers, last ${days} days. Includes sample ratings.` : "No ratings yet"}
             href={links.notHelpful}
           >
             <Sparkline data={helpful.weekly} kind="level" tone="good" format={percent} height={40} label="Answers rated helpful, percent per week" />
@@ -381,7 +381,7 @@ function NotHelpful({ data, className, links }: { data: AdminHome; className: st
     <Card className={className}>
       <CardHeader
         title="Answers rated not helpful"
-        meta={current.total ? `${formatCount(current.total - current.hits)} of ${formatCount(current.total)} rated answers. Sample ratings.` : "No ratings yet"}
+        meta={current.total ? `${formatCount(current.total - current.hits)} of ${formatCount(current.total)} rated answers. Includes sample ratings.` : "No ratings yet"}
         href={links.notHelpful}
         linkLabel="Audit"
       />

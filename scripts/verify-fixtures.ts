@@ -7,6 +7,7 @@ import { flagLabel, schoolFlags } from "../src/lib/school-status";
 import { buildSchoolRows, buildSuperOverview } from "../src/server/super-overview";
 import { healthNow, healthView, recordCheck } from "../src/server/health";
 import { schoolForEmail, unassignedCount } from "../src/server/signups";
+import { rateAnswer } from "../src/server/turns";
 
 const banned = ["xavier", "kimi", "google", "xs.edu", "gmail.com"];
 import { readdirSync } from "node:fs";
@@ -127,6 +128,46 @@ console.log("fixtures ok");
   const empty = buildAdminHome({ ...db3, audit: [] }, "inst-sample", 7, now);
   expect("empty rate", empty.answered.current.percent, null);
   console.log("home fixtures ok");
+}
+
+// Phase 3a: chat feedback writes the same fields the seed's sample ratings use, so one rating is counted once.
+{
+  const now = new Date("2026-11-30T12:00:00.000Z");
+  const db5 = createSeed(now);
+  const fail = (message: string) => {
+    console.error(message);
+    process.exit(1);
+  };
+  const rated = (days: 7 | 30 | 90) => buildAdminHome(db5, "inst-sample", days, now).helpful;
+  const seedRows = db5.audit.filter((event) => event.institutionId === "inst-sample" && event.meta?.kind === "question" && event.meta.rating);
+  if (seedRows.length === 0 || rated(7).current.total !== 50 || rated(7).current.hits !== 46) fail("The sample ratings are no longer counted by the admin Home.");
+  const before = rated(7);
+  const at = now.toISOString();
+  db5.threads.push({
+    id: "thread-feedback-check",
+    title: "Feedback check",
+    ownerId: "user-faculty",
+    institutionId: "inst-sample",
+    updatedAt: at,
+    messages: [{ id: "msg-feedback-check", role: "assistant", content: "Answer.", createdAt: at, kind: "grounded", status: "done" }],
+  });
+  db5.audit.unshift({ id: "audit-feedback-check", at, actor: "Sample", action: "ask", detail: "A question", institutionId: "inst-sample", meta: { kind: "question", topic: "Feedback check", answered: true, documentIds: [], messageId: "msg-feedback-check" } });
+  const count = (label: string, wanted: { hits: number; total: number }) => {
+    const { current } = rated(7);
+    if (current.hits !== wanted.hits || current.total !== wanted.total) fail(`${label}: expected ${JSON.stringify(wanted)}, got ${JSON.stringify({ hits: current.hits, total: current.total })}`);
+  };
+  count("unrated", before.current);
+  if (!rateAnswer(db5, "thread-feedback-check", "msg-feedback-check", { rating: "down", reason: "outdated" })) fail("rateAnswer found no answer.");
+  count("down", { hits: before.current.hits, total: before.current.total + 1 });
+  if (rated(7).latest[0]?.reason !== "outdated") fail("The newest not-helpful row should carry the reason.");
+  rateAnswer(db5, "thread-feedback-check", "msg-feedback-check", { rating: "up" });
+  count("down then up", { hits: before.current.hits + 1, total: before.current.total + 1 });
+  const checked = db5.audit.find((event) => event.id === "audit-feedback-check")?.meta;
+  if (checked?.kind !== "question" || checked.rating !== "up" || checked.reason !== undefined) fail("Switching to up must clear the reason and keep one rating.");
+  rateAnswer(db5, "thread-feedback-check", "msg-feedback-check", { rating: null });
+  count("cleared", before.current);
+  if (rateAnswer(db5, "thread-feedback-check", "msg-nope", { rating: "up" })) fail("An unknown message must not be rated.");
+  console.log("feedback fixtures ok");
 }
 
 // Phase 2: North Demo School, the second sample school (PR 6).

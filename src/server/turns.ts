@@ -1,4 +1,4 @@
-import type { AnswerVersion, ChatMessage, Citation, DB, MessageStatus, Session } from "@/lib/domain";
+import type { AnswerVersion, ChatMessage, Citation, DB, FeedbackReason, MessageStatus, Session } from "@/lib/domain";
 import { questionTopic, type Answerer, type AnswerContext, type AnswerEvent, type StartEvent } from "@/server/answerer";
 import { addAudit, nid, updateDb } from "@/server/db";
 
@@ -121,6 +121,30 @@ export function finishTurn(db: DB, input: FinishInput): void {
     institutionId: school,
     meta: { kind: "question", topic: thread?.title ?? questionTopic(question), answered, documentIds, ...(claimed ? {} : { messageId: message.id }) },
   });
+}
+
+export type Rating = { rating: "up" | "down"; reason?: FeedbackReason } | { rating: null };
+
+/**
+ * Sets (or with `rating: null` clears) the thumb on one answer. Call it inside one `updateDb`. The message holds it, and so
+ * does the question's audit row (the one that carries the message id), so the admin Home counts one rating per answer.
+ * An answer with no row of its own (a seeded one, a repeat ask) keeps the rating on the message only. Returns false when the
+ * thread has no assistant message with that id.
+ */
+export function rateAnswer(db: DB, threadId: string, messageId: string, input: Rating): boolean {
+  const message = db.threads.find((item) => item.id === threadId)?.messages.find((item) => item.id === messageId && item.role === "assistant");
+  if (!message) return false;
+  // A reason only goes with a thumbs down, so switching to up clears it.
+  const rating = input.rating ?? undefined;
+  const reason = input.rating === "down" ? input.reason : undefined;
+  message.feedback = rating;
+  message.reason = reason;
+  const row = questionRow(db, messageId);
+  if (row?.meta?.kind === "question") {
+    const { kind, topic, answered, documentIds, messageId: rowMessageId } = row.meta;
+    row.meta = { kind, topic, answered, documentIds, messageId: rowMessageId, ...(rating ? { rating } : {}), ...(reason ? { reason } : {}) };
+  }
+  return true;
 }
 
 /** Folds the events of one turn, so a stopped or failed stream can still be saved as the partial answer it was. */

@@ -4,6 +4,7 @@ import type {
   Account,
   Board,
   DB,
+  FeedbackReason,
   LibraryDocument,
   QueueItem,
   RejectReason,
@@ -21,7 +22,7 @@ import { healthNow, healthView, recordCheck, refreshSimulated } from "@/server/h
 import { decideSignup, schoolForEmail, unassignedCount } from "@/server/signups";
 import { addAudit, loadDb, nid, resetDb, saveDb, updateDb, visibleDocs } from "@/server/db";
 import { answererFor } from "@/server/answerer";
-import { beginTurn, drain, ndjsonStream, streamingThreads, wipeCitingAnswers } from "@/server/turns";
+import { beginTurn, drain, ndjsonStream, rateAnswer, streamingThreads, wipeCitingAnswers } from "@/server/turns";
 
 const loginSchema = z.object({
   username: z.string().trim().min(1, "Enter a username."),
@@ -44,6 +45,13 @@ const streamSchema = z.object({
   mode: z.enum(["new", "regenerate", "edit"]).optional(),
   messageId: z.string().min(1).optional(),
 });
+
+const feedbackSchema = z
+  .object({
+    rating: z.enum(["up", "down"]).nullable(),
+    reason: z.enum(["wrong", "not_in_documents", "outdated", "other"] as const satisfies readonly FeedbackReason[]).optional(),
+  })
+  .refine((body) => body.rating === "down" || body.reason === undefined, { message: "A reason goes with a thumbs down." });
 
 const uploadSchema = z.object({
   name: z.string().trim().min(1),
@@ -399,6 +407,19 @@ export async function handle(method: string, parts: string[], request: Request) 
       }
       if ((await drain(began.turn)) === "error") return fail("The answer could not be finished.", 502);
       return json({ threadId: began.turn.start.threadId });
+    }
+    if (method === "POST" && parts[2] === "messages" && parts[3] && parts[4] === "feedback" && parts.length === 5) {
+      const body = feedbackSchema.safeParse(await request.json().catch(() => ({})));
+      if (!body.success) return fail(body.error.issues[0]?.message ?? "Choose a rating.", 400);
+      const thread = db.threads.find((item) => item.id === parts[1] && item.ownerId === session.userId);
+      const message = thread?.messages.find((item) => item.id === parts[3] && item.role === "assistant");
+      if (!thread || !message) return fail("Answer not found.", 404);
+      if (message.status && message.status !== "done") return fail("Only a finished answer can be rated.", 409);
+      const { rating, reason } = body.data;
+      updateDb((next) => {
+        rateAnswer(next, thread.id, message.id, rating === null ? { rating } : { rating, reason });
+      });
+      return json({ ok: true });
     }
     if (method === "POST" && parts[2] === "ticket") {
       if (!db.threads.some((item) => item.id === parts[1] && item.ownerId === session.userId)) return fail("Thread not found.", 404);
