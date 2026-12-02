@@ -11,6 +11,7 @@ import { call } from "@/api/client";
 import { FileCard } from "@/components/file-card";
 import { useToast } from "@/components/providers";
 import { Panel, Shell, StateMessage } from "@/components/shell";
+import { Button, buttonClass, Field } from "@/components/ui";
 import type { FormDraft } from "@/lib/domain";
 
 export function FormsHome() {
@@ -34,11 +35,31 @@ export function FormsHome() {
   );
 }
 
+type Profile = { name: string; department: string };
+type FormRead = { form: FormDraft; profile: Profile };
+
+const isNameField = (label: string) => /^(employee |your |full )?name$/i.test(label.trim());
+const isDepartmentField = (label: string) => /^department$/i.test(label.trim());
+
+/** WCAG 3.3.7: fill an empty name or department from the signed-in profile. A value that is already there is never replaced. */
+function withProfile(form: FormDraft, profile: Profile): FormDraft {
+  return {
+    ...form,
+    fields: form.fields.map((field) => {
+      if (field.value.trim() !== "") return field;
+      if (isNameField(field.label) && profile.name) return { ...field, value: profile.name };
+      if (isDepartmentField(field.label) && profile.department) return { ...field, value: profile.department };
+      return field;
+    }),
+  };
+}
+
 export function FormEditor({ id }: { id: string }) {
   const client = useQueryClient();
-  const query = useQuery({ queryKey: ["form", id], queryFn: () => call<{ form: FormDraft }>(`/api/harness/forms/${id}`) });
+  const query = useQuery({ queryKey: ["form", id], queryFn: () => call<FormRead>(`/api/harness/forms/${id}`) });
   const [draft, setDraft] = useState<FormDraft | null>(null);
-  const form = draft ?? query.data?.form ?? null;
+  // Once the person edits, the draft is theirs and the profile no longer fills anything in.
+  const form = draft ?? (query.data ? withProfile(query.data.form, query.data.profile) : null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const pad = useRef<SignaturePad | null>(null);
   const { resolvedTheme } = useTheme();
@@ -55,16 +76,22 @@ export function FormEditor({ id }: { id: string }) {
   const toast = useToast();
   const save = useMutation({
     mutationFn: () =>
-      call(`/api/harness/forms/${id}`, {
+      call<{ ok: boolean; savedAt: string }>(`/api/harness/forms/${id}`, {
         method: "PUT",
         body: { fields: form?.fields ?? [], signature: pad.current && !pad.current.isEmpty() ? pad.current.toDataURL() : form?.signature ?? null },
       }),
-    onSuccess: () => {
-      toast.push("Draft saved.");
+    onSuccess: (result) => {
+      // The time comes from the save itself, formatted here in the handler, never during render.
+      const time = new Date(result.savedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+      toast.push(`Saved locally at ${time}`);
       void client.invalidateQueries({ queryKey: ["form", id] });
     },
     onError: () => toast.push("Couldn't save the draft. Try again."),
   });
+  const setValue = (fieldId: string, value: string) => {
+    if (!form) return;
+    setDraft({ ...form, fields: form.fields.map((item) => (item.id === fieldId ? { ...item, value } : item)) });
+  };
   return (
     <Shell>
       <Panel title={form?.title ?? "Form"}>
@@ -72,14 +99,17 @@ export function FormEditor({ id }: { id: string }) {
         {query.isError ? <StateMessage title="Form missing" body="Open the form list." /> : null}
         {form ? (
           <div className="grid items-start gap-6 lg:grid-cols-2">
-            <article className="overflow-hidden rounded-lg bg-white shadow-[0_1px_2px_rgb(38_37_30/8%),0_8px_24px_-12px_rgb(38_37_30/25%)] ring-1 ring-black/5">
+            <section
+              aria-label={form.sourceLabel}
+              className="overflow-hidden rounded-lg bg-white shadow-[0_1px_2px_rgb(38_37_30/8%),0_8px_24px_-12px_rgb(38_37_30/25%)] ring-1 ring-black/5 lg:sticky lg:top-4"
+            >
               <p className="px-4 pb-2 pt-3 text-12 text-[#67665f]">{form.sourceLabel}</p>
               {form.sourcePreview && form.sourceFile ? (
                 <a href={form.sourceFile} target="_blank" rel="noreferrer" aria-label={`Open ${form.sourceLabel}`}>
                   <Image src={form.sourcePreview} alt="" width={540} height={700} className="h-auto w-full" />
                 </a>
               ) : null}
-            </article>
+            </section>
             <form
               className="space-y-3"
               onSubmit={(event) => {
@@ -87,51 +117,35 @@ export function FormEditor({ id }: { id: string }) {
                 save.mutate();
               }}
             >
-              {form.fields.map((field) => (
-                <label key={field.id} className="block text-sm">
-                  {field.label}
-                  {field.required ? " *" : ""}
-                  {field.kind === "long" ? (
-                    <textarea
-                      className="mt-1 min-h-24 w-full rounded-control border border-line bg-panel px-3 py-2"
-                      value={field.value}
-                      onChange={(event) =>
-                        setDraft({ ...form, fields: form.fields.map((item) => (item.id === field.id ? { ...item, value: event.target.value } : item)) })
-                      }
-                    />
-                  ) : field.kind === "yesno" ? (
-                    <select
-                      className="mt-1 min-h-9 w-full rounded-control border border-line bg-panel px-3"
-                      value={field.value}
-                      onChange={(event) =>
-                        setDraft({ ...form, fields: form.fields.map((item) => (item.id === field.id ? { ...item, value: event.target.value } : item)) })
-                      }
-                    >
-                      <option value="">Choose</option>
-                      <option value="yes">Yes</option>
-                      <option value="no">No</option>
-                    </select>
-                  ) : (
-                    <input
-                      className="mt-1 min-h-9 w-full rounded-control border border-line bg-panel px-3"
-                      type={field.kind === "date" ? "date" : "text"}
-                      value={field.value}
-                      onChange={(event) =>
-                        setDraft({ ...form, fields: form.fields.map((item) => (item.id === field.id ? { ...item, value: event.target.value } : item)) })
-                      }
-                    />
-                  )}
-                </label>
-              ))}
+              {form.fields.map((field) => {
+                const label = `${field.label}${field.required ? " *" : ""}`;
+                return (
+                  <Field key={field.id} label={label}>
+                    {(props) =>
+                      field.kind === "long" ? (
+                        <textarea {...props} className={`${props.className} min-h-24 py-2`} value={field.value} onChange={(event) => setValue(field.id, event.target.value)} />
+                      ) : field.kind === "yesno" ? (
+                        <select {...props} value={field.value} onChange={(event) => setValue(field.id, event.target.value)}>
+                          <option value="">Choose</option>
+                          <option value="yes">Yes</option>
+                          <option value="no">No</option>
+                        </select>
+                      ) : (
+                        <input {...props} type={field.kind === "date" ? "date" : "text"} value={field.value} onChange={(event) => setValue(field.id, event.target.value)} />
+                      )
+                    }
+                  </Field>
+                );
+              })}
               <div>
-                <p className="text-sm">Signature</p>
+                <p className="text-13 font-medium text-ink">Signature</p>
                 <canvas ref={canvas} width={480} height={160} className="mt-1 w-full rounded-control border border-line bg-panel" aria-label="Signature pad" />
                 <div className="mt-2 flex flex-wrap gap-2">
-                  <button className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line px-3 text-sm" type="button" onClick={() => pad.current?.clear()}>
+                  <Button variant="secondary" onClick={() => pad.current?.clear()}>
                     <Eraser size={16} />
                     Clear signature
-                  </button>
-                  <label className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-line px-3 text-sm">
+                  </Button>
+                  <label className={`${buttonClass("secondary")} cursor-pointer focus-within:ring-2 focus-within:ring-focus focus-within:ring-offset-2`}>
                     <UploadSimple size={16} />
                     Upload signature
                     <input
@@ -154,17 +168,16 @@ export function FormEditor({ id }: { id: string }) {
                   </label>
                 </div>
               </div>
-              <div className="flex gap-2">
-                <button className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-4 text-sm font-medium text-primary-ink disabled:opacity-60" type="submit" disabled={save.isPending}>
+              <div className="flex flex-wrap gap-2">
+                <Button type="submit" loading={save.isPending}>
                   <FloppyDisk size={16} />
                   Save draft
-                </button>
-                <button className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line px-4 text-sm" type="button" onClick={() => window.print()}>
+                </Button>
+                <Button variant="secondary" onClick={() => window.print()}>
                   <FilePdf size={16} />
                   Export PDF
-                </button>
+                </Button>
               </div>
-              {save.isSuccess ? <p role="status" className="text-sm">Draft saved.</p> : null}
             </form>
           </div>
         ) : null}

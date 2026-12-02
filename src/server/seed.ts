@@ -62,7 +62,7 @@ const attempts: EvalAttempt[] = tasks.map((task) => ({
 }));
 
 /** Bump when the seed changes so a stale local store resets on load. */
-export const SEED_VERSION = 8;
+export const SEED_VERSION = 9;
 
 /** `at` is the moment the sample store is made; admin queue ages and usage weeks count back from it. */
 export function createSeed(at: Date = new Date()): DB {
@@ -543,7 +543,9 @@ export function createSeed(at: Date = new Date()): DB {
         updatedAt: now,
         signature: null,
         fields: [
-          { id: "field-name", label: "Employee name", kind: "text", required: true, value: "Demo Teacher" },
+          // Name and department start empty: the form screen fills them from the signed-in profile.
+          { id: "field-name", label: "Employee name", kind: "text", required: true, value: "" },
+          { id: "field-department", label: "Department", kind: "text", required: true, value: "" },
           { id: "field-start", label: "Leave start date", kind: "date", required: true, value: "" },
           { id: "field-end", label: "Leave end date", kind: "date", required: true, value: "" },
           { id: "field-approved", label: "Manager approved", kind: "yesno", required: true, value: "" },

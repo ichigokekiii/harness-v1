@@ -1159,7 +1159,9 @@ export async function handle(method: string, parts: string[], request: Request) 
     if (method === "GET" && parts[1]) {
       const form = db.forms.find((item) => item.id === parts[1] && item.ownerId === session.userId);
       if (!form) return fail("Form not found.", 404);
-      return json({ form });
+      // The signed-in account's own name and department, so the screen can fill empty fields.
+      const account = userOf(db, session);
+      return json({ form, profile: { name: account?.name ?? "", department: account?.department ?? "" } });
     }
     if (method === "PUT" && parts[1]) {
       const body = z
@@ -1177,14 +1179,15 @@ export async function handle(method: string, parts: string[], request: Request) 
         })
         .safeParse(await request.json().catch(() => ({})));
       if (!body.success) return fail("Could not save the form.", 400);
+      const savedAt = new Date().toISOString();
       updateDb((next) => {
         const form = next.forms.find((item) => item.id === parts[1] && item.ownerId === session.userId);
         if (!form) return;
         form.fields = body.data.fields;
         form.signature = body.data.signature;
-        form.updatedAt = new Date().toISOString();
+        form.updatedAt = savedAt;
       });
-      return json({ ok: true });
+      return json({ ok: true, savedAt });
     }
   }
 

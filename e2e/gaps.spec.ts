@@ -64,6 +64,7 @@ const routes: { user: string; path: string }[] = [
   { user: "faculty", path: "/library" },
   { user: "faculty", path: "/library/doc-ecosystems" },
   { user: "faculty", path: "/space/board-ecosystems" },
+  { user: "faculty", path: "/forms/form-leave" },
   { user: "faculty", path: "/settings" },
 ];
 
