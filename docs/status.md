@@ -18,3 +18,7 @@ Checked 9 Nov 2026 on this machine.
 Sample accounts, password `123456`: `faculty`, `admin`, `superadmin`.
 
 Dev server: `pnpm dev` then `http://127.0.0.1:3100/login`.
+
+## Phase 1 (2026-11-30)
+
+Institution admin built on this branch (`e6638b1` to `af1a365`, local only). tsc, eslint, build, fixtures and contrast pass, and Playwright passes 64 of 64. Port 3200 for v2. See `capstone-project/docs/brain/phase-1-spec.md`.
