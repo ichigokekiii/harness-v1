@@ -1,13 +1,13 @@
 import type { ChatMessage, DB, Session } from "../src/lib/domain";
 import { MARKER, copyWithSources, remarkCitations, renumberMarkers, stripMarkers, type MdNode } from "../src/lib/markdown-citations";
-import { OUT_OF_SCOPE_QUESTIONS, mockAnswerer, suggestKeywords, type Answerer, type AnswerContext, type AnswerEvent } from "../src/server/answerer";
+import { CANNED_QUESTIONS, OUT_OF_SCOPE_QUESTIONS, mockAnswerer, suggestKeywords, type Answerer, type AnswerContext, type AnswerEvent } from "../src/server/answerer";
 import { answerFlag, canReport } from "../src/lib/answer-kind";
 import type { AnswerKind } from "../src/lib/domain";
 import { recordCheck } from "../src/server/health";
 import { groupThreads, matchLine } from "../src/lib/chat-history";
 import { freshDb, loadDb, resetDb, visibleDocs } from "../src/server/db";
 import { buildChatHome } from "../src/server/chat-home";
-import { draftedLabel, frameCount, readLabel, REVIEW_NOTE } from "../src/lib/space-log";
+import { draftedLabel, frameCount, REVIEW_NOTE } from "../src/lib/space-log";
 import { beginTurn, finishTurn, purgeDeletedThreads, wipeCitingAnswers } from "../src/server/turns";
 
 // Chat checks. Later Phase 3 tasks append blocks below.
@@ -429,13 +429,20 @@ async function answererChecks() {
   const sampleHome = buildChatHome(homeDb, "inst-sample");
   check("sample starters", sampleHome.starters, ["What should Grade 7 study about ecosystems?", "When do lab hours end?", "What is the attendance policy?", "What are the lab safety rules?"]);
   check("north starters", buildChatHome(homeDb, "inst-north").starters, ["What is the attendance policy?"]);
+  const northStarter = buildChatHome(homeDb, "inst-north").starters[0] ?? "";
+  const northAsked = (await collect(mockAnswerer.answer(northStarter, context(homeDb, { school: "inst-north", session: { ...teacher, userId: "user-lea-north", username: "lea-north", name: "Lea Placeholder" } }))))[0];
+  check("north's starter routes to its canned chat", northAsked?.type === "start" ? northAsked.cannedId : null, "thread-north-attendance");
+  // Each canned chat's seeded first question is the exact text the chat home offers.
+  check("each canned chat's first question equals its starter", Object.entries(CANNED_QUESTIONS).map(([id]) => homeDb.threads.find((thread) => thread.id === id)?.messages[0]?.content), Object.values(CANNED_QUESTIONS));
   check("a school with no canned chat has no starters", buildChatHome(homeDb, "inst-nowhere"), { starters: [], newest: [] });
   const cannedOf = ["thread-ecosystems", "thread-conflict", "thread-superseded", "thread-safety"];
   for (const [index, question] of sampleHome.starters.entries()) {
     const asked = (await collect(mockAnswerer.answer(question, context(homeDb, { session: { ...teacher, userId: "user-mira", name: "Mira Sample" } }))))[0];
     check(`starter ${question} routes to its canned chat`, asked?.type === "start" ? asked.cannedId : null, cannedOf[index]);
   }
-  homeDb.documents.unshift({ ...homeDb.documents[0]!, id: "doc-pending-check", title: "Pending", status: "pending", approvedAt: "2030-01-01T00:00:00.000Z" }, { ...homeDb.documents[0]!, id: "doc-personal-check", title: "Personal", scope: "personal", approvedAt: "2030-01-01T00:00:00.000Z" });
+  const firstDoc = homeDb.documents[0];
+  if (!firstDoc) throw new Error("no seeded document");
+  homeDb.documents.unshift({ ...firstDoc, id: "doc-pending-check", title: "Pending", status: "pending", approvedAt: "2030-01-01T00:00:00.000Z" }, { ...firstDoc, id: "doc-personal-check", title: "Personal", scope: "personal", approvedAt: "2030-01-01T00:00:00.000Z" });
   const newest = buildChatHome(homeDb, "inst-sample").newest;
   check("newest are three approved institution pages, never pending or personal", [newest.length, newest.some((doc) => doc.id.endsWith("-check"))], [3, false]);
   check("newest are in date order", newest.map((doc) => doc.approvedAt), [...newest.map((doc) => doc.approvedAt)].sort().reverse());
@@ -443,7 +450,7 @@ async function answererChecks() {
   const board = freshDb().boards[0];
   check("the seeded board's draft step counts its frames", [board?.log.find((entry) => entry.kind === "step" && entry.label.startsWith("Drafted"))?.kind === "step", board?.log.some((entry) => entry.kind === "step" && entry.label === draftedLabel(frameCount(board.shapes)))], [true, true]);
   check("the review note", board?.log.some((entry) => entry.kind === "note" && entry.text === REVIEW_NOTE && REVIEW_NOTE === "Draft-AI, teacher review required."), true);
-  check("space log labels", [draftedLabel(1), draftedLabel(10), readLabel(0), readLabel(1), readLabel(3)], ["Drafted 1 frame", "Drafted 10 frames", null, "Read 1 source", "Read 3 sources"]);
+  check("space log labels", [draftedLabel(1), draftedLabel(10)], ["Drafted 1 frame", "Drafted 10 frames"]);
   const kinds: AnswerKind[] = ["grounded", "decline", "search", "conflict", "superseded", "out_of_scope"];
   check("only a decline can be reported", kinds.filter(canReport), ["decline"]);
   check("flags", kinds.map(answerFlag), [null, null, null, "Sources disagree", "This passage is superseded", null]);

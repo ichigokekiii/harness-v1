@@ -10,9 +10,3 @@ const plural = (count: number, word: string) => `${count} ${word}${count === 1 ?
 
 /** What the agent log says it drafted. N comes from the board's frames, never from a fixed number. */
 export const draftedLabel = (frames: number) => `Drafted ${plural(frames, "frame")}`;
-
-/**
- * What the agent log says it read: nothing unless a source is really attached to the board (none can be yet, and the
- * agent reads no file), so the log never claims a read that did not happen.
- */
-export const readLabel = (sources: number) => (sources >= 1 ? `Read ${plural(sources, "source")}` : null);
