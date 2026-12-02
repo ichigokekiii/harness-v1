@@ -22,6 +22,8 @@ for (const { user, path } of roles) {
     await login(page, user);
     await page.goto(path);
     await page.waitForLoadState("networkidle");
+    // The nav badges load after the page does; the lock must see them.
+    if (user === "superadmin") await expect(page.getByRole("link", { name: /^Accounts/ })).toContainText("1");
     await expect(page.locator("aside").first()).toHaveScreenshot(`${user}-sidebar.png`);
     const heading = page.getByRole("heading", { level: 1 }).first();
     await expect(heading).toBeVisible();
