@@ -52,8 +52,33 @@ export interface Answerer {
   answer(question: string, ctx: AnswerContext): AsyncIterable<AnswerEvent>;
 }
 
-const DECLINE = "No reliable passage in the approved library matches that question.";
+const DECLINE = "No approved page answers this yet.";
+const OUT_OF_SCOPE = "This is outside school documents.";
 const OFFLINE = "Search only. The model is offline, and no approved page matched.";
+
+/** Questions that are not about school documents at all. A fixed list, matched whole (case and outer spaces aside), never fuzzy. */
+export const OUT_OF_SCOPE_QUESTIONS: readonly string[] = ["What is the weather tomorrow?", "Who won the game last night?", "Write me a poem about the sea."];
+
+const isOutOfScope = (text: string) => OUT_OF_SCOPE_QUESTIONS.some((seed) => seed.toLowerCase() === text.trim().toLowerCase());
+
+/**
+ * Three words to try instead, from the approved pages the asker can see: subjects first (most pages, then A to Z), then titles
+ * (A to Z). The same library always gives the same three.
+ */
+export function suggestKeywords(db: DB, session: Session): string[] {
+  const docs = visibleDocs(db, session).filter((doc) => doc.scope === "institution" && doc.status === "approved" && doc.retrieval !== false);
+  const pages = new Map<string, number>();
+  for (const doc of docs) if (doc.subject && doc.subject !== "General") pages.set(doc.subject, (pages.get(doc.subject) ?? 0) + 1);
+  const subjects = [...pages].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([subject]) => subject);
+  const titles = [...new Set(docs.map((doc) => doc.title.replace(/\s*\(sample\)\s*$/i, "")))].sort((a, b) => a.localeCompare(b));
+  return [...new Set([...subjects, ...titles])].slice(0, 3);
+}
+
+/** The decline answer: the sentence, then the keywords. */
+function declined(db: DB, session: Session): ChatMessage {
+  const keywords = suggestKeywords(db, session);
+  return declineMessage(keywords.length > 0 ? `${DECLINE}\n\nSuggested keywords: ${keywords.join(", ")}` : DECLINE, "decline");
+}
 
 /** The topic a question is filed under, also used as the new chat's title. */
 export function questionTopic(text: string) {
@@ -100,7 +125,7 @@ function declineMessage(content: string, kind: AnswerKind): ChatMessage {
 }
 
 function searchCopy(message: ChatMessage): ChatMessage {
-  const snippets = (message.citations ?? []).map((citation, index) => `${citation.snippet}⟦${index + 1}⟧`).join("\n\n");
+  const snippets = (message.citations ?? []).map((citation, index) => `- ${citation.snippet}⟦${index + 1}⟧`).join("\n");
   return { ...freshMessage(message), kind: "search", content: snippets || "Search only. The model is offline, and no page matched." };
 }
 
@@ -116,12 +141,12 @@ function citable(db: DB, citation: Citation) {
 }
 
 /** Keeps the citations `allow` accepts and renumbers the markers. Nothing left to cite means the answer declines. */
-function restrict(message: ChatMessage, allow: (citation: Citation) => boolean): { message: ChatMessage; changed: boolean } {
+function restrict(message: ChatMessage, allow: (citation: Citation) => boolean, decline: () => ChatMessage): { message: ChatMessage; changed: boolean } {
   const citations = message.citations ?? [];
   const keep = citations.map(allow);
   const kept = citations.filter((_citation, index) => keep[index]);
   if (kept.length === citations.length) return { message, changed: false };
-  if (kept.length === 0) return { message: declineMessage(DECLINE, "decline"), changed: true };
+  if (kept.length === 0) return { message: decline(), changed: true };
   return { message: { ...message, content: renumberMarkers(message.content, keep), citations: kept }, changed: true };
 }
 
@@ -132,6 +157,14 @@ type Plan = { threadId: string; title?: string; cannedId?: string; message: Chat
 /** Today's routing, unchanged: per-school canned threads, the asker's own copy and its reuse, decline, and the model-down search copy. */
 function plan(question: string, ctx: AnswerContext): Plan {
   const { db, session, school } = ctx;
+  // Out of scope goes first: it needs no page and no model, and never lands in a sample chat.
+  if (isOutOfScope(question)) {
+    return {
+      threadId: ctx.threadId ?? nid("thread"),
+      title: ctx.threadId ? undefined : questionTopic(question),
+      message: declineMessage(OUT_OF_SCOPE, "out_of_scope"),
+    };
+  }
   const down = healthNow(db.healthChecks).model === "down";
   const knownId = routeQuestion(question, school);
   const known = knownId ? db.threads.find((thread) => thread.id === knownId && thread.institutionId === school) : undefined;
@@ -153,13 +186,13 @@ function plan(question: string, ctx: AnswerContext): Plan {
   let message: ChatMessage;
   if (reusable) {
     // Same message, same id, unless a page had to be dropped: then it is a new answer and gets a new id.
-    const result = restrict(reusable, (citation) => citable(db, citation));
+    const result = restrict(reusable, (citation) => citable(db, citation), () => declined(db, session));
     message = result.changed ? freshMessage(result.message) : result.message;
   } else if (sourceOf) {
-    const result = restrict(sourceOf, (citation) => citable(db, citation) && (!foreign || visible.has(citation.docId)));
+    const result = restrict(sourceOf, (citation) => citable(db, citation) && (!foreign || visible.has(citation.docId)), () => declined(db, session));
     message = freshMessage(result.message);
   } else {
-    message = declineMessage(DECLINE, "decline");
+    message = declined(db, session);
   }
   if (down) message = sourceOf || reusable ? searchCopy(message) : declineMessage(OFFLINE, "search");
 
@@ -267,7 +300,7 @@ export const liveAnswerer: Answerer = {
       source: "live",
     };
     // Approved and visible pages only. A page this store does not know belongs to the live library and passes.
-    const { message } = restrict(drafted, (citation) => citable(ctx.db, citation) && (visible.has(citation.docId) || !ctx.db.documents.some((doc) => doc.id === citation.docId)));
+    const { message } = restrict(drafted, (citation) => citable(ctx.db, citation) && (visible.has(citation.docId) || !ctx.db.documents.some((doc) => doc.id === citation.docId)), () => declined(ctx.db, ctx.session));
     const final: ChatMessage = { ...message, id: drafted.id, source: "live", status: "done" };
     yield { type: "start", threadId: ctx.threadId ?? nid("thread"), messageId: final.id, title: ctx.threadId ? undefined : questionTopic(question), kind: final.kind, source: "live" };
     yield { type: "citations", citations: final.citations ?? [] };

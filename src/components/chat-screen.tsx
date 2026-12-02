@@ -13,10 +13,12 @@ import { FileCard } from "@/components/file-card";
 import { useToast } from "@/components/providers";
 import { Shell } from "@/components/shell";
 import { Button } from "@/components/ui/button";
+import { answerFlag, canReport } from "@/lib/answer-kind";
 import type { ChatMessage, FeedbackReason, Health, Thread } from "@/lib/domain";
 
 type ThreadResponse = { thread: Thread; health: Health };
 const NOT_FOUND = "Thread not found.";
+const TICKET_OPEN = "A ticket for that topic is already open.";
 type Citation = NonNullable<ChatMessage["citations"]>[number];
 
 export function ChatHome() {
@@ -52,8 +54,8 @@ function ChatColumn({ threadId }: { threadId?: string }) {
   const toast = useToast();
   const ticket = useMutation({
     mutationFn: () => call(`/api/harness/threads/${threadId}/ticket`, { method: "POST", body: {} }),
-    onSuccess: () => toast.push("Sent to your school's admins."),
-    onError: () => toast.push("Couldn't send the report. Try again."),
+    onSuccess: () => toast.push("Sent to your school's admins"),
+    onError: (error) => toast.push(error.message === TICKET_OPEN ? "Your school's admins already have this topic." : "Couldn't send the report. Try again."),
   });
   const rate = useMutation({
     mutationFn: (input: { messageId: string; rating: "up" | "down" | null; reason?: FeedbackReason }) =>
@@ -142,7 +144,7 @@ function ChatColumn({ threadId }: { threadId?: string }) {
       messages={messages}
       onCite={openSource}
       onTicket={() => ticket.mutate()}
-      ticketDone={ticket.isSuccess}
+      ticketDone={ticket.isSuccess || ticket.error?.message === TICKET_OPEN}
       ticketPending={ticket.isPending}
       onRate={(message, rating, reason) => rate.mutate({ messageId: message.id, rating, reason })}
       ratePending={rate.isPending}
@@ -180,6 +182,7 @@ function ChatColumn({ threadId }: { threadId?: string }) {
           </div>
         ) : (
           <>
+            {modelDown ? <DegradedBanner /> : null}
             <div className="relative min-h-0 flex-1">
               <div ref={scrollRef} className="h-full overflow-y-auto" onScroll={onScroll}>
                 <div className="mx-auto w-full max-w-[768px] px-4 pb-10 pt-4 md:px-6">
@@ -205,7 +208,6 @@ function ChatColumn({ threadId }: { threadId?: string }) {
             </div>
             <div className="shrink-0 bg-root px-4 pb-4 md:px-6">
               <div className="mx-auto w-full max-w-[768px]">
-                {modelDown ? <OfflineNote onRestore={() => offline.mutate("up")} /> : null}
                 {composer}
               </div>
             </div>
@@ -261,6 +263,18 @@ function useFollow(threadId: string | undefined, messages: ChatMessage[], textLe
       element?.scrollTo({ top: element.scrollHeight, behavior: reduceMotion ? "auto" : "smooth" });
     },
   };
+}
+
+/** Above a chat while the model is down: answers are the matching passages only. The composer's model menu turns it back on. */
+function DegradedBanner() {
+  return (
+    <div className="shrink-0 px-4 md:px-6">
+      <p className="mx-auto flex w-full max-w-[768px] items-center gap-2 rounded-lg bg-soft px-3 py-2 text-13 text-secondary" role="status">
+        <Warning size={14} className="shrink-0 text-warning" weight="fill" />
+        <span>The local model is offline. Showing matching passages only.</span>
+      </p>
+    </div>
+  );
 }
 
 function OfflineNote({ onRestore }: { onRestore: () => void }) {
@@ -417,7 +431,7 @@ function AssistantTurn({
     const citation = citations[position - 1];
     if (citation) onCite(citation);
   };
-  const flag = shown.kind === "conflict" ? "Sources disagree" : shown.kind === "superseded" ? "This passage is superseded" : null;
+  const flag = answerFlag(shown.kind);
   const saved = message.id !== LIVE_ASSISTANT_ID;
 
   return (
@@ -485,7 +499,7 @@ function AssistantTurn({
           onRegenerate={latest && viewingLatest && saved && status === "done" ? onAgain : null}
           regenerateDisabled={busy}
           feedback={viewingLatest && saved && status === "done" ? { rating: message.feedback, onRate, disabled: ratePending } : null}
-          report={viewingLatest && (shown.kind === "decline" || shown.kind === "search") ? { onTicket, done: ticketDone, pending: ticketPending } : null}
+          report={viewingLatest && canReport(shown.kind) ? { onTicket, done: ticketDone, pending: ticketPending } : null}
         />
       ) : null}
     </article>

@@ -44,12 +44,41 @@ test.describe("PR 5: real activity counts", () => {
     await login(page, "faculty");
     await page.getByLabel("Message").fill("When is the science fair?");
     await page.getByRole("button", { name: "Send" }).click();
-    await expect(page.getByText("No reliable passage")).toBeVisible();
+    await expect(page.getByText("No approved page answers this yet.")).toBeVisible();
 
     await login(page, "admin");
     const after = await home(page);
     expect(after.answered.topics.find((row) => row.topic === "When is the science fair?")?.count).toBe(1);
     expect(after.answered.current).toMatchObject({ hits: 91, total: 101 });
+  });
+});
+
+test.describe("PR 2: out of scope", () => {
+  type Thread = { thread: { messages: { role: string; kind?: string; content: string; citations?: unknown[] }[] } };
+  type Audit = { events: { detail: string; meta?: { kind: string; answered?: boolean } }[] };
+  const seeds = ["What is the weather tomorrow?", "Who won the game last night?", "Write me a poem about the sea."];
+
+  test("the three seed questions are out of scope, whatever the case or spacing", async ({ page }) => {
+    await login(page, "faculty");
+    for (const [index, seed] of seeds.entries()) {
+      const typed = index === 0 ? `  ${seed.toUpperCase()}  ` : seed;
+      const asked = await api<{ threadId: string }>(page, "POST", "threads/ask", { text: typed });
+      expect(asked.status).toBe(200);
+      const read = await api<Thread>(page, "GET", `threads/${asked.data.threadId}`);
+      const answer = read.data.thread.messages.at(-1);
+      expect([answer?.kind, answer?.content, answer?.citations]).toEqual(["out_of_scope", "This is outside school documents.", []]);
+    }
+    // No fuzzy matching: a near miss is an ordinary decline.
+    const near = await api<{ threadId: string }>(page, "POST", "threads/ask", { text: "What is the weather today?" });
+    const nearRead = await api<Thread>(page, "GET", `threads/${near.data.threadId}`);
+    expect(nearRead.data.thread.messages.at(-1)?.kind).toBe("decline");
+
+    await login(page, "admin");
+    const audit = await api<Audit>(page, "GET", "audit");
+    for (const seed of seeds) {
+      const rows = audit.data.events.filter((event) => event.meta?.kind === "question" && event.detail.toLowerCase() === seed.toLowerCase());
+      expect(rows.map((row) => row.meta?.answered)).toEqual([false]);
+    }
   });
 });
 

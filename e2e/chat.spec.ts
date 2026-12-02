@@ -980,6 +980,88 @@ test.describe("chat", () => {
       await expect(page).toHaveURL(/\/chat$/);
     });
   });
+  test.describe("Answer states", () => {
+    const DECLINE = "No approved page answers this yet.";
+    const OUT = "This is outside school documents.";
+    const BANNER = "The local model is offline. Showing matching passages only.";
+    const REPORT = "Report missing document";
+    type Ticket = { id: string; kind: string; status: string; topic?: string };
+    type Row = { detail: string; meta?: { kind: string; answered?: boolean; messageId?: string } };
+
+    async function ask(page: Page, text: string) {
+      await page.goto("/chat");
+      await page.getByLabel("Message").fill(text);
+      await page.getByRole("button", { name: "Send" }).click();
+    }
+
+    test("each answer state shows its text", async ({ page }) => {
+      await login(page, "faculty");
+      // Grounded: sources, no report.
+      await ask(page, ecosystems);
+      await page.waitForURL(/thread-ecosystems/);
+      await expect(page.getByRole("button", { name: /^Source \d, / }).first()).toBeVisible();
+
+      // Decline: the sentence, then three keywords.
+      await ask(page, "When is the science fair?");
+      await expect(page.getByText(DECLINE)).toBeVisible();
+      await expect(page.getByText(/Suggested keywords: [^,]+, [^,]+, [^,]+$/)).toBeVisible();
+
+      // Out of scope: the sentence only.
+      await ask(page, "What is the weather tomorrow?");
+      await expect(page.getByText(OUT, { exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: /^Source \d, / })).toHaveCount(0);
+
+      // Degraded: the banner above the thread and the answer as a list of passages.
+      expect((await api(page, "PUT", "health", { model: "down" })).status).toBe(200);
+      await page.goto("/chat/thread-ecosystems");
+      await expect(page.getByText(BANNER, { exact: true })).toBeVisible();
+      await page.getByLabel("Message").fill(ecosystems);
+      await page.getByRole("button", { name: "Send" }).click();
+      const answer = page.locator("article").last();
+      await expect(answer.getByRole("listitem")).toHaveCount(2);
+      await expect(page.getByText("Search only, model offline")).toHaveCount(0);
+    });
+
+    test("Report missing document appears only on a decline", async ({ page }) => {
+      await login(page, "faculty");
+      const report = page.getByRole("button", { name: REPORT });
+      await page.goto("/chat/thread-ecosystems");
+      await expect(page.getByRole("button", { name: /^Source \d, / }).first()).toBeVisible();
+      await expect(report).toHaveCount(0);
+
+      await ask(page, "What is the weather tomorrow?");
+      await expect(page.getByText(OUT, { exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Copy answer" })).toBeVisible();
+      await expect(report).toHaveCount(0);
+
+      await ask(page, "When is the science fair?");
+      await expect(page.getByText(DECLINE)).toBeVisible();
+      await expect(report).toHaveCount(1);
+      await report.click();
+      await expect(page.getByText("Sent to your school's admins", { exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Reported to the registrar" })).toBeDisabled();
+      const declinePath = new URL(page.url()).pathname;
+
+      // Filing again from the same chat is a friendly message, not a second ticket.
+      await page.goto(declinePath);
+      await page.getByRole("button", { name: REPORT }).click();
+      await expect(page.getByText("Your school's admins already have this topic.", { exact: true })).toBeVisible();
+
+      // The degraded no-match answer is not a decline: no report there either.
+      expect((await api(page, "PUT", "health", { model: "down" })).status).toBe(200);
+      await ask(page, "Where is the robotics club room?");
+      await expect(page.getByText("Search only. The model is offline, and no approved page matched.")).toBeVisible();
+      await expect(report).toHaveCount(0);
+
+      await login(page, "admin");
+      const tickets = await api<{ tickets: Ticket[] }>(page, "GET", "tickets");
+      expect(tickets.data.tickets.filter((ticket) => ticket.kind === "missing_document" && ticket.status === "open" && ticket.topic === "When is the science fair?")).toHaveLength(1);
+      const audit = await api<{ events: Row[] }>(page, "GET", "audit");
+      const rows = audit.data.events.filter((event) => event.meta?.kind === "question" && event.detail === "What is the weather tomorrow?");
+      expect(rows.map((row) => [row.meta?.answered, Boolean(row.meta?.messageId)])).toEqual([[false, true]]);
+    });
+  });
+
   test.describe("Uploads (D12)", () => {
     const chip = "Waiting for your school's review. I can cite it once it's approved.";
     const pdf = { name: "ecosystems-notes.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 sample") };

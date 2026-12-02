@@ -90,7 +90,7 @@ test.describe("Home", () => {
     await login(page, "faculty");
     await page.getByLabel("Message").fill("Where is the robotics club room?");
     await page.getByRole("button", { name: "Send" }).click();
-    await expect(page.getByText("No reliable passage")).toBeVisible();
+    await expect(page.getByText("No approved page answers this yet.")).toBeVisible();
     await login(page, "admin");
     await page.goto("/admin");
     await expect(page.getByText("Where is the robotics club room?").first()).toBeVisible();
@@ -380,7 +380,7 @@ test.describe("Audit", () => {
     await login(page, "faculty");
     await page.getByLabel("Message").fill("=1+1 when is the science fair?");
     await page.getByRole("button", { name: "Send" }).click();
-    await expect(page.getByText("No reliable passage")).toBeVisible();
+    await expect(page.getByText("No approved page answers this yet.")).toBeVisible();
     await login(page, "admin");
     await page.goto("/admin/audit?action=ask&q=science%20fair");
     await expect(page.getByRole("table", { name: "Audit events", exact: true }).locator("tbody tr")).toHaveCount(1);

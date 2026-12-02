@@ -65,7 +65,7 @@ export type Citation = {
   note?: string;
 };
 
-export type AnswerKind = "grounded" | "decline" | "search" | "conflict" | "superseded";
+export type AnswerKind = "grounded" | "decline" | "search" | "conflict" | "superseded" | "out_of_scope";
 
 export type MessageStatus = "streaming" | "done" | "stopped" | "error";
 

@@ -482,7 +482,12 @@ export async function handle(method: string, parts: string[], request: Request) 
       return json({ ok: true });
     }
     if (method === "POST" && parts[2] === "ticket") {
-      if (!db.threads.some((item) => item.id === parts[1] && item.ownerId === session.userId && !item.deletedAt)) return fail("Thread not found.", 404);
+      const reported = db.threads.find((item) => item.id === parts[1] && item.ownerId === session.userId && !item.deletedAt);
+      if (!reported) return fail("Thread not found.", 404);
+      // One open ticket per topic, the same rule as the admin Home gap list.
+      if (db.tickets.some((ticket) => ticket.institutionId === (school ?? "") && ticket.status === "open" && ticket.kind === "missing_document" && ticket.topic === reported.title)) {
+        return fail("A ticket for that topic is already open.", 409);
+      }
       updateDb((next) => {
         const thread = next.threads.find((item) => item.id === parts[1]);
         next.tickets.unshift({

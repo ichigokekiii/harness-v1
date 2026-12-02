@@ -1,6 +1,9 @@
 import type { ChatMessage, DB, Session } from "../src/lib/domain";
 import { MARKER, copyWithSources, remarkCitations, renumberMarkers, stripMarkers, type MdNode } from "../src/lib/markdown-citations";
-import { mockAnswerer, type Answerer, type AnswerContext, type AnswerEvent } from "../src/server/answerer";
+import { OUT_OF_SCOPE_QUESTIONS, mockAnswerer, suggestKeywords, type Answerer, type AnswerContext, type AnswerEvent } from "../src/server/answerer";
+import { answerFlag, canReport } from "../src/lib/answer-kind";
+import type { AnswerKind } from "../src/lib/domain";
+import { recordCheck } from "../src/server/health";
 import { groupThreads, matchLine } from "../src/lib/chat-history";
 import { freshDb, loadDb, resetDb, visibleDocs } from "../src/server/db";
 import { beginTurn, finishTurn, purgeDeletedThreads, wipeCitingAnswers } from "../src/server/turns";
@@ -388,6 +391,26 @@ async function answererChecks() {
   eco.earlier = [{ content: "Old body.⟦1⟧", kind: "grounded", citations: [{ ...cite, docId: "doc-old" }], status: "done", createdAt: "2026-12-01T09:00:00.000Z" }];
   wipeCitingAnswers(sweepDb, "doc-now");
   check("deleting the page the latest body cited wipes the whole answer", [eco.kind, eco.citations, eco.earlier], ["decline", [], undefined]);
+
+  // P3.8: out of scope routes before the canned threads, matching exactly (case and spaces aside).
+  const outDb = freshDb();
+  for (const seed of OUT_OF_SCOPE_QUESTIONS) {
+    const out = doneOf(await collect(mockAnswerer.answer(` ${seed.toUpperCase()} `, context(outDb))));
+    check(`out of scope: ${seed}`, [out.kind, out.content, out.citations], ["out_of_scope", "This is outside school documents.", []]);
+  }
+  check("the out of scope list is the three seed questions", OUT_OF_SCOPE_QUESTIONS, ["What is the weather tomorrow?", "Who won the game last night?", "Write me a poem about the sea."]);
+  check("a near miss is a decline", doneOf(await collect(mockAnswerer.answer("What is the weather today?", context(outDb)))).kind, "decline");
+  const declined = doneOf(await collect(mockAnswerer.answer("When is the science fair?", context(outDb))));
+  check("a decline names three keywords", [declined.kind, declined.content.startsWith("No approved page answers this yet."), declined.content.split("Suggested keywords: ")[1]?.split(", ").length], ["decline", true, 3]);
+  const keywords = suggestKeywords(outDb, teacher);
+  check("decline keywords are three and deterministic", [keywords.length, suggestKeywords(freshDb(), teacher)], [3, keywords]);
+  const modelDown = freshDb();
+  recordCheck(modelDown, { at: new Date().toISOString(), service: "model", state: "down", source: "demo" });
+  const downOut = doneOf(await collect(mockAnswerer.answer(OUT_OF_SCOPE_QUESTIONS[0] ?? "", context(modelDown))));
+  check("out of scope does not depend on the model", downOut.kind, "out_of_scope");
+  const kinds: AnswerKind[] = ["grounded", "decline", "search", "conflict", "superseded", "out_of_scope"];
+  check("only a decline can be reported", kinds.filter(canReport), ["decline"]);
+  check("flags", kinds.map(answerFlag), [null, null, null, "Sources disagree", "This passage is superseded", null]);
 }
 
 answererChecks().then(
