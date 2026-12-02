@@ -4,14 +4,34 @@ import type { AuditEvent, FeedbackReason } from "@/lib/domain";
  * Sample usage: the questions faculty asked and the sources they opened, as audit rows with `meta`.
  * The admin Home computes every usage number from these rows (PR 5), so the same code reads real usage later.
  *
- * Rolling weeks, newest last. Each week has 100 questions; `answered` of them were answered with a source.
- * 50 answers a week were rated, `helpful` percent of them as helpful. Ratings stay sample data until chat
- * feedback lands (Phase 3a), which writes the same `rating` and `reason` fields.
+ * A profile describes one school. Rolling weeks, newest last. `answered` of each week's `total` questions were
+ * answered with a source. `rated` answers a week carry a rating, `helpful` percent of them as helpful. Ratings
+ * stay sample data until chat feedback lands (Phase 3a), which writes the same `rating` and `reason` fields.
  */
+export type UsageTopic = { topic: string; question: string; documentIds: string[] };
+export type UsageSource = { title: string; page: number; documentId?: string };
+export type UsageProfile = {
+  institutionId: string;
+  /** Put in front of every row id; "" keeps Sample Academy's ids as they were. */
+  idPrefix: string;
+  actors: { id: string; name: string }[];
+  weeks: { total: number; answered: number; rated: number; helpful: number }[];
+  olderWeeks: number;
+  answeredTopics: UsageTopic[];
+  topicCycle: number[];
+  gapTopics: Record<string, string>;
+  thisWeekGaps: string[];
+  reasonCycle: FeedbackReason[];
+  thisWeekReasons: FeedbackReason[];
+  sources: UsageSource[];
+  opensPerWeek: [thisWeek: number, other: number];
+};
+
+
 const answered = [95, 94, 96, 95, 93, 94, 94, 91];
 const helpful = [90, 92, 88, 92, 94, 90, 90, 92];
 
-const answeredTopics = [
+const answeredTopics: UsageTopic[] = [
   { topic: "Grade 7 ecosystems", question: "What should Grade 7 study about ecosystems?", documentIds: ["doc-ecosystems", "doc-safety"] },
   { topic: "Attendance policy", question: "What is the attendance policy?", documentIds: ["doc-attendance-new"] },
   { topic: "Lab hours disagree", question: "When do lab hours end?", documentIds: ["doc-hours-a", "doc-hours-b"] },
@@ -27,16 +47,14 @@ const gapTopics: Record<string, string> = {
   "Field trip forms 2026": "Where are the 2026 field trip forms?",
   "Canteen menu": "What is on the canteen menu this week?",
 };
-const gapCycle = Object.keys(gapTopics);
 // This week's 9 unanswered questions (plan §5.2 sample): 4 + 2 + 2 + 1.
 const thisWeekGaps = [...Array(4).fill("Assessment windows this term"), "Bus schedule", "Bus schedule", "PE uniform policy", "PE uniform policy", "Field trip forms 2026"];
 
 const reasonCycle: FeedbackReason[] = ["wrong", "not_in_documents", "outdated", "other"];
 const thisWeekReasons: FeedbackReason[] = ["wrong", "not_in_documents", "wrong", "outdated"];
 
-const actors = ["Demo Teacher", "Mira Sample", "Elena Demo"];
 
-const sources = [
+const sources: UsageSource[] = [
   { title: "Grade 7 Ecosystems (sample)", page: 2, documentId: "doc-ecosystems" },
   { title: "Grade 7 Ecosystems (sample)", page: 2, documentId: "doc-ecosystems" },
   { title: "Grade 7 Ecosystems (sample)", page: 2, documentId: "doc-ecosystems" },
@@ -46,6 +64,26 @@ const sources = [
   { title: "Lab hours memo A (sample)", page: 1, documentId: "doc-hours-a" },
   { title: "Lab hours memo B (sample)", page: 1, documentId: "doc-hours-b" },
 ];
+
+export const sampleAcademyUsage: UsageProfile = {
+  institutionId: "inst-sample",
+  idPrefix: "",
+  actors: [
+    { id: "user-faculty", name: "Demo Teacher" },
+    { id: "user-mira", name: "Mira Sample" },
+    { id: "user-elena", name: "Elena Demo" },
+  ],
+  weeks: answered.map((count, index) => ({ total: 100, answered: count, rated: 50, helpful: helpful[index] })),
+  olderWeeks: 5,
+  answeredTopics,
+  topicCycle,
+  gapTopics,
+  thisWeekGaps,
+  reasonCycle,
+  thisWeekReasons,
+  sources,
+  opensPerWeek: [11, 7],
+};
 
 const HOUR = 3_600_000;
 const WEEK = 7 * 24 * HOUR;
@@ -57,11 +95,13 @@ function times(now: number, week: number, count: number) {
   return Array.from({ length: count }, (_, index) => new Date(end - Math.floor((index / count) * span)).toISOString());
 }
 
-export function sampleUsage(now: number): AuditEvent[] {
+export function sampleUsage(now: number, profile: UsageProfile = sampleAcademyUsage): AuditEvent[] {
+  const { actors, answeredTopics, topicCycle, gapTopics, thisWeekGaps, reasonCycle, thisWeekReasons, sources } = profile;
+  const gapCycle = Object.keys(gapTopics);
   const events: AuditEvent[] = [];
-  const weeks = [...answered.map((count, index) => ({ total: 100, answered: count, rated: 50, helpful: helpful[index] })).reverse()];
-  // Five older weeks of light use, so the 90 day view has history.
-  for (let index = 0; index < 5; index += 1) weeks.push({ total: 10, answered: 9, rated: 0, helpful: 0 });
+  const weeks = [...profile.weeks].reverse();
+  // Older weeks of light use, so the 90 day view has history.
+  for (let index = 0; index < profile.olderWeeks; index += 1) weeks.push({ total: 10, answered: 9, rated: 0, helpful: 0 });
 
   weeks.forEach((week, weekIndex) => {
     const stamps = times(now, weekIndex, week.total);
@@ -78,12 +118,13 @@ export function sampleUsage(now: number): AuditEvent[] {
         const topic = weekIndex === 0 ? thisWeekGaps[gapIndex] : gapCycle[(gapIndex + weekIndex) % gapCycle.length];
         gapIndex += 1;
         events.push({
-          id: `audit-q-${weekIndex}-${slot}`,
+          id: `audit-q-${profile.idPrefix}${weekIndex}-${slot}`,
           at,
-          actor,
+          actor: actor.name,
+          actorId: actor.id,
           action: "ask",
           detail: gapTopics[topic],
-          institutionId: "inst-sample",
+          institutionId: profile.institutionId,
           meta: { kind: "question", topic, answered: false, documentIds: [] },
         });
         return;
@@ -96,12 +137,13 @@ export function sampleUsage(now: number): AuditEvent[] {
       if (isDown) downIndex += 1;
       answeredIndex += 1;
       events.push({
-        id: `audit-q-${weekIndex}-${slot}`,
+        id: `audit-q-${profile.idPrefix}${weekIndex}-${slot}`,
         at,
-        actor,
+        actor: actor.name,
+        actorId: actor.id,
         action: "ask",
         detail: subject.question,
-        institutionId: "inst-sample",
+        institutionId: profile.institutionId,
         meta: {
           kind: "question",
           topic: subject.topic,
@@ -112,16 +154,18 @@ export function sampleUsage(now: number): AuditEvent[] {
         },
       });
     });
-    if (weekIndex < answered.length) {
-      times(now, weekIndex, weekIndex === 0 ? 11 : 7).forEach((at, index) => {
+    if (weekIndex < profile.weeks.length) {
+      times(now, weekIndex, weekIndex === 0 ? profile.opensPerWeek[0] : profile.opensPerWeek[1]).forEach((at, index) => {
         const source = sources[(index + weekIndex) % sources.length];
+        const opener = actors[(index + 1) % actors.length];
         events.push({
-          id: `audit-o-${weekIndex}-${index}`,
+          id: `audit-o-${profile.idPrefix}${weekIndex}-${index}`,
           at,
-          actor: actors[(index + 1) % actors.length],
+          actor: opener.name,
+          actorId: opener.id,
           action: "source_opened",
           detail: `Opened ${source.title}, page ${source.page}.`,
-          institutionId: "inst-sample",
+          institutionId: profile.institutionId,
           meta: { kind: "source_opened", ...source },
         });
       });

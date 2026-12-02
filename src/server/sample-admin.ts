@@ -10,9 +10,9 @@ const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const iso = (time: number) => new Date(time).toISOString();
 
-type PageSeed = Partial<QueueItem> & Pick<QueueItem, "id" | "title" | "confidence">;
+export type PageSeed = Partial<QueueItem> & Pick<QueueItem, "id" | "title" | "confidence">;
 
-function page(seed: PageSeed, createdAt: number): QueueItem {
+export function page(seed: PageSeed, createdAt: number): QueueItem {
   return {
     page: 1,
     pageCount: 1,

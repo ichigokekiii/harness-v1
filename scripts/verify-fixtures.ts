@@ -5,7 +5,10 @@ import { toCsv } from "../src/lib/csv";
 import { createSeed } from "../src/server/seed";
 
 const banned = ["xavier", "kimi", "google", "xs.edu", "gmail.com"];
-const text = readFileSync(new URL("../src/server/seed.ts", import.meta.url), "utf8").toLowerCase();
+import { readdirSync } from "node:fs";
+const serverDir = new URL("../src/server/", import.meta.url);
+const sampleFiles = ["seed.ts", ...readdirSync(serverDir).filter((name) => /^sample-.*\.ts$/.test(name))];
+const text = sampleFiles.map((name) => readFileSync(new URL(name, serverDir), "utf8")).join("\n").toLowerCase();
 const hits = banned.filter((word) => text.includes(word));
 if (hits.length) {
   console.error(`Banned fixture text: ${hits.join(", ")}`);
@@ -64,7 +67,7 @@ console.log("fixtures ok");
   if ([79, 80, 94, 95].map(band).join(",") !== "person,quick,quick,indexed") fail("Band edges are wrong.");
   const hours = (h: number) => new Date(now - h * 3_600_000).toISOString();
   if ([24, 72, 168].map((h) => ageBucket(hours(h), now)).join(",") !== "d1,d3,d7") fail("Age bucket edges are wrong.");
-  if (db2.audit.length >= 1000) fail(`Audit has ${db2.audit.length} rows; keep it under 1,000.`);
+  if (db2.audit.length >= 1500) fail(`Audit has ${db2.audit.length} rows; keep it under 1,500.`);
   const order = reviewOrder(waiting).map((item) => item.confidence);
   if (order.some((value, index) => index > 0 && value < order[index - 1])) fail("Review order must be lowest confidence first.");
   const memo = waiting.find((item) => item.flags.length);
@@ -120,6 +123,33 @@ console.log("fixtures ok");
   const empty = buildAdminHome({ ...db3, audit: [] }, "inst-sample", 7, now);
   expect("empty rate", empty.answered.current.percent, null);
   console.log("home fixtures ok");
+}
+
+// Phase 2: North Demo School, the second sample school (PR 6).
+{
+  const at = new Date("2026-11-30T12:00:00.000Z");
+  const north = createSeed(at);
+  const check = (label: string, actual: unknown, wanted: unknown) => {
+    if (JSON.stringify(actual) !== JSON.stringify(wanted)) {
+      console.error(`${label}: expected ${JSON.stringify(wanted)}, got ${JSON.stringify(actual)}`);
+      process.exit(1);
+    }
+  };
+  const home = buildAdminHome(north, "inst-north", 7, at);
+  check("north waiting", [home.waiting.total, home.waiting.previous], [5, 0]);
+  check("north buckets", home.waiting.buckets.map((row) => row.person + row.quick), [3, 2, 0, 0]);
+  check("north person", home.attention.needsPerson, 1);
+  check("north oldest days", home.waiting.oldest?.days, 2);
+  check("north answered", home.answered.current, { hits: 21, total: 25, percent: 84 });
+  check("north answered before", home.answered.previous.percent, 88);
+  check("north helpful", home.helpful.current.percent, null);
+  check("north topics", home.answered.topics.map((row) => [row.topic, row.count, Boolean(row.ticketId)]), [["Enrollment dates", 2, false], ["Library hours", 2, true]]);
+  check("north counts", adminCounts(north, "inst-north"), { queue: 5, people: 1, tickets: 1 });
+  check("sample unchanged", adminCounts(north, "inst-sample"), { queue: 12, people: 2, tickets: 4 });
+  if (north.users.some((user) => user.password !== "123456")) check("passwords", "drifted", "123456");
+  const ids = north.audit.map((row) => row.id);
+  if (new Set(ids).size !== ids.length) check("audit ids", "duplicates", "unique");
+  console.log("phase 2 north ok");
 }
 
 // CSV export must never run a cell as a formula (plan Review Focus 4).

@@ -1,5 +1,6 @@
 import type { AuditEvent, DB, EvalAttempt, EvalTask, Shape } from "@/lib/domain";
 import { sampleAdminAudit, samplePeople, sampleQueue, sampleTickets } from "@/server/sample-admin";
+import { northSchool, northUsage } from "@/server/sample-north";
 import { sampleUsage } from "@/server/sample-usage";
 
 const now = "2026-03-02T09:00:00.000Z";
@@ -59,19 +60,20 @@ const attempts: EvalAttempt[] = tasks.map((task) => ({
 }));
 
 /** Bump when the seed changes so a stale local store resets on load. */
-export const SEED_VERSION = 3;
+export const SEED_VERSION = 4;
 
 /** `at` is the moment the sample store is made; admin queue ages and usage weeks count back from it. */
 export function createSeed(at: Date = new Date()): DB {
   const clock = at.getTime();
-  const queue = sampleQueue(clock);
-  const people = samplePeople(clock);
-  const tickets = sampleTickets(clock);
+  const north = northSchool(clock);
+  const queue = [...sampleQueue(clock), ...north.queue];
+  const people = [...samplePeople(clock), ...north.users];
+  const tickets = [...sampleTickets(clock), ...north.tickets];
   const fixed: AuditEvent[] = [
     { id: "audit-1", at: now, actor: "Demo Teacher", action: "ask", detail: "Asked about Grade 7 ecosystems.", institutionId: "inst-sample" },
     { id: "audit-2", at: now, actor: "Demo Registrar", action: "upload", detail: "Uploaded Grade 7 worksheet scan (sample).", institutionId: "inst-sample" },
   ];
-  const audit = [...sampleUsage(clock), ...sampleAdminAudit(queue, people, tickets).map((row, index) => ({ id: `audit-a-${index}`, ...row })), ...fixed].sort(
+  const audit = [...sampleUsage(clock), ...sampleUsage(clock, northUsage), ...sampleAdminAudit(queue, people, tickets).map((row, index) => ({ id: `audit-a-${index}`, ...row })), ...fixed].sort(
     (a, b) => Date.parse(b.at) - Date.parse(a.at),
   );
   const db: DB = {
@@ -112,8 +114,8 @@ export function createSeed(at: Date = new Date()): DB {
       },
     ],
     institutions: [
-      { id: "inst-sample", name: "Sample Academy", city: "Demo City" },
-      { id: "inst-north", name: "North Demo School", city: "Demo Harbor" },
+      { id: "inst-sample", name: "Sample Academy", city: "Demo City", emailDomain: "sampleacademy.test" },
+      { id: "inst-north", name: "North Demo School", city: "Demo Harbor", emailDomain: "northdemo.test" },
     ],
     documents: [
       {
@@ -470,6 +472,10 @@ export function createSeed(at: Date = new Date()): DB {
     health: { model: "up", ocr: "up", index: "up" },
   };
   db.users.push(...people);
+  db.documents.push(...north.documents);
+  db.threads.push(...north.threads);
+  const registrar = db.users.find((user) => user.id === "user-admin");
+  if (registrar) registrar.lastSignInAt = new Date(clock - 90 * 60_000).toISOString();
   for (const doc of db.documents) {
     if (doc.status === "approved" && doc.scope === "institution") doc.approvedAt = doc.updatedAt;
   }

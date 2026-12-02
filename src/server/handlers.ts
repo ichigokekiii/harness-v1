@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import type {
   Account,
+  Thread,
   AnswerKind,
   AuditEvent,
   Board,
@@ -100,6 +101,11 @@ function userOf(db: DB, session: Session) {
   return db.users.find((user) => user.id === session.userId) ?? null;
 }
 
+/** The school the signed-in person belongs to, or null when there is none. Every school-scoped route starts here. */
+export function schoolOf(db: DB, session: Session): string | null {
+  return userOf(db, session)?.institutionId ?? null;
+}
+
 /** The topic a question is filed under, also used as the new chat's title. */
 function questionTopic(text: string) {
   return text.trim().slice(0, 64);
@@ -128,8 +134,13 @@ function classify(name: string, mime: string) {
   return null;
 }
 
-function routeQuestion(text: string) {
+/** Known threads belong to a school: a question only reaches the sample thread of the asker's own school. */
+function routeQuestion(text: string, institutionId: string) {
   const value = text.toLowerCase();
+  if (institutionId === "inst-north") {
+    return value.includes("attendance") || value.includes("absence") || value.includes("field trip") ? "thread-north-attendance" : null;
+  }
+  if (institutionId !== "inst-sample") return null;
   if (value.includes("ecosystem") || value.includes("food web") || value.includes("decomposer")) {
     return "thread-ecosystems";
   }
@@ -219,6 +230,8 @@ export async function loginLocal(username: string, password: string) {
     return { error: "Your school's admin still needs to approve this account.", status: 403 };
   }
   updateDb((next) => {
+    const person = next.users.find((user) => user.id === account.id);
+    if (person) person.lastSignInAt = new Date().toISOString();
     addAudit(next, {
       actor: account.name,
       action: "login",
@@ -381,6 +394,9 @@ export async function handle(method: string, parts: string[], request: Request) 
 
   const session = await sessionFrom(request);
   const db = loadDb();
+  // Faculty and school admins always belong to a school. A miss is a 401, never another school's data.
+  const school = session && session.role !== "super_admin" ? schoolOf(db, session) : null;
+  if (session && session.role !== "super_admin" && !school) return fail("Sign in again.", 401);
 
   if (method === "GET" && parts[0] === "meta") {
     return json({ mode: process.env.NEXT_PUBLIC_HARNESS_API === "fastapi" ? "fastapi" : "mock" });
@@ -407,12 +423,42 @@ export async function handle(method: string, parts: string[], request: Request) 
       if (!body.success) return fail(body.error.issues[0]?.message ?? "Enter a question.", 400);
       const text = body.data.text;
       const live = await maybeLiveAnswer(session, text);
-      const knownId = routeQuestion(text);
+      const knownId = routeQuestion(text, school ?? "");
       let threadId = knownId;
       let reply: ChatMessage | undefined;
       updateDb((next) => {
-        const owner = userOf(next, session);
-        const known = knownId ? next.threads.find((thread) => thread.id === knownId) : undefined;
+        let known = knownId ? next.threads.find((thread) => thread.id === knownId && thread.institutionId === school) : undefined;
+        if (known && known.ownerId !== session.userId) {
+          // Someone else's sample thread: the asker gets a copy of their own, with only the sources they can see.
+          const visible = new Set(visibleDocs(next, session).map((doc) => doc.id));
+          const original = known.messages.find((message) => message.role === "assistant");
+          const kept = (original?.citations ?? []).filter((citation) => visible.has(citation.docId));
+          const stamp = new Date().toISOString();
+          const copy: Thread = {
+            id: nid("thread"),
+            title: known.title,
+            ownerId: session.userId,
+            institutionId: school ?? "",
+            updatedAt: stamp,
+            messages: [
+              { id: nid("msg"), role: "user", content: known.messages.find((message) => message.role === "user")?.content ?? text, createdAt: stamp },
+              kept.length > 0 && original
+                ? { ...original, id: nid("msg"), createdAt: stamp, citations: kept }
+                : {
+                    id: nid("msg"),
+                    role: "assistant",
+                    kind: "decline",
+                    content: "No reliable passage in the approved library matches that question.",
+                    createdAt: stamp,
+                    citations: [],
+                    source: "sample",
+                  },
+            ],
+          };
+          next.threads.unshift(copy);
+          threadId = copy.id;
+          known = copy;
+        }
         const userMessage: ChatMessage = {
           id: nid("msg"),
           role: "user",
@@ -424,7 +470,7 @@ export async function handle(method: string, parts: string[], request: Request) 
             id: nid("thread"),
             title: questionTopic(text),
             ownerId: session.userId,
-            institutionId: owner?.institutionId ?? "inst-sample",
+            institutionId: school ?? "",
             updatedAt: new Date().toISOString(),
             messages: [userMessage, live],
           };
@@ -444,7 +490,7 @@ export async function handle(method: string, parts: string[], request: Request) 
             id: nid("thread"),
             title: questionTopic(text),
             ownerId: session.userId,
-            institutionId: owner?.institutionId ?? "inst-sample",
+            institutionId: school ?? "",
             updatedAt: new Date().toISOString(),
             messages: [
               userMessage,
@@ -472,8 +518,9 @@ export async function handle(method: string, parts: string[], request: Request) 
         addAudit(next, {
           actor: session.name,
           action: "ask",
+          actorId: session.userId,
           detail: text.slice(0, 120),
-          institutionId: owner?.institutionId ?? "inst-sample",
+          institutionId: school ?? "",
           meta: {
             kind: "question",
             topic: known?.title ?? questionTopic(text),
@@ -485,6 +532,7 @@ export async function handle(method: string, parts: string[], request: Request) 
       return json({ threadId });
     }
     if (method === "POST" && parts[2] === "ticket") {
+      if (!db.threads.some((item) => item.id === parts[1] && item.ownerId === session.userId)) return fail("Thread not found.", 404);
       updateDb((next) => {
         const thread = next.threads.find((item) => item.id === parts[1]);
         next.tickets.unshift({
@@ -496,14 +544,14 @@ export async function handle(method: string, parts: string[], request: Request) 
           topic: thread?.title,
           question: [...(thread?.messages ?? [])].reverse().find((message) => message.role === "user")?.content,
           openedBy: session.name,
-          institutionId: userOf(next, session)?.institutionId ?? "inst-sample",
+          institutionId: school ?? "",
           createdAt: new Date().toISOString(),
         });
         addAudit(next, {
           actor: session.name,
           action: "ticket",
           detail: "Reported a missing document.",
-          institutionId: userOf(next, session)?.institutionId ?? "inst-sample",
+          institutionId: school ?? "",
         });
       });
       return json({ ok: true });
@@ -534,7 +582,7 @@ export async function handle(method: string, parts: string[], request: Request) 
           title: body.data.name.replace(/\.[^.]+$/, ""),
           scope: "personal",
           ownerId: session.userId,
-          institutionId: owner?.institutionId ?? "inst-sample",
+          institutionId: school ?? "",
           department: owner?.department ?? "Science",
           subject: "General",
           grade: "Grade 7",
@@ -601,6 +649,7 @@ export async function handle(method: string, parts: string[], request: Request) 
       return json({ status: "pending" });
     }
     if (method === "POST" && parts[2] === "retire") {
+      if (!visibleDocs(db, session).some((item) => item.id === parts[1])) return fail("Document not found.", 404);
       updateDb((next) => {
         const doc = next.documents.find((item) => item.id === parts[1]);
         next.tickets.unshift({
@@ -691,7 +740,7 @@ export async function handle(method: string, parts: string[], request: Request) 
           lowWords: [],
           source: "upload",
           uploadedBy: session.name,
-          institutionId: userOf(next, session)?.institutionId ?? "inst-sample",
+          institutionId: school ?? "",
           scanLines: [body.data.name, "Waiting for transcription."],
           ocrText: "",
           metadata: {
@@ -837,7 +886,7 @@ export async function handle(method: string, parts: string[], request: Request) 
           email: body.data.email,
           role: body.data.role,
           department: body.data.department,
-          institutionId: userOf(next, session)?.institutionId ?? "inst-sample",
+          institutionId: school ?? "",
           status: "active",
         };
         next.users.push(account);
@@ -1036,7 +1085,7 @@ export async function handle(method: string, parts: string[], request: Request) 
           id,
           title: body.data.title,
           ownerId: session.userId,
-          institutionId: userOf(next, session)?.institutionId ?? "inst-sample",
+          institutionId: school ?? "",
           mode: "freeform",
           prompt: body.data.prompt,
           updatedAt: new Date().toISOString(),
@@ -1282,12 +1331,14 @@ export async function handle(method: string, parts: string[], request: Request) 
       .safeParse(await request.json().catch(() => ({})));
     if (!body.success) return fail("Missing title.", 400);
     const page = body.data.page ?? 1;
+    if (body.data.docId && !visibleDocs(db, session).some((item) => item.id === body.data.docId)) return fail("Document not found.", 404);
     updateDb((next) => {
       addAudit(next, {
         actor: session.name,
         action: "source_opened",
+        actorId: session.userId,
         detail: `Opened ${body.data.title}, page ${page}.`,
-        institutionId: userOf(next, session)?.institutionId ?? "inst-sample",
+        institutionId: school ?? "",
         meta: { kind: "source_opened", title: body.data.title, page, documentId: body.data.docId },
       });
     });

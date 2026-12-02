@@ -44,6 +44,8 @@ export type Account = {
   status: "active" | "disabled" | "pending" | "declined";
   /** When a pending sign-up asked to join. */
   requestedAt?: string;
+  /** The last time this person signed in. Set at sign-in. */
+  lastSignInAt?: string;
 };
 
 export type PublicAccount = Omit<Account, "password">;
@@ -215,6 +217,8 @@ export type AuditEvent = {
   action: AuditAction;
   detail: string;
   institutionId: string;
+  /** Who did it, on question and source rows, so "active teachers" can count people. */
+  actorId?: string;
   meta?: AuditMeta;
 };
 
@@ -305,6 +309,8 @@ export type Institution = {
   id: string;
   name: string;
   city: string;
+  /** Sign-ups with this email domain join this school. */
+  emailDomain: string;
 };
 
 export type ServiceState = "up" | "down";
@@ -341,5 +347,7 @@ export function publicAccount(account: Account): PublicAccount {
     department: account.department,
     institutionId: account.institutionId,
     status: account.status,
+    requestedAt: account.requestedAt,
+    lastSignInAt: account.lastSignInAt,
   };
 }

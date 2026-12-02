@@ -121,3 +121,86 @@ test.describe("PR 3: hard delete", () => {
     expect(status).toBe(404);
   });
 });
+
+/* PR 6 (TC3): a second school, isolated both ways. Checked over HTTP so the same tests become B1's live contract. */
+async function api<T = unknown>(page: Page, method: string, path: string, body?: unknown) {
+  return page.evaluate(
+    async ([m, p, b]) => {
+      const response = await fetch(`/api/harness/${p}`, { method: m, headers: { "content-type": "application/json" }, body: b === undefined ? undefined : JSON.stringify(b) });
+      const text = await response.text();
+      return { status: response.status, data: (text ? JSON.parse(text) : {}) as T };
+    },
+    [method, path, body] as const,
+  );
+}
+
+type ThreadBody = { thread: { id: string; messages: { kind?: string; citations?: { docId: string }[] }[] } };
+
+test.describe("PR 6: second school", () => {
+  test("a second Sample teacher asking a known question gets her own thread", async ({ page }) => {
+    await login(page, "mira");
+    const ask = await api<{ threadId: string }>(page, "POST", "threads/ask", { text: "What should Grade 7 study about ecosystems?" });
+    expect(ask.data.threadId).not.toBe("thread-ecosystems");
+    const read = await api<ThreadBody>(page, "GET", `threads/${ask.data.threadId}`);
+    expect(read.status).toBe(200);
+    expect(read.data.thread.messages.at(-1)?.citations?.map((c) => c.docId)).toContain("doc-ecosystems");
+  });
+
+  test("a faculty member cannot file a ticket on someone else's thread or document", async ({ page }) => {
+    await login(page, "mira");
+    expect((await api(page, "POST", "threads/thread-ecosystems/ticket", {})).status).toBe(404);
+    expect((await api(page, "POST", "library/doc-nope/retire", {})).status).toBe(404);
+  });
+
+  test("faculty sees nothing from North in the library, chat or API", async ({ page }) => {
+    await login(page, "faculty");
+    const library = await api<{ documents: { institutionId: string }[] }>(page, "GET", "library");
+    expect(library.data.documents.some((doc) => doc.institutionId === "inst-north")).toBe(false);
+    expect((await api(page, "GET", "threads/thread-north-attendance")).status).toBe(404);
+    expect((await api(page, "POST", "activity/open", { title: "North", docId: "doc-north-attendance", page: 1 })).status).toBe(404);
+    const ask = await api<{ threadId: string }>(page, "POST", "threads/ask", { text: "What does the North Demo Attendance Policy say?" });
+    const read = await api<ThreadBody>(page, "GET", `threads/${ask.data.threadId}`);
+    const docs = read.data.thread.messages.flatMap((m) => m.citations ?? []).map((c) => c.docId);
+    expect(docs.some((id) => id.startsWith("doc-north"))).toBe(false);
+  });
+
+  test("faculty-north sees only North", async ({ page }) => {
+    await login(page, "faculty-north");
+    const library = await api<{ documents: { id: string; institutionId: string }[] }>(page, "GET", "library");
+    expect(library.data.documents.map((d) => d.id).sort()).toEqual(["doc-north-attendance", "doc-north-trips"]);
+    expect((await api(page, "GET", "threads/thread-ecosystems")).status).toBe(404);
+    const eco = await api<{ threadId: string }>(page, "POST", "threads/ask", { text: "What should Grade 7 study about ecosystems?" });
+    const ecoRead = await api<ThreadBody>(page, "GET", `threads/${eco.data.threadId}`);
+    expect(ecoRead.status).toBe(200);
+    expect(ecoRead.data.thread.messages.at(-1)?.kind).toBe("decline");
+    expect(ecoRead.data.thread.messages.at(-1)?.citations ?? []).toEqual([]);
+    const att = await api<{ threadId: string }>(page, "POST", "threads/ask", { text: "What is the attendance policy?" });
+    const attRead = await api<ThreadBody>(page, "GET", `threads/${att.data.threadId}`);
+    expect([...new Set(attRead.data.thread.messages.flatMap((m) => m.citations ?? []).map((c) => c.docId))]).toEqual(["doc-north-attendance"]);
+  });
+
+  test("each school's admin sees only its own queue and people", async ({ page }) => {
+    await login(page, "admin-north");
+    const north = await api<{ queue: number; people: number; tickets: number }>(page, "GET", "counts");
+    expect(north.data).toEqual({ queue: 5, people: 1, tickets: 1 });
+    await login(page, "admin");
+    const sample = await api<{ queue: number }>(page, "GET", "counts");
+    expect(sample.data.queue).toBe(12);
+  });
+
+  test("a North question counts in North's numbers only", async ({ page }) => {
+    type H = { answered: { current: { total: number } } };
+    await login(page, "admin-north");
+    const before = await api<H>(page, "GET", "admin/home?days=7");
+    await login(page, "admin");
+    const sampleBefore = await api<H>(page, "GET", "admin/home?days=7");
+    await login(page, "faculty-north");
+    await api(page, "POST", "threads/ask", { text: "What is the attendance policy?" });
+    await login(page, "admin-north");
+    const after = await api<H>(page, "GET", "admin/home?days=7");
+    await login(page, "admin");
+    const sampleAfter = await api<H>(page, "GET", "admin/home?days=7");
+    expect(after.data.answered.current.total).toBe(before.data.answered.current.total + 1);
+    expect(sampleAfter.data.answered.current.total).toBe(sampleBefore.data.answered.current.total);
+  });
+});

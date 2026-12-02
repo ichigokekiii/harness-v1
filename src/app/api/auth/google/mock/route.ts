@@ -16,6 +16,8 @@ export async function POST(request: Request) {
   const account = loadDb().users.find((user) => user.email === email);
   if (!account) return NextResponse.json({ error: "Choose a sample account." }, { status: 400 });
   updateDb((db) => {
+    const person = db.users.find((user) => user.id === account.id);
+    if (person) person.lastSignInAt = new Date().toISOString();
     db.audit.unshift({
       id: `audit-${crypto.randomUUID().slice(0, 8)}`,
       at: new Date().toISOString(),
