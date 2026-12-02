@@ -138,7 +138,7 @@ function declineMessage(content: string, kind: AnswerKind): ChatMessage {
 
 function searchCopy(message: ChatMessage): ChatMessage {
   const snippets = (message.citations ?? []).map((citation, index) => `- ${citation.snippet}⟦${index + 1}⟧`).join("\n");
-  return { ...freshMessage(message), kind: "search", content: snippets || "Search only. The model is offline, and no page matched." };
+  return { ...freshMessage(message), kind: "search", followUps: undefined, content: snippets || "Search only. The model is offline, and no page matched." };
 }
 
 /**

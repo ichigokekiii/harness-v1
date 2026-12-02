@@ -134,6 +134,9 @@ function userOf(db: DB, session: Session) {
 }
 
 /** The school the signed-in person belongs to, or null when there is none. Every school-scoped route starts here. */
+/** Page text is read one document at a time (`GET library/:id`); lists and boards leave it out. */
+const withoutPages = (doc: LibraryDocument): LibraryDocument => ({ ...doc, pages: undefined });
+
 export function schoolOf(db: DB, session: Session): string | null {
   return userOf(db, session)?.institutionId ?? null;
 }
@@ -525,7 +528,7 @@ export async function handle(method: string, parts: string[], request: Request) 
     const denied = deny(session, ["faculty"]);
     if (denied) return denied;
     if (!session) return fail("Sign in again.", 401);
-    if (method === "GET" && parts[1]) {
+    if (method === "GET" && parts.length === 2) {
       // One page the asker can see: its text, and which of the asker's own chats cite it.
       const doc = visibleDocs(db, session).find((item) => item.id === parts[1]);
       if (!doc) return fail("Document not found.", 404);
@@ -536,12 +539,12 @@ export async function handle(method: string, parts: string[], request: Request) 
         .map((thread) => ({ threadId: thread.id, title: thread.title }));
       // A page made outside the sample seed has no stored text yet: one honest line per page.
       const pages = doc.pages ?? Array.from({ length: doc.pageCount }, () => "No page text is stored for this sample document.");
-      return json({ document: doc, pages, citedBy });
+      return json({ document: withoutPages(doc), pages, citedBy });
     }
     if (method === "GET") {
       const scope = new URL(request.url).searchParams.get("scope");
       const docs = visibleDocs(db, session).filter((doc) => (scope === "personal" ? doc.scope === "personal" : scope === "institution" ? doc.scope === "institution" : true));
-      return json({ documents: docs });
+      return json({ documents: docs.map(withoutPages) });
     }
     if (method === "POST" && parts[1] === "upload") {
       const body = uploadSchema.safeParse(await request.json().catch(() => ({})));
@@ -810,7 +813,7 @@ export async function handle(method: string, parts: string[], request: Request) 
       return json({
         documents: db.documents
           .filter((doc) => doc.scope === "institution" && doc.institutionId === institutionId)
-          .map((doc) => ({ ...doc, cited: cited.get(doc.id) ?? 0 })),
+          .map((doc) => ({ ...withoutPages(doc), cited: cited.get(doc.id) ?? 0 })),
       });
     }
     const target = db.documents.find((doc) => doc.id === parts[1] && doc.institutionId === institutionId && doc.scope === "institution");
@@ -1069,7 +1072,7 @@ export async function handle(method: string, parts: string[], request: Request) 
     if (method === "GET" && parts[1]) {
       const board = db.boards.find((item) => item.id === parts[1] && item.ownerId === session.userId);
       if (!board) return fail("Board not found.", 404);
-      return json({ board, documents: visibleDocs(db, session) });
+      return json({ board, documents: visibleDocs(db, session).map(withoutPages) });
     }
     if (method === "POST" && !parts[1]) {
       const body = z.object({ title: z.string().min(1), prompt: z.string().min(1) }).safeParse(await request.json().catch(() => ({})));

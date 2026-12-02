@@ -76,9 +76,19 @@ export function SourceRail({ citation, onClose }: { citation: Citation; onClose:
       animate={{ opacity: 1, x: 0 }}
       transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
       onKeyDown={(event: React.KeyboardEvent<HTMLElement>) => {
-        if (overlay && event.key === "Tab") {
+        // A modal sheet keeps Tab inside it: past the last control it wraps to the first, and back.
+        if (!overlay || event.key !== "Tab") return;
+        const items = [...event.currentTarget.querySelectorAll<HTMLElement>("button:not(:disabled), a[href]")];
+        const first = items[0];
+        const last = items.at(-1);
+        if (!first || !last) return;
+        const at = document.activeElement;
+        if (event.shiftKey ? at === first : at === last) {
           event.preventDefault();
-          closeRef.current?.focus();
+          (event.shiftKey ? last : first).focus();
+        } else if (!(at instanceof HTMLElement) || !items.includes(at)) {
+          event.preventDefault();
+          first.focus();
         }
       }}
     >

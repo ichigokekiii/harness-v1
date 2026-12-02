@@ -1316,6 +1316,83 @@ test.describe("chat", () => {
       expect(page.url()).toContain("/chat/thread-ecosystems");
     });
 
+    test("on a phone Tab cycles Close, Open document and back while the pages load", async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      // Hold the page text back: Previous and Next stay disabled, so the cycle is Close and Open document.
+      await page.route("**/api/harness/library/doc-ecosystems", (route) => route.abort());
+      await login(page, "faculty");
+      await page.goto("/chat/thread-ecosystems");
+      await page.getByRole("button", { name: /^Source 1, / }).click();
+      const rail = page.getByRole("dialog", { name: "Source" });
+      const close = rail.getByRole("button", { name: "Close sources" });
+      const open = rail.getByRole("link", { name: "Open document" });
+      await expect(close).toBeFocused();
+      await expect(rail.getByRole("button", { name: "Next page" })).toBeDisabled();
+      await page.keyboard.press("Tab");
+      await expect(open).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(close).toBeFocused();
+      await page.keyboard.press("Shift+Tab");
+      await expect(open).toBeFocused();
+    });
+
+    test("on a phone Tab reaches Previous and Next once the pages have loaded", async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await login(page, "faculty");
+      await page.goto("/chat/thread-ecosystems");
+      await page.getByRole("button", { name: /^Source 1, / }).click();
+      const rail = page.getByRole("dialog", { name: "Source" });
+      await expect(rail.getByText("Page 2 of 4")).toBeVisible();
+      await expect(rail.getByRole("button", { name: "Close sources" })).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(rail.getByRole("button", { name: "Previous page" })).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(rail.getByRole("button", { name: "Next page" })).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(rail.getByRole("link", { name: "Open document" })).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(rail.getByRole("button", { name: "Close sources" })).toBeFocused();
+    });
+
+    test("a preview closes when the page scrolls or resizes, and does not return after a mouse user closes the rail with Esc", async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 360 });
+      await login(page, "faculty");
+      await page.goto("/chat/thread-ecosystems");
+      const marker = page.getByRole("button", { name: /^Source 1, / });
+      await expect(marker).toBeVisible();
+      // Keyboard focus shows the preview, scrolling the chat closes it.
+      await page.keyboard.press("Shift");
+      await marker.focus();
+      await expect(page.getByRole("tooltip")).toBeVisible();
+      const scrolled = await marker.evaluate((element) => {
+        for (let node = element.parentElement; node; node = node.parentElement) {
+          if (node.scrollHeight > node.clientHeight && /auto|scroll/.test(getComputedStyle(node).overflowY)) {
+            node.scrollTop += 40;
+            return node.scrollTop > 0;
+          }
+        }
+        return false;
+      });
+      expect(scrolled).toBe(true);
+      await expect(page.getByRole("tooltip")).toHaveCount(0);
+      // Resizing closes it too.
+      await marker.blur();
+      await marker.focus();
+      await expect(page.getByRole("tooltip")).toBeVisible();
+      await page.setViewportSize({ width: 1180, height: 360 });
+      await expect(page.getByRole("tooltip")).toHaveCount(0);
+      // A mouse user: click opens the rail, Esc closes it, focus returns to the marker, and no preview appears.
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await marker.click();
+      await expect(page.getByRole("heading", { name: "Sources" })).toBeVisible();
+      // The pointer leaves the marker (the chat reflows around the rail); only the focus return is under test.
+      await page.mouse.move(5, 5);
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("heading", { name: "Sources" })).toHaveCount(0);
+      await expect(marker).toBeFocused();
+      await expect(page.getByRole("tooltip")).toHaveCount(0);
+    });
+
     test("GET library/:id returns the pages and only the asker's own chats", async ({ page }) => {
       await login(page, "faculty");
       const list = await api<{ documents: { id: string; pageCount: number }[] }>(page, "GET", "library");
@@ -1326,7 +1403,12 @@ test.describe("chat", () => {
         expect(read.data.pages.length).toBe(doc.pageCount);
         expect(read.data.document.id).toBe(doc.id);
       }
+      // Page text is read one document at a time: the list and the document body leave it out.
+      expect(list.data.documents.some((doc) => "pages" in doc)).toBe(false);
       const eco = await api<RailRead>(page, "GET", "library/doc-ecosystems");
+      expect("pages" in eco.data.document).toBe(false);
+      // Only `library/:id` is a document read.
+      expect((await api<{ pages?: unknown }>(page, "GET", "library/doc-ecosystems/extra")).data.pages).toBeUndefined();
       expect(eco.data.citedBy).toEqual([{ threadId: "thread-ecosystems", title: "Grade 7 ecosystems" }]);
       expect(eco.data.pages[1]).toContain("A food web shows how energy moves through producers, consumers, and decomposers.");
       // Another school's page and another teacher's private page are not found.

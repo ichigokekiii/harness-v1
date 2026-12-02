@@ -410,6 +410,10 @@ async function answererChecks() {
   recordCheck(modelDown, { at: new Date().toISOString(), service: "model", state: "down", source: "demo" });
   const downOut = doneOf(await collect(mockAnswerer.answer(OUT_OF_SCOPE_QUESTIONS[0] ?? "", context(modelDown))));
   check("out of scope does not depend on the model", downOut.kind, "out_of_scope");
+  // The model-down search copy offers no follow-ups: they belong to a written answer.
+  const downEco = doneOf(await collect(mockAnswerer.answer(ecosystems, context(modelDown))));
+  check("a search-only copy has no follow-ups", [downEco.kind, downEco.followUps], ["search", undefined]);
+  check("the seeded ecosystems answer has two follow-ups", freshDb().threads.find((thread) => thread.id === "thread-ecosystems")?.messages[1]?.followUps?.length, 2);
   // R22: finishTurn marks an out-of-scope question's row, and a regenerate keeps the mark.
   const scopeDb = freshDb();
   const scopeEvents = await collect(mockAnswerer.answer(OUT_OF_SCOPE_QUESTIONS[0] ?? "", context(scopeDb)));

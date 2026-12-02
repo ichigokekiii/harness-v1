@@ -22,7 +22,8 @@ test("on a phone the source sheet takes focus and gives it back", async ({ page 
   await cite.click();
   await expect(page.getByRole("button", { name: "Close sources" })).toBeFocused();
   await page.keyboard.press("Tab");
-  await expect(page.getByRole("button", { name: "Close sources" })).toBeFocused();
+  // Tab stays inside the sheet (it wraps among the sheet's own controls).
+  await expect(page.getByRole("dialog", { name: "Source" }).locator(":focus")).toHaveCount(1);
   await page.keyboard.press("Escape");
   await expect(cite).toBeFocused();
 });

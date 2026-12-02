@@ -25,14 +25,24 @@ function CitationMarker({ cite, citation, onOpen }: { cite: number; citation: Ci
   const [open, setOpen] = useState(false);
   const tipId = useId();
   const anchor = useRef<HTMLButtonElement>(null);
+  // A click with a pointer opens the rail. When the rail closes and gives focus back, that is not a keyboard visit, so no preview.
+  const openedByPointer = useRef(false);
 
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") setOpen(false);
     };
+    // The preview is fixed to the viewport, so it closes when the page moves under it.
+    const close = () => setOpen(false);
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+    };
   }, [open]);
 
   function place(tip: HTMLElement | null) {
@@ -53,14 +63,19 @@ function CitationMarker({ cite, citation, onOpen }: { cite: number; citation: Ci
         type="button"
         aria-label={`Source ${cite}, ${citation.title}, page ${citation.page}`}
         aria-describedby={open ? tipId : undefined}
-        onClick={() => {
+        onClick={(event) => {
+          openedByPointer.current = event.detail > 0;
           setOpen(false);
           onOpen(cite);
         }}
         onPointerEnter={() => setOpen(true)}
         onPointerLeave={() => setOpen(false)}
         // Focus from a click or a tap shows nothing (the click opens the rail); keyboard focus shows the preview.
-        onFocus={(event) => setOpen(event.currentTarget.matches(":focus-visible"))}
+        onFocus={(event) => setOpen(!openedByPointer.current && event.currentTarget.matches(":focus-visible"))}
+        // Any key on the marker is a keyboard visit again.
+        onKeyDown={() => {
+          openedByPointer.current = false;
+        }}
         onBlur={() => setOpen(false)}
       >
         {cite}
