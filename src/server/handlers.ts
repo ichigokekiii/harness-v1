@@ -592,10 +592,16 @@ export async function handle(method: string, parts: string[], request: Request) 
     }
     if (method === "POST" && parts[2] === "share") {
       let missing = false;
+      let unapproved = false;
       updateDb((next) => {
         const doc = next.documents.find((item) => item.id === parts[1] && item.ownerId === session.userId);
         if (!doc) {
           missing = true;
+          return;
+        }
+        // Only a page the school has approved can be offered to the whole school.
+        if (doc.status !== "approved") {
+          unapproved = true;
           return;
         }
         doc.shareStatus = "pending";
@@ -627,6 +633,7 @@ export async function handle(method: string, parts: string[], request: Request) 
         });
       });
       if (missing) return fail("Document not found.", 404);
+      if (unapproved) return fail("This page can be shared once your school has approved it.", 409);
       return json({ status: "pending" });
     }
     if (method === "POST" && parts[2] === "retire") {

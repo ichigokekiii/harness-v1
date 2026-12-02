@@ -12,6 +12,11 @@ import { cn } from "@/lib/cn";
 /** What the "+" says after a file went up. A page waits for the school's review (D12), so chat cannot cite it yet. */
 const WAITING = "Waiting for your school's review. I can cite it once it's approved.";
 
+/** The server's own sentences read fine. Anything that looks like a network or code error does not. */
+function friendly(message: string) {
+  return /^(failed to fetch|load failed|networkerror|network request failed)/i.test(message.trim()) || !message.trim() ? "The upload did not go through." : message;
+}
+
 type Upload = { name: string; state: "uploading" | "pending" | "saved" | "error"; text: string };
 
 export function Composer({
@@ -48,7 +53,11 @@ export function Composer({
       toast.push(result.status === "pending" ? `Uploaded ${file.name}. It is waiting for your school's review.` : `Uploaded ${file.name}.`);
       await client.invalidateQueries({ queryKey: ["library"] });
     },
-    onError: (error, file) => setUpload({ name: file.name, state: "error", text: error.message }),
+    onError: (error, file) => {
+      // The chip keeps the reason. The toast is friendly: a dropped connection says "Failed to fetch", which helps no one.
+      setUpload({ name: file.name, state: "error", text: friendly(error.message) });
+      toast.push("Couldn't upload. Try again.");
+    },
   });
   const [modelOpen, setModelOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);

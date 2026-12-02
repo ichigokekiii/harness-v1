@@ -1029,7 +1029,10 @@ test.describe("chat", () => {
       await expect(row).not.toContainText(/faculty_upload/);
     });
 
-    test("chat never cites a pending upload", async ({ page }) => {
+    // The mock answers from canned chats and does not search uploads, so this cannot prove the filter. It proves the upload is
+    // pending and shows up nowhere an answer's sources are recorded. The filter itself (a pending, rejected or retrieval-off page
+    // dropped from an answer, an approved one kept) is covered in scripts/verify-chat.ts.
+    test("a pending upload is never in answer citations or audit documentIds", async ({ page }) => {
       await login(page, "faculty");
       const uploaded = await api<{ documentId: string }>(page, "POST", "library/upload", { name: pdf.name, mime: pdf.mimeType });
       const pending = await api<{ documents: Doc[] }>(page, "GET", "library?scope=personal");
@@ -1039,9 +1042,33 @@ test.describe("chat", () => {
       const cited = read.data.thread.messages.flatMap((message) => message.citations ?? []).map((citation) => citation.docId);
       expect(cited.length).toBeGreaterThan(0);
       expect(cited).not.toContain(uploaded.data.documentId);
+      // A direct call cannot offer an unapproved upload to the whole school either.
+      const shared = await api<{ error?: string }>(page, "POST", `library/${uploaded.data.documentId}/share`, {});
+      expect(shared.status).toBe(409);
       await login(page, "admin");
       const audit = await api<{ events: { meta?: { kind: string; documentIds?: string[] } }[] }>(page, "GET", "audit");
       expect(audit.data.events.flatMap((event) => (event.meta?.kind === "question" ? (event.meta.documentIds ?? []) : []))).not.toContain(uploaded.data.documentId);
+    });
+
+    test("a failed chat upload toasts, keeps an error chip, and the composer still works", async ({ page }) => {
+      await login(page, "faculty");
+      await page.goto("/chat");
+      await page.route("**/api/harness/library/upload", (route) => route.abort("failed"));
+      await page.getByLabel("Attach a file").setInputFiles(pdf);
+      await expect(page.getByRole("status").filter({ hasText: "Couldn't upload. Try again." })).toBeVisible();
+      await expect(page.getByRole("alert").filter({ hasText: "ecosystems-notes.pdf" })).toContainText("The upload did not go through.");
+      await expect(page.getByText("Failed to fetch")).toHaveCount(0);
+      // The composer is not stuck: the file can be dismissed and a question still goes.
+      await page.unroute("**/api/harness/library/upload");
+      await page.getByRole("button", { name: "Dismiss" }).click();
+      await page.getByRole("textbox", { name: "Message" }).fill(ecosystems);
+      await page.getByRole("button", { name: "Send" }).click();
+      await expect(page).toHaveURL(/\/chat\/thread-/);
+      // A file the server refuses shows its own sentence in the chip and the same friendly toast.
+      await page.goto("/chat");
+      await page.getByLabel("Attach a file").setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("hello") });
+      await expect(page.getByRole("alert").filter({ hasText: "notes.txt" })).toContainText("Use a PDF, JPEG, or PNG.");
+      await expect(page.getByRole("status").filter({ hasText: "Couldn't upload. Try again." })).toBeVisible();
     });
 
     test("approving a personal upload keeps it personal", async ({ page }) => {

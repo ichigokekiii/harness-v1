@@ -106,12 +106,13 @@ function searchCopy(message: ChatMessage): ChatMessage {
 
 /**
  * Chat never cites a page that is waiting for review or was rejected, whatever its scope. Superseded pages stay
- * citable so the superseded and conflict states keep working. A page this store does not know is left alone: the
+ * citable so the superseded and conflict states keep working. A page with retrieval off is never cited. A page this store does not know is left alone: the
  * live library lives behind FastAPI.
  */
 function citable(db: DB, citation: Citation) {
   const doc = db.documents.find((item) => item.id === citation.docId);
-  return !doc || (doc.status !== "pending" && doc.status !== "rejected");
+  // A slide source (retrieval off) was never indexed for chat, so it is not cited either.
+  return !doc || (doc.status !== "pending" && doc.status !== "rejected" && doc.retrieval !== false);
 }
 
 /** Keeps the citations `allow` accepts and renumbers the markers. Nothing left to cite means the answer declines. */

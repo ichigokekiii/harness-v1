@@ -2,7 +2,7 @@ import type { ChatMessage, DB, Session } from "../src/lib/domain";
 import { MARKER, copyWithSources, remarkCitations, renumberMarkers, stripMarkers, type MdNode } from "../src/lib/markdown-citations";
 import { mockAnswerer, type Answerer, type AnswerContext, type AnswerEvent } from "../src/server/answerer";
 import { groupThreads, matchLine } from "../src/lib/chat-history";
-import { freshDb, loadDb, resetDb } from "../src/server/db";
+import { freshDb, loadDb, resetDb, visibleDocs } from "../src/server/db";
 import { beginTurn, finishTurn, purgeDeletedThreads, wipeCitingAnswers } from "../src/server/turns";
 
 // Chat checks. Later Phase 3 tasks append blocks below.
@@ -137,6 +137,34 @@ async function answererChecks() {
   if (safety) safety.status = "pending";
   const dropped = doneOf(await collect(mockAnswerer.answer(ecosystems, context(pending))));
   check("a pending page is not cited", [dropped.citations?.map((citation) => citation.docId), dropped.content.includes("⟦2⟧")], [["doc-ecosystems"], false]);
+
+  // R5 for the asker's own upload: their personal page is in the visible set, so only its status keeps it out of an answer.
+  const upload = () => {
+    const own = freshDb();
+    const eco = own.threads.find((thread) => thread.id === "thread-ecosystems")?.messages[1];
+    const cite = eco?.citations?.[1];
+    if (!eco || !cite) throw new Error("the seeded answer has no second citation");
+    cite.docId = "doc-own-upload";
+    own.documents.unshift({
+      id: "doc-own-upload", title: "My unit notes", scope: "personal", ownerId: teacher.userId, institutionId: "inst-sample", department: "Science", subject: "General", grade: "Grade 7",
+      kind: "pdf", visibility: "private", status: "pending", retrieval: true, version: 1, pageCount: 1, updatedAt: new Date().toISOString(), versions: [],
+    });
+    return own;
+  };
+  const askedOf = async (db: DB) => doneOf(await collect(mockAnswerer.answer(ecosystems, context(db))));
+  const pendingOwn = upload();
+  check("the asker's own pending upload is visible to them", visibleDocs(pendingOwn, teacher).some((doc) => doc.id === "doc-own-upload"), true);
+  const ownDropped = await askedOf(pendingOwn);
+  check("their own pending upload is not cited and the markers renumber", [ownDropped.citations?.map((citation) => citation.docId), ownDropped.content.includes("⟦2⟧")], [["doc-ecosystems"], false]);
+  const approvedOwn = upload();
+  const ownDoc = approvedOwn.documents.find((doc) => doc.id === "doc-own-upload");
+  if (ownDoc) ownDoc.status = "approved";
+  const ownKept = await askedOf(approvedOwn);
+  check("the same upload once approved survives the filter", [ownKept.citations?.map((citation) => citation.docId), ownKept.content.includes("⟦2⟧")], [["doc-ecosystems", "doc-own-upload"], true]);
+  const slideSource = upload();
+  const slide = slideSource.documents.find((doc) => doc.id === "doc-own-upload");
+  if (slide) Object.assign(slide, { status: "approved", retrieval: false });
+  check("a page with retrieval off is never cited", (await askedOf(slideSource)).citations?.map((citation) => citation.docId), ["doc-ecosystems"]);
 
   // An unknown question declines and starts its own thread.
   const unknown = await collect(mockAnswerer.answer("Plan my weekend trip", context(db)));
