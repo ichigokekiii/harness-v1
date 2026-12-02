@@ -167,7 +167,7 @@ export type QueueItem = {
   rejectReason?: RejectReason;
   /** The page and its document as they were before the last decision, so Undo restores both. */
   before?: { item: Omit<QueueItem, "before">; document: LibraryDocument | null; createdDocumentId?: string };
-  source: "upload" | "faculty_share";
+  source: "upload" | "faculty_share" | "faculty_upload";
   uploadedBy: string;
   institutionId: string;
   scanLines: string[];

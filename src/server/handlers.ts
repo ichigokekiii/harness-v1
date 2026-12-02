@@ -263,7 +263,12 @@ function decide(
   if (action !== "needs_transcription") item.decidedAt = at;
   if (action === "reject") item.rejectReason = options.reason ?? "other";
   if (doc && action === "approve") {
-    if (doc.scope === "personal") {
+    if (doc.scope === "personal" && item.source === "faculty_upload") {
+      // An upload to the teacher's own library: the reviewer checks it and may fix its labels, but it stays private to its owner.
+      doc.subject = item.metadata.subject;
+      doc.grade = item.metadata.grade;
+      doc.department = item.metadata.department;
+    } else if (doc.scope === "personal") {
       doc.scope = "institution";
       doc.visibility = item.metadata.visibility;
       doc.subject = item.metadata.subject;
@@ -275,7 +280,8 @@ function decide(
     doc.approvedAt = at;
   }
   if (doc && action === "reject" && doc.scope === "personal") {
-    doc.shareStatus = "rejected";
+    // A rejected upload was never shared, so it carries no share state.
+    if (item.source !== "faculty_upload") doc.shareStatus = "rejected";
     doc.status = "rejected";
   }
   if (!doc && action === "approve") {
@@ -532,15 +538,45 @@ export async function handle(method: string, parts: string[], request: Request) 
           grade: "Grade 7",
           kind,
           visibility: "private",
-          status: "approved",
+          // A slide source never reaches chat, so it has nothing to review. Anything else waits for the school's admins (D12).
+          status: kind === "docx" ? "approved" : "pending",
           retrieval: kind !== "docx",
           version: 1,
           pageCount: 1,
           updatedAt: new Date().toISOString(),
-          versions: [{ version: 1, updatedAt: new Date().toISOString(), note: "Uploaded to My folder." }],
+          versions: [{ version: 1, updatedAt: new Date().toISOString(), note: kind === "docx" ? "Uploaded to My folder." : "Uploaded to My folder. Waiting for review." }],
         };
         documentId = doc.id;
         next.documents.unshift(doc);
+        if (kind !== "docx") {
+          // Same shape as a page uploaded from the admin queue: the reader has not run, so a person has to read it.
+          next.queue.unshift({
+            id: nid("queue"),
+            documentId: doc.id,
+            title: doc.title,
+            page: 1,
+            pageCount: 1,
+            confidence: 70,
+            handwritten: false,
+            status: "needs_review",
+            flags: [],
+            lowWords: [],
+            source: "faculty_upload",
+            uploadedBy: session.name,
+            institutionId: doc.institutionId,
+            scanLines: [body.data.name, "Waiting for transcription."],
+            ocrText: "",
+            metadata: {
+              subject: doc.subject,
+              grade: doc.grade,
+              type: kind,
+              department: doc.department,
+              visibility: "department",
+              inputType: kind === "image" ? "photo" : null,
+            },
+            createdAt: new Date().toISOString(),
+          });
+        }
         addAudit(next, {
           actor: session.name,
           action: "upload",
@@ -550,7 +586,8 @@ export async function handle(method: string, parts: string[], request: Request) 
       });
       return json({
         documentId,
-        message: kind === "docx" ? "Saved as a slide source. It is not added to chat retrieval." : "Saved to My folder.",
+        status: kind === "docx" ? "approved" : "pending",
+        message: kind === "docx" ? "Saved as a slide source. It is not added to chat retrieval." : "Saved to My folder. It is waiting for your school's review.",
       });
     }
     if (method === "POST" && parts[2] === "share") {

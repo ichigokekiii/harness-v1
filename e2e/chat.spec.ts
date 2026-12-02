@@ -980,4 +980,108 @@ test.describe("chat", () => {
       await expect(page).toHaveURL(/\/chat$/);
     });
   });
+  test.describe("Uploads (D12)", () => {
+    const chip = "Waiting for your school's review. I can cite it once it's approved.";
+    const pdf = { name: "ecosystems-notes.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 sample") };
+    type Doc = { id: string; title: string; scope: string; status: string; visibility: string };
+    type QueueRead = { items: { id: string; title: string; source: string; uploadedBy: string; documentId?: string; status: string }[] };
+
+    /** Faculty uploads through the library route, then the school admin approves the queue page. Leaves the page signed in as faculty. */
+    async function uploadAndApprove(page: Page, as: string) {
+      await login(page, as);
+      const uploaded = await api<{ documentId: string }>(page, "POST", "library/upload", { name: pdf.name, mime: pdf.mimeType });
+      await login(page, "admin");
+      const queue = await api<QueueRead>(page, "GET", "queue");
+      const item = queue.data.items.find((entry) => entry.documentId === uploaded.data.documentId);
+      expect(item?.source).toBe("faculty_upload");
+      const metadata = { subject: "General", grade: "Grade 7", type: "pdf", department: "Science", visibility: "institution" };
+      const review = await api(page, "POST", `queue/${item?.id}/review`, { action: "approve", ocrText: "Food webs and energy.", metadata });
+      expect(review.status).toBe(200);
+      return { documentId: uploaded.data.documentId, queueId: item?.id ?? "" };
+    }
+
+    test("a chat upload waits in Personal and in the admin queue", async ({ page }) => {
+      await login(page, "faculty");
+      await page.goto("/chat");
+      await page.getByLabel("Attach a file").setInputFiles(pdf);
+      const note = page.getByText(chip);
+      await expect(note).toBeVisible();
+      await expect(page.getByRole("link", { name: /ecosystems-notes/ })).toHaveAttribute("href", "/library?tab=personal");
+      // The question goes as typed, with no "Attached" line.
+      await page.getByRole("textbox", { name: "Message" }).fill(ecosystems);
+      await page.getByRole("button", { name: "Send" }).click();
+      await expect(page).toHaveURL(/\/chat\/thread-/);
+      const read = await api<ThreadRead>(page, "GET", `threads/${page.url().split("/chat/")[1]}`);
+      const asked = read.data.thread.messages.filter((message) => message.role === "user");
+      expect(asked.at(-1)?.content).toBe(ecosystems);
+      expect(read.data.thread.messages.some((message) => message.content.includes("Attached"))).toBe(false);
+
+      await page.goto("/library?tab=personal");
+      await expect(page.getByRole("tab", { name: "My folder" })).toHaveAttribute("aria-selected", "true");
+      const card = page.getByRole("listitem").filter({ hasText: "ecosystems-notes" });
+      await expect(card).toContainText("Pending");
+      await expect(card.getByRole("button", { name: "Share to institution library" })).toHaveCount(0);
+
+      await login(page, "admin");
+      await page.goto("/admin/queue");
+      const row = page.getByRole("row").filter({ hasText: "ecosystems-notes" });
+      await expect(row).toContainText("Uploaded by Demo Teacher to their personal library");
+      await expect(row).not.toContainText(/faculty_upload/);
+    });
+
+    test("chat never cites a pending upload", async ({ page }) => {
+      await login(page, "faculty");
+      const uploaded = await api<{ documentId: string }>(page, "POST", "library/upload", { name: pdf.name, mime: pdf.mimeType });
+      const pending = await api<{ documents: Doc[] }>(page, "GET", "library?scope=personal");
+      expect(pending.data.documents.find((doc) => doc.id === uploaded.data.documentId)?.status).toBe("pending");
+      const ask = await api<{ threadId: string }>(page, "POST", "threads/ask", { text: ecosystems });
+      const read = await api<{ thread: { messages: { citations?: { docId: string }[] }[] } }>(page, "GET", `threads/${ask.data.threadId}`);
+      const cited = read.data.thread.messages.flatMap((message) => message.citations ?? []).map((citation) => citation.docId);
+      expect(cited.length).toBeGreaterThan(0);
+      expect(cited).not.toContain(uploaded.data.documentId);
+      await login(page, "admin");
+      const audit = await api<{ events: { meta?: { kind: string; documentIds?: string[] } }[] }>(page, "GET", "audit");
+      expect(audit.data.events.flatMap((event) => (event.meta?.kind === "question" ? (event.meta.documentIds ?? []) : []))).not.toContain(uploaded.data.documentId);
+    });
+
+    test("approving a personal upload keeps it personal", async ({ page }) => {
+      const { documentId, queueId } = await uploadAndApprove(page, "faculty");
+      // Approved, and gone from the waiting list. The admin's own library does not gain it.
+      const waiting = await api<QueueRead>(page, "GET", "queue");
+      expect(waiting.data.items.some((entry) => entry.id === queueId)).toBe(false);
+      const adminDocs = await api<{ documents: Doc[] }>(page, "GET", "documents");
+      expect(adminDocs.data.documents.some((doc) => doc.id === documentId)).toBe(false);
+
+      await login(page, "faculty");
+      const personal = await api<{ documents: Doc[] }>(page, "GET", "library?scope=personal");
+      const doc = personal.data.documents.find((entry) => entry.id === documentId);
+      expect(doc?.status).toBe("approved");
+      expect(doc?.scope).toBe("personal");
+      expect(doc?.visibility).toBe("private");
+      const institution = await api<{ documents: Doc[] }>(page, "GET", "library?scope=institution");
+      expect(institution.data.documents.some((entry) => entry.id === documentId)).toBe(false);
+      await page.goto("/library?tab=personal");
+      await expect(page.getByRole("listitem").filter({ hasText: "ecosystems-notes" })).not.toContainText("Pending");
+
+      // Another teacher at the same school cannot see it anywhere.
+      await login(page, "mira");
+      const theirs = await api<{ documents: Doc[] }>(page, "GET", "library");
+      expect(theirs.data.documents.some((entry) => entry.id === documentId)).toBe(false);
+    });
+
+    test("undoing the decision puts the upload back to pending, and rejecting keeps it personal", async ({ page }) => {
+      const { documentId, queueId } = await uploadAndApprove(page, "faculty");
+      expect((await api(page, "POST", "queue/undo", { ids: [queueId] })).status).toBe(200);
+      const back = await api<QueueRead>(page, "GET", "queue");
+      expect(back.data.items.some((entry) => entry.id === queueId && entry.status === "needs_review")).toBe(true);
+      const metadata = { subject: "General", grade: "Grade 7", type: "pdf", department: "Science", visibility: "institution" };
+      expect((await api(page, "POST", `queue/${queueId}/review`, { action: "reject", ocrText: "", metadata, reason: "unreadable" })).status).toBe(200);
+      await login(page, "faculty");
+      const personal = await api<{ documents: (Doc & { shareStatus?: string })[] }>(page, "GET", "library?scope=personal");
+      const doc = personal.data.documents.find((entry) => entry.id === documentId);
+      expect(doc?.status).toBe("rejected");
+      expect(doc?.scope).toBe("personal");
+      expect(doc?.shareStatus).toBeUndefined();
+    });
+  });
 });

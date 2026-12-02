@@ -1,9 +1,18 @@
 "use client";
 
 import { ArrowUp, At, CaretDown, Check, FileText, Plus, Stop, X } from "@phosphor-icons/react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { call } from "@/api/client";
+import { useToast } from "@/components/providers";
 import { LOCAL_MODEL } from "@/lib/model";
 import { cn } from "@/lib/cn";
+
+/** What the "+" says after a file went up. A page waits for the school's review (D12), so chat cannot cite it yet. */
+const WAITING = "Waiting for your school's review. I can cite it once it's approved.";
+
+type Upload = { name: string; state: "uploading" | "pending" | "saved" | "error"; text: string };
 
 export function Composer({
   streaming,
@@ -28,7 +37,19 @@ export function Composer({
   autoFocus: boolean;
 }) {
   const [text, setText] = useState("");
-  const [attached, setAttached] = useState<string | null>(null);
+  const [upload, setUpload] = useState<Upload | null>(null);
+  const client = useQueryClient();
+  const toast = useToast();
+  const send = useMutation({
+    mutationFn: (file: File) => call<{ message: string; status: "pending" | "approved" }>("/api/harness/library/upload", { method: "POST", body: { name: file.name, mime: file.type } }),
+    onMutate: (file) => setUpload({ name: file.name, state: "uploading", text: "Uploading" }),
+    onSuccess: async (result, file) => {
+      setUpload({ name: file.name, state: result.status === "pending" ? "pending" : "saved", text: result.status === "pending" ? WAITING : result.message });
+      toast.push(result.status === "pending" ? `Uploaded ${file.name}. It is waiting for your school's review.` : `Uploaded ${file.name}.`);
+      await client.invalidateQueries({ queryKey: ["library"] });
+    },
+    onError: (error, file) => setUpload({ name: file.name, state: "error", text: error.message }),
+  });
   const [modelOpen, setModelOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const ready = text.trim().length > 0 && !busy;
@@ -73,16 +94,25 @@ export function Composer({
           event.preventDefault();
           const value = text.trim();
           if (!value || busy) return;
-          onSubmit(attached ? `${value}\nAttached: ${attached}` : value);
+          onSubmit(value);
           setText("");
-          setAttached(null);
         }}
       >
-        {attached ? (
-          <div className="mb-2 ml-1.5 inline-flex items-center gap-2 rounded-xl border border-line py-1.5 pl-2.5 pr-1.5 text-13">
-            <FileText size={16} className="text-secondary" />
-            <span className="max-w-[240px] truncate">{attached}</span>
-            <button className="inline-flex size-6 items-center justify-center rounded-md text-muted hover:bg-soft hover:text-ink" type="button" aria-label="Remove attachment" onClick={() => setAttached(null)}>
+        {upload ? (
+          <div className="mb-2 ml-1.5 flex max-w-full items-start gap-2 rounded-xl border border-line py-1.5 pl-2.5 pr-1.5 text-13" role={upload.state === "error" ? "alert" : "status"}>
+            <FileText size={16} className="mt-0.5 shrink-0 text-secondary" />
+            {upload.state === "pending" || upload.state === "saved" ? (
+              <Link className="min-w-0 flex-1 hover:underline" href="/library?tab=personal">
+                <span className="block truncate font-medium">{upload.name}</span>
+                <span className="block text-12 text-secondary">{upload.text}</span>
+              </Link>
+            ) : (
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-medium">{upload.name}</span>
+                <span className={cn("block text-12", upload.state === "error" ? "text-danger" : "text-secondary")}>{upload.text}</span>
+              </span>
+            )}
+            <button className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted hover:bg-soft hover:text-ink" type="button" aria-label="Dismiss" onClick={() => setUpload(null)}>
               <X size={12} />
             </button>
           </div>
@@ -114,7 +144,16 @@ export function Composer({
           <label className="inline-flex size-9 cursor-pointer items-center justify-center rounded-full text-secondary hover:bg-soft hover:text-ink" title="Attach a file">
             <Plus size={18} />
             <span className="sr-only">Attach a file</span>
-            <input className="sr-only" type="file" onChange={(event) => setAttached(event.target.files?.[0]?.name ?? null)} />
+            <input
+              className="sr-only"
+              type="file"
+              disabled={send.isPending}
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (file) send.mutate(file);
+              }}
+            />
           </label>
           <button className="inline-flex size-9 items-center justify-center rounded-full text-secondary hover:bg-soft hover:text-ink" type="button" aria-label="Mention a source" title="Mention a source" onClick={() => setText((value) => `${value}${value && !value.endsWith(" ") ? " " : ""}@`)}>
             <At size={18} />

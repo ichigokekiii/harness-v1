@@ -364,7 +364,7 @@ function Review({
           </div>
           <p className="text-13 text-secondary">
             Uploaded by <span className="font-medium text-ink">{item.uploadedBy}</span>
-            {item.source === "faculty_share" ? " from their personal folder" : ""}
+            {item.source === "faculty_share" ? " from their personal folder" : item.source === "faculty_upload" ? " to their personal library" : ""}
           </p>
         </form>
       </div>

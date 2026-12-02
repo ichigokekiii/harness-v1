@@ -3,6 +3,7 @@
 import { Archive, ShareNetwork, SquaresFour, UploadSimple } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { call } from "@/api/client";
 import { FileCard, lessonCover } from "@/components/file-card";
@@ -23,6 +24,9 @@ function pages(count: number) {
 
 function statusLabel(doc: LibraryDocument) {
   if (doc.scope === "personal") {
+    // An upload waits for the school's review before chat can cite it. Pending and rejected uploads carry no share state.
+    if (doc.status === "pending" && !doc.shareStatus) return "Pending";
+    if (doc.status === "rejected" && !doc.shareStatus) return "Not approved";
     if (doc.shareStatus === "pending") return "Waiting for review";
     if (doc.shareStatus === "approved") return "Shared";
     if (doc.shareStatus === "rejected") return "Share declined";
@@ -34,8 +38,19 @@ function statusLabel(doc: LibraryDocument) {
   return "Superseded";
 }
 
+type Scope = "institution" | "personal";
+const scopeOf = (value: string | null): Scope => (value === "personal" ? "personal" : "institution");
+
 export function LibraryScreen() {
-  const [scope, setScope] = useState<"institution" | "personal">("institution");
+  const router = useRouter();
+  const tab = scopeOf(useSearchParams().get("tab"));
+  // The address names the tab. A tap changes it, and so does arriving from a link such as the chat upload note.
+  const [scope, setScope] = useState<Scope>(tab);
+  const [seen, setSeen] = useState(tab);
+  if (seen !== tab) {
+    setSeen(tab);
+    setScope(tab);
+  }
   const client = useQueryClient();
   const me = useMe();
   const boards = useQuery({
@@ -49,9 +64,9 @@ export function LibraryScreen() {
   const toast = useToast();
   const titleOf = (id: string) => query.data?.documents.find((doc) => doc.id === id)?.title ?? "the document";
   const upload = useMutation({
-    mutationFn: (file: File) => call<{ message: string }>("/api/harness/library/upload", { method: "POST", body: { name: file.name, mime: file.type } }),
-    onSuccess: async (_result, file) => {
-      toast.push(`Uploaded ${file.name} to My folder.`);
+    mutationFn: (file: File) => call<{ message: string; status: "pending" | "approved" }>("/api/harness/library/upload", { method: "POST", body: { name: file.name, mime: file.type } }),
+    onSuccess: async (result, file) => {
+      toast.push(result.status === "pending" ? `Uploaded ${file.name}. It is waiting for your school's review.` : `Uploaded ${file.name} to My folder.`);
       await client.invalidateQueries({ queryKey: ["library"] });
     },
   });
@@ -98,7 +113,10 @@ export function LibraryScreen() {
               type="button"
               role="tab"
               aria-selected={scope === item}
-              onClick={() => setScope(item)}
+              onClick={() => {
+                setScope(item);
+                router.replace(`/library?tab=${item}`, { scroll: false });
+              }}
             >
               {item === "institution" ? "Slides" : "My folder"}
             </button>
@@ -127,7 +145,7 @@ export function LibraryScreen() {
                 image={lessonCover(index)}
               />
               <div className="mt-2 flex flex-wrap items-center gap-2 px-0.5">
-                {doc.scope === "personal" && doc.shareStatus !== "pending" && doc.shareStatus !== "approved" ? (
+                {doc.scope === "personal" && doc.status === "approved" && doc.shareStatus !== "pending" && doc.shareStatus !== "approved" ? (
                   <button className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-13 text-secondary hover:bg-soft hover:text-ink disabled:opacity-60" type="button" disabled={share.isPending} onClick={() => share.mutate(doc.id)}>
                     <ShareNetwork size={15} />
                     Share to institution library

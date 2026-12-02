@@ -43,7 +43,9 @@ if (!current || current.status !== "approved" || firstCite?.status !== "current"
 }
 for (const item of db.queue.filter((entry) => entry.documentId)) {
   const doc = db.documents.find((entry) => entry.id === item.documentId);
-  if (item.status === "needs_review" && (doc?.scope !== "personal" || doc.shareStatus !== "pending")) {
+  // A shared page waits with its document pending a share. An upload to the personal library waits with its document pending.
+  const agrees = item.source === "faculty_upload" ? doc?.scope === "personal" && doc.status === "pending" : doc?.scope === "personal" && doc.shareStatus === "pending";
+  if (item.status === "needs_review" && !agrees) {
     console.error(`Queue item ${item.id} disagrees with its document.`);
     process.exit(1);
   }

@@ -42,6 +42,21 @@ function BandBadge({ item }: { item: QueueItem }) {
   );
 }
 
+function sourceLine(item: QueueItem) {
+  switch (item.source) {
+    case "faculty_share":
+      return `Faculty share from ${item.uploadedBy}`;
+    case "faculty_upload":
+      return `Uploaded by ${item.uploadedBy} to their personal library`;
+    case "upload":
+      return `Uploaded by ${item.uploadedBy}`;
+    default: {
+      const unreachable: never = item.source;
+      return unreachable;
+    }
+  }
+}
+
 function columns(now: number, passed: boolean): Column<QueueItem>[] {
   return [
     {
@@ -57,7 +72,7 @@ function columns(now: number, passed: boolean): Column<QueueItem>[] {
               {item.title}
             </Link>
           )}
-          <p className="mt-0.5 text-12 text-muted">{item.source === "faculty_share" ? `Faculty share from ${item.uploadedBy}` : `Uploaded by ${item.uploadedBy}`}</p>
+          <p className="mt-0.5 text-12 text-muted">{sourceLine(item)}</p>
           {item.flags.length || item.status === "needs_transcription" ? (
             <div className="mt-1 flex flex-wrap justify-end gap-1 md:justify-start">
               {item.flags.length ? (
