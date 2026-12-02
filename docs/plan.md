@@ -104,16 +104,16 @@ Review-gated (2, 3, 4, 9). These change an interaction. The executor opens the P
 - [ ] Live (faculty, then admin). Same scenario by hand. Pass if both counts move.
 - [ ] Perf n/a (seed audit has fewer than 1,000 rows).
 
-## PR 6. Second school
+## PR 6. Second school (done 2026-12-02, harness-v2)
 
-- [ ] Depends on PR 5.
-- [ ] Files `src/server/seed.ts`, `README.md` (login table), `e2e/paper.spec.ts`.
-- [ ] Already present. `inst-north` exists only as a name (`seed.ts:102`). It has no docs or users.
-- [ ] Change. Seed two approved docs and one `faculty-north` user for `inst-north`, with the same demo password.
-- [ ] Result. TC3 has two schools to test isolation between.
-- [ ] Unit. e2e signs in as `faculty` and asserts no North doc appears in `/library`, in chat sources, or at a direct `/api/harness/...` doc URL (403 or 404). It then signs in as `faculty-north` and asserts the reverse. A third case asks a question that names a North doc title and asserts the answer cites nothing from North.
-- [ ] Live (faculty, faculty-north, superadmin). Pass if each faculty sees only their school and superadmin `/super-admin/institutions` lists both with doc counts.
-- [ ] Perf n/a.
+- [x] Depends on PR 5.
+- [x] Files `src/server/seed.ts`, `README.md` (login table), `e2e/paper.spec.ts`.
+- [x] Already present. `inst-north` exists only as a name (`seed.ts:102`). It has no docs or users.
+- [x] Change. Seed two approved docs and one `faculty-north` user for `inst-north`, with the same demo password.
+- [x] Result. TC3 has two schools to test isolation between.
+- [x] Unit. e2e signs in as `faculty` and asserts no North doc appears in `/library`, in chat sources, or at a direct `/api/harness/...` doc URL (403 or 404). It then signs in as `faculty-north` and asserts the reverse. A third case asks a question that names a North doc title and asserts the answer cites nothing from North.
+- [x] Live (faculty, faculty-north, superadmin). Pass if each faculty sees only their school and superadmin `/super-admin/institutions` lists both with doc counts.
+- [x] Perf n/a.
 
 ## PR 7. Chat home suggestions
 

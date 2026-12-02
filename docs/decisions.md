@@ -45,3 +45,13 @@ Usage is not a separate store. A question writes an `ask` audit row with `meta.k
 Retire removes a document from search and keeps it listed for the audit trail (TC11). Only Delete permanently removes it, with its queue pages and the chat answers that cited it (PR 3).
 
 Every queue decision stores a snapshot of the page and its document on the item (`before`), and Undo restores both. Bulk approve and the review screen share one `decide()`.
+
+## Super admin data (Phase 2, 2026-12-02)
+
+- **Health is a log of checks** (`db.healthChecks`, `src/server/health.ts`). "Now" is the latest check per service, so the pill and the 24 hour strip cannot disagree. A live backend will write the same log with `source: "live"`.
+- **Sign-ups can have no school.** `Account.institutionId` is `string | null`. A sign-up joins the school whose `emailDomain` matches its email; otherwise it waits for the super admin on Accounts (D8). The super admin's own school is `null`.
+- **One `decideSignup`** (`src/server/signups.ts`) serves the school admin's People and the super admin's Accounts. The second decision on the same sign-up gets 409.
+- **Overview totals are sums of school rows** (`src/server/super-overview.ts`), so a tile cannot disagree with the table. School flags live in `src/lib/school-status.ts`.
+- **The school detail is the school admin's Home, read only** (`Bento` with `HomeLinks`, no actions).
+- **Every school-scoped route checks the school once** in `handle()` (`schoolOf`); a missing school is a 401, never another school's data.
+- **The Health demo toggle** is behind `?demo=1` (UI only; the PUT route is unchanged).
