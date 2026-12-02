@@ -18,7 +18,7 @@ type DocBadge = { label: string; tone: BadgeTone };
 /** The status words on a card. A superseded document gets its own link badge, so it is not listed here. */
 export function badgesOf(doc: LibraryDocument): DocBadge[] {
   const out: DocBadge[] = [];
-  if (doc.status === "approved" && doc.approvedAt) out.push({ label: `Approved ${shortDate(doc.approvedAt)}`, tone: "success" });
+  if (doc.status === "approved" && doc.approvedAt) out.push({ label: `Approved ${shortDate(doc.approvedAt)}`, tone: "neutral" });
   if (doc.status === "pending") out.push({ label: "Pending review", tone: "warning" });
   if (doc.status === "rejected") out.push({ label: doc.scope === "personal" ? "Not approved" : "Removed from search", tone: "danger" });
   if (doc.scope === "personal") {

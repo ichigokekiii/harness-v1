@@ -32,10 +32,10 @@ export function FileCard({
   const folder = lift ? "transition-colors group-hover:bg-[color-mix(in_srgb,var(--bg-soft),black_7%)] group-focus-within:bg-[color-mix(in_srgb,var(--bg-soft),black_7%)]" : "";
   return (
     <div className="group w-full min-w-0" data-sheets={layered ? 2 : 1} data-faded={faded || undefined}>
-      <div className={cn("ml-2.5 rounded-t-md bg-soft", compact ? "h-2 w-10" : "h-2.5 w-14", folder, faded && "opacity-60")} aria-hidden />
-      <div className={cn("rounded-xl rounded-tl-sm bg-soft", compact ? "p-1.5" : "p-2", folder, faded && "opacity-60")}>
+      <div className={cn("ml-2.5 rounded-t-md bg-soft", compact ? "h-2 w-10" : "h-2.5 w-14", folder, faded && "opacity-70")} aria-hidden />
+      <div className={cn("rounded-xl rounded-tl-sm bg-soft", compact ? "p-1.5" : "p-2", folder, faded && "opacity-70")}>
         <div aria-hidden={paper || undefined} className={cn("relative", lift && "transition-transform duration-150 group-hover:-translate-y-0.5 group-hover:drop-shadow-md motion-reduce:transition-none")}>
-          {layered ? <div className="absolute inset-x-2 -top-1 h-3 rounded-t-md bg-white/70 ring-1 ring-black/5" aria-hidden /> : null}
+          {layered ? <div className="absolute inset-x-2 -top-1.5 h-4 rounded-t-md bg-white/80 ring-1 ring-black/5" aria-hidden /> : null}
           <div
             className={cn(
               "relative overflow-hidden rounded-md bg-white text-[#26251e]",
