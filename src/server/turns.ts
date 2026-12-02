@@ -174,6 +174,15 @@ async function* failAfter(events: AsyncIterable<AnswerEvent>, count: number): As
   }
 }
 
+/** Writes a new body over an existing message: the answer keeps `id`, whatever the Answerer picked. */
+async function* withMessageId(events: AsyncIterable<AnswerEvent>, id: string): AsyncGenerator<AnswerEvent> {
+  for await (const event of events) {
+    if (event.type === "start") yield { ...event, messageId: id };
+    else if (event.type === "done") yield { ...event, message: { ...event.message, id } };
+    else yield event;
+  }
+}
+
 export async function beginTurn(input: {
   answerer: Answerer;
   session: Session;
@@ -183,13 +192,16 @@ export async function beginTurn(input: {
   /** Aborting this stops the Answerer. The caller wires the request's own signal and a client hang-up to it. */
   controller: AbortController;
   mode: TurnMode;
+  /** For "regenerate": the message being rewritten. */
+  messageId?: string;
   failAfter?: number;
 }): Promise<BeganTurn> {
   const { session, school, question, controller, mode } = input;
   const busy = (): BeganTurn => ({ ok: false, status: 409, error: BUSY });
   if (input.context.threadId && inFlight.has(input.context.threadId)) return busy();
 
-  const source = input.answerer.answer(question, { ...input.context, signal: controller.signal });
+  const answered = input.answerer.answer(question, { ...input.context, signal: controller.signal });
+  const source = input.messageId ? withMessageId(answered, input.messageId) : answered;
   const iterator = (input.failAfter === undefined ? source : failAfter(source, input.failAfter))[Symbol.asyncIterator]();
   const first = await iterator.next();
   const opening = first.done ? undefined : first.value;

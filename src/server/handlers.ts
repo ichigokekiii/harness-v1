@@ -34,7 +34,13 @@ const askSchema = z.object({
   threadId: z.string().min(1).optional(),
 });
 
-const streamSchema = askSchema.extend({ mode: z.literal("new").optional() });
+/** `regenerate` rewrites the thread's last answer, but only when it was stopped or failed (P3.4 widens it). Edit arrives with P3.4. */
+const streamSchema = z.object({
+  text: z.string().trim().optional(),
+  threadId: z.string().min(1).optional(),
+  mode: z.enum(["new", "regenerate"]).optional(),
+  messageId: z.string().min(1).optional(),
+});
 
 const uploadSchema = z.object({
   name: z.string().trim().min(1),
@@ -337,12 +343,28 @@ export async function handle(method: string, parts: string[], request: Request) 
     }
     if (method === "POST" && (parts[1] === "ask" || parts[1] === "stream")) {
       const streaming = parts[1] === "stream";
-      const body = (streaming ? streamSchema : askSchema).safeParse(await request.json().catch(() => ({})));
+      const raw: unknown = await request.json().catch(() => ({}));
+      const body = streaming ? streamSchema.safeParse(raw) : askSchema.safeParse(raw);
       if (!body.success) return fail(body.error.issues[0]?.message ?? "Enter a question.", 400);
-      const { text, threadId } = body.data;
+      const { threadId } = body.data;
+      const mode = "mode" in body.data ? (body.data.mode ?? "new") : "new";
+      const messageId = "messageId" in body.data ? body.data.messageId : undefined;
+      let text = body.data.text ?? "";
       // A new thread is not saved until its answer ends, so a thread that is being written counts as found.
       if (threadId && streamingThreads().has(threadId)) return fail("An answer is still being written.", 409);
-      if (threadId && !db.threads.some((item) => item.id === threadId && item.ownerId === session.userId)) return fail("Thread not found.", 404);
+      const thread = threadId ? db.threads.find((item) => item.id === threadId && item.ownerId === session.userId) : undefined;
+      if (threadId && !thread) return fail("Thread not found.", 404);
+      if (mode === "regenerate") {
+        // The question is the one saved before the answer, never text from the client.
+        const last = thread?.messages.at(-1);
+        const asked = thread?.messages.at(-2);
+        if (!thread || !last || last.id !== messageId || last.role !== "assistant" || (last.status !== "stopped" && last.status !== "error") || asked?.role !== "user") {
+          return fail("Only the last answer of a chat can be regenerated, and only when it was stopped or failed.", 409);
+        }
+        text = asked.content;
+      } else if (!text) {
+        return fail("Enter a question.", 400);
+      }
       const hooks = streaming ? testHooks(request) : {};
       // The request's own signal stops the Answerer when the client hangs up.
       const controller = new AbortController();
@@ -356,7 +378,8 @@ export async function handle(method: string, parts: string[], request: Request) 
         // The JSON transport waits for the whole answer, so it never paces the words.
         context: { db, session, school: school ?? "", threadId: threadId ?? null, paceMs: streaming ? hooks.paceMs : 0 },
         controller,
-        mode: "new",
+        mode,
+        messageId: mode === "regenerate" ? messageId : undefined,
         failAfter: hooks.failAfter,
       });
       if (!began.ok) return fail(began.error, began.status);

@@ -38,7 +38,7 @@ async function api<T = unknown>(page: Page, method: string, path: string, body?:
   );
 }
 
-type ThreadRead = { thread: { messages: { role: string; content: string; status?: string; kind?: string }[] } };
+type ThreadRead = { thread: { messages: { id: string; role: string; content: string; status?: string; kind?: string }[] } };
 type AuditRead = { events: { meta?: { kind: string; messageId?: string } }[] };
 const ecosystems = "What should Grade 7 study about ecosystems?";
 
@@ -190,6 +190,39 @@ test.describe("chat", () => {
       expect(rows.filter((event) => event.meta?.messageId === "msg-eco-assistant")).toHaveLength(1);
     });
 
+    test("regenerate is accepted only for a stopped or failed last answer, keeps the message id and one audit row", async ({ page }) => {
+      await login(page, "mira");
+      const first = await readStream(page, { text: ecosystems }, "?fail=after:5");
+      const start = first.events[0]?.event;
+      expect(first.events.at(-1)?.event.type).toBe("error");
+      const threadId = start?.threadId ?? "";
+      const messageId = start?.messageId ?? "";
+      // The thread's last answer is done: no regenerate.
+      const done = await readStream(page, { text: "Tell me more about ecosystems.", threadId }, "?pace=0");
+      expect(done.events.at(-1)?.event.type).toBe("done");
+      const refused = await readStream(page, { threadId, mode: "regenerate", messageId: done.events[0]?.event.messageId }, "?pace=0");
+      expect(refused.status).toBe(409);
+      // The errored answer is no longer the last one either.
+      expect((await readStream(page, { threadId, mode: "regenerate", messageId }, "?pace=0")).status).toBe(409);
+      expect((await readStream(page, { mode: "regenerate", messageId }, "?pace=0")).status).toBe(409);
+    });
+
+    test("regenerating a failed answer writes it over the partial and creates the audit row once", async ({ page }) => {
+      await login(page, "mira");
+      const first = await readStream(page, { text: ecosystems }, "?fail=after:5");
+      const { threadId = "", messageId = "" } = first.events[0]?.event ?? {};
+      const again = await readStream(page, { threadId, mode: "regenerate", messageId }, "?pace=0");
+      expect(again.status).toBe(200);
+      expect(again.events[0]?.event).toMatchObject({ type: "start", threadId, messageId });
+      expect(again.events.at(-1)?.event).toMatchObject({ type: "done", message: { id: messageId, status: "done" } });
+      const read = await api<ThreadRead>(page, "GET", `threads/${threadId}`);
+      expect(read.data.thread.messages.map((message) => [message.role, message.status])).toEqual([["user", undefined], ["assistant", "done"]]);
+      expect(read.data.thread.messages.at(-1)?.content).toContain("food web");
+      await login(page, "admin");
+      const audit = await api<AuditRead>(page, "GET", "audit");
+      expect(audit.data.events.filter((event) => event.meta?.kind === "question" && event.meta.messageId === messageId)).toHaveLength(1);
+    });
+
     test("a follow-up with a threadId continues that thread", async ({ page }) => {
       await login(page, "faculty");
       const ask = await api<{ threadId: string }>(page, "POST", "threads/ask", { text: "What is the attendance policy?", threadId: "thread-ecosystems" });
@@ -200,6 +233,118 @@ test.describe("chat", () => {
       expect((await api(page, "POST", "threads/thread-north-attendance/ask", {})).status).toBe(404);
       const missing = await api(page, "POST", "threads/ask", { text: "Hello?", threadId: "thread-nope" });
       expect(missing.status).toBe(404);
+    });
+  });
+  test.describe("Streaming UI", () => {
+    /** Asks the ecosystems question as a user who has no copy of that thread yet, so the answer is a new one. */
+    async function ask(page: Page, query: string) {
+      await login(page, "mira");
+      await page.goto(`/chat${query}`);
+      await page.getByLabel("Message").fill(ecosystems);
+      await page.getByRole("button", { name: "Send" }).click();
+    }
+
+    async function questionRows(page: Page, messageId: string) {
+      await login(page, "admin");
+      const audit = await api<AuditRead>(page, "GET", "audit");
+      return audit.data.events.filter((event) => event.meta?.kind === "question" && event.meta.messageId === messageId);
+    }
+
+    test("Stop keeps the partial answer and offers Regenerate", async ({ page }) => {
+      await ask(page, "?pace=60");
+      const stop = page.getByRole("button", { name: "Stop" });
+      await expect(stop).toBeVisible();
+      await expect(page.getByRole("button", { name: "Send" })).toHaveCount(0);
+      await expect(page.getByText("Grade 7 Ecosystems (sample) says")).toBeVisible();
+      await stop.click();
+      await expect(page.getByText("Stopped", { exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Regenerate" })).toBeVisible();
+      await expect(page.getByText("Grade 7 Ecosystems (sample) says")).toBeVisible();
+      // Saved: the answer is still stopped after a reload, with its partial text.
+      await page.waitForURL(/\/chat\/thread-/);
+      await page.reload();
+      await expect(page.getByText("Stopped", { exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Regenerate" })).toBeVisible();
+      await expect(page.getByText("Grade 7 Ecosystems (sample) says")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Send" })).toBeDisabled();
+      const threadId = new URL(page.url()).pathname.split("/").at(-1) ?? "";
+      const read = await api<ThreadRead>(page, "GET", `threads/${threadId}`);
+      const answer = read.data.thread.messages.at(-1);
+      expect(answer?.status).toBe("stopped");
+      expect(await questionRows(page, answer?.id ?? "")).toHaveLength(1);
+    });
+
+    test("Regenerate after Stop writes a whole answer and keeps one audit row", async ({ page }) => {
+      await ask(page, "?pace=60");
+      await expect(page.getByText("Grade 7 Ecosystems (sample) says")).toBeVisible();
+      await page.getByRole("button", { name: "Stop" }).click();
+      await page.getByRole("button", { name: "Regenerate" }).click();
+      await expect(page.getByText("Stopped", { exact: true })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: /^Source 1, / })).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByRole("button", { name: "Stop" })).toHaveCount(0);
+      await expect(page.getByRole("table")).toBeVisible();
+      const threadId = new URL(page.url()).pathname.split("/").at(-1) ?? "";
+      await expect.poll(async () => (await api<ThreadRead>(page, "GET", `threads/${threadId}`)).data.thread.messages.at(-1)?.status).toBe("done");
+      const read = await api<ThreadRead>(page, "GET", `threads/${threadId}`);
+      expect(read.data.thread.messages).toHaveLength(2);
+      const answer = read.data.thread.messages.at(-1);
+      expect(await questionRows(page, answer?.id ?? "")).toHaveLength(1);
+    });
+
+    test("Esc stops a stream", async ({ page }) => {
+      await ask(page, "?pace=60");
+      await expect(page.getByText("Grade 7 Ecosystems (sample) says")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.getByText("Stopped", { exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Regenerate" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Stop" })).toHaveCount(0);
+    });
+
+    test("an error keeps the partial and Retry answers", async ({ page }) => {
+      await ask(page, "?pace=30&fail=after:5");
+      await expect(page.getByText("Something went wrong. Retry.")).toBeVisible();
+      await expect(page.getByText("Grade 7 Ecosystems (sample) says")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Stop" })).toHaveCount(0);
+      await page.waitForURL(/\/chat\/thread-/);
+      await page.reload();
+      await expect(page.getByText("Something went wrong. Retry.")).toBeVisible();
+      const threadId = new URL(page.url()).pathname.split("/").at(-1) ?? "";
+      const before = await api<ThreadRead>(page, "GET", `threads/${threadId}`);
+      const answerId = before.data.thread.messages.at(-1)?.id ?? "";
+      expect(before.data.thread.messages.at(-1)?.status).toBe("error");
+      expect(await questionRows(page, answerId)).toHaveLength(0);
+      await login(page, "mira");
+      await page.goto(`/chat/${threadId}`);
+      await page.getByRole("button", { name: "Retry" }).click();
+      await expect(page.getByRole("button", { name: /^Source 1, / })).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByText("Something went wrong. Retry.")).toHaveCount(0);
+      await expect(page.getByRole("table")).toBeVisible();
+      // The words are on screen before the server has written the turn down.
+      await expect.poll(async () => (await api<ThreadRead>(page, "GET", `threads/${threadId}`)).data.thread.messages.at(-1)?.status).toBe("done");
+      const after = await api<ThreadRead>(page, "GET", `threads/${threadId}`);
+      expect(after.data.thread.messages).toHaveLength(2);
+      expect(after.data.thread.messages.at(-1)?.id).toBe(answerId);
+      expect(await questionRows(page, answerId)).toHaveLength(1);
+    });
+
+    test("scrolling up shows the jump pill", async ({ page }) => {
+      await page.setViewportSize({ width: 375, height: 600 });
+      await login(page, "faculty");
+      await page.goto("/chat/thread-ecosystems?pace=60");
+      const pill = page.getByRole("button", { name: "Scroll to the latest message" });
+      await page.getByLabel("Message").fill("Tell me more about ecosystems.");
+      await page.getByRole("button", { name: "Send" }).click();
+      await expect(page.getByRole("button", { name: "Stop" })).toBeVisible();
+      // Following: the newest words stay in view and there is no pill.
+      await expect(page.locator("article").last()).toBeInViewport();
+      await expect(pill).toHaveCount(0);
+      await page.mouse.move(180, 300);
+      await page.mouse.wheel(0, -4000);
+      await expect(pill).toBeVisible();
+      await pill.click();
+      await expect(pill).toHaveCount(0);
+      await page.getByRole("button", { name: "Stop" }).click();
+      await expect(page.getByText("Stopped", { exact: true })).toBeVisible();
     });
   });
 });

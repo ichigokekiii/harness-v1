@@ -1,0 +1,177 @@
+"use client";
+
+import { ArrowUp, At, CaretDown, Check, FileText, Plus, Stop, X } from "@phosphor-icons/react";
+import { useEffect, useRef, useState } from "react";
+import { LOCAL_MODEL } from "@/lib/model";
+import { cn } from "@/lib/cn";
+
+export function Composer({
+  streaming,
+  busy,
+  modelDown,
+  onToggleModel,
+  onSubmit,
+  onStop,
+  autoFocus,
+}: {
+  /** An answer is being written: the send button becomes Stop, and Esc stops it. */
+  streaming: boolean;
+  /** No new question until the last turn is settled. */
+  busy: boolean;
+  modelDown: boolean;
+  onToggleModel: () => void;
+  onSubmit: (value: string) => void;
+  onStop: () => void;
+  autoFocus: boolean;
+}) {
+  const [text, setText] = useState("");
+  const [attached, setAttached] = useState<string | null>(null);
+  const [modelOpen, setModelOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const ready = text.trim().length > 0 && !busy;
+
+  useEffect(() => {
+    if (!modelOpen) return;
+    function onDown(event: MouseEvent) {
+      if (!menuRef.current?.contains(event.target as Node)) setModelOpen(false);
+    }
+    window.addEventListener("mousedown", onDown);
+    return () => window.removeEventListener("mousedown", onDown);
+  }, [modelOpen]);
+
+  useEffect(() => {
+    if (!streaming) return;
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape" && !event.defaultPrevented) onStop();
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [streaming, onStop]);
+
+  return (
+    <>
+      <form
+        className="rounded-composer bg-panel px-2.5 pb-2 pt-3 shadow-composer transition-shadow focus-within:shadow-[0_0_0_1px_color-mix(in_oklab,var(--text-primary)_22%,transparent),0_8px_24px_-10px_rgb(38_37_30/22%)]"
+        data-mp-def="composer"
+        data-mp-id="composer"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const value = text.trim();
+          if (!value || busy) return;
+          onSubmit(attached ? `${value}\nAttached: ${attached}` : value);
+          setText("");
+          setAttached(null);
+        }}
+      >
+        {attached ? (
+          <div className="mb-2 ml-1.5 inline-flex items-center gap-2 rounded-xl border border-line py-1.5 pl-2.5 pr-1.5 text-13">
+            <FileText size={16} className="text-secondary" />
+            <span className="max-w-[240px] truncate">{attached}</span>
+            <button className="inline-flex size-6 items-center justify-center rounded-md text-muted hover:bg-soft hover:text-ink" type="button" aria-label="Remove attachment" onClick={() => setAttached(null)}>
+              <X size={12} />
+            </button>
+          </div>
+        ) : null}
+        <label className="sr-only" htmlFor="composer">
+          Message
+        </label>
+        <textarea
+          id="composer"
+          autoFocus={autoFocus}
+          rows={1}
+          className="block max-h-52 min-h-7 w-full resize-none bg-transparent px-1.5 text-16 leading-7 [field-sizing:content] focus-visible:outline-none"
+          placeholder="Ask about a page in the library"
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              event.currentTarget.form?.requestSubmit();
+            }
+          }}
+        />
+        <div className="mt-2 flex items-center gap-0.5">
+          <label className="inline-flex size-9 cursor-pointer items-center justify-center rounded-full text-secondary hover:bg-soft hover:text-ink" title="Attach a file">
+            <Plus size={18} />
+            <span className="sr-only">Attach a file</span>
+            <input className="sr-only" type="file" onChange={(event) => setAttached(event.target.files?.[0]?.name ?? null)} />
+          </label>
+          <button className="inline-flex size-9 items-center justify-center rounded-full text-secondary hover:bg-soft hover:text-ink" type="button" aria-label="Mention a source" title="Mention a source" onClick={() => setText((value) => `${value}${value && !value.endsWith(" ") ? " " : ""}@`)}>
+            <At size={18} />
+          </button>
+          <div ref={menuRef} className="relative ml-1">
+            <button
+              className="inline-flex h-8 items-center gap-1 rounded-lg px-1.5 text-13 text-secondary hover:bg-soft hover:text-ink"
+              type="button"
+              aria-haspopup="menu"
+              aria-expanded={modelOpen}
+              onClick={() => setModelOpen((value) => !value)}
+            >
+              {modelDown ? "Search only" : LOCAL_MODEL}
+              <CaretDown size={12} />
+            </button>
+            {modelOpen ? (
+              <div className="absolute bottom-[calc(100%+6px)] left-0 z-20 w-[264px] rounded-xl bg-elevated p-1.5 shadow-pop" role="menu">
+                <ModelOption
+                  title={LOCAL_MODEL}
+                  body="Runs on this machine"
+                  selected={!modelDown}
+                  onSelect={() => {
+                    if (modelDown) onToggleModel();
+                    setModelOpen(false);
+                  }}
+                />
+                <ModelOption
+                  title="Search only"
+                  body="Returns pages without writing an answer"
+                  selected={modelDown}
+                  onSelect={() => {
+                    if (!modelDown) onToggleModel();
+                    setModelOpen(false);
+                  }}
+                />
+              </div>
+            ) : null}
+          </div>
+          {streaming ? (
+            <button
+              key="stop"
+              className="ml-auto inline-flex size-9 items-center justify-center rounded-full bg-primary text-primary-ink transition-colors hover:bg-primary-hover"
+              type="button"
+              aria-label="Stop"
+              onClick={onStop}
+            >
+              <Stop size={14} weight="fill" />
+            </button>
+          ) : (
+            <button
+              key="send"
+              className={cn(
+                "ml-auto inline-flex size-9 items-center justify-center rounded-full transition-colors",
+                ready ? "bg-primary text-primary-ink hover:bg-primary-hover" : "bg-soft text-muted",
+              )}
+              type="submit"
+              aria-label="Send"
+              disabled={!ready}
+            >
+              <ArrowUp size={18} weight="bold" />
+            </button>
+          )}
+        </div>
+      </form>
+      <p className="mt-2 text-center text-12 text-muted">{"Runs on your school's server"}</p>
+    </>
+  );
+}
+
+function ModelOption({ title, body, selected, onSelect }: { title: string; body: string; selected: boolean; onSelect: () => void }) {
+  return (
+    <button className="flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-soft" type="button" role="menuitemradio" aria-checked={selected} onClick={onSelect}>
+      <span className="min-w-0 flex-1">
+        <span className="block text-14">{title}</span>
+        <span className="block text-12 text-muted">{body}</span>
+      </span>
+      {selected ? <Check size={16} className="mt-0.5" /> : null}
+    </button>
+  );
+}
