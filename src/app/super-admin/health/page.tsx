@@ -1,4 +1,4 @@
-import { HealthScreen } from "@/components/super-screens";
+import { HealthScreen } from "@/components/super/health-screen";
 
 export default function Page() {
   return <HealthScreen />;

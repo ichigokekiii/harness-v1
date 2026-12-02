@@ -1,4 +1,4 @@
-import { SuperAuditScreen } from "@/components/super-screens";
+import { SuperAuditScreen } from "@/components/super/audit-screen";
 
 export default function Page() {
   return <SuperAuditScreen />;
