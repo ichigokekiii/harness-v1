@@ -12,7 +12,7 @@ const widths = only.includes("narrow") ? [390] : only.includes("wide") ? [1440] 
 const plans = [
   { user: "faculty", shots: [["chat", "/chat"], ["thread", "/chat/thread-ecosystems", "cite"], ["conflict", "/chat/thread-conflict"], ["library", "/library"], ["space", "/space/board-ecosystems"], ["forms", "/forms/form-leave"], ["settings", "/settings"]] },
   { user: "admin", shots: [["queue", "/admin/queue"], ["review", "/admin/queue"], ["documents", "/admin/documents"], ["home", "/admin"], ["people", "/admin/people"], ["tickets", "/admin/tickets"], ["audit", "/admin/audit"], ["eval", "/eval"]] },
-  { user: "superadmin", shots: [["overview", "/super-admin"], ["institutions", "/super-admin/institutions"], ["health", "/super-admin/health"]] },
+  { user: "superadmin", shots: [["overview", "/super-admin"], ["institutions", "/super-admin/institutions"], ["health", "/super-admin/health"], ["accounts", "/super-admin/accounts"], ["audit", "/super-admin/audit"]] },
 ];
 
 const browser = await chromium.launch();
