@@ -19,6 +19,7 @@ import { publicAccount, roleWords } from "@/lib/domain";
 import { canBulkApprove, isWaiting, rejectReasons } from "@/lib/queue";
 import { adminCounts, buildAdminHome, homeRanges, type HomeRange } from "@/server/admin-home";
 import { readSessionToken, tokenFromCookieHeader } from "@/lib/session";
+import { buildSchoolRows, buildSuperOverview } from "@/server/super-overview";
 import { healthNow, healthView, recordCheck } from "@/server/health";
 import { decideSignup, schoolForEmail, unassignedCount } from "@/server/signups";
 import { addAudit, loadDb, resetDb, updateDb } from "@/server/db";
@@ -111,21 +112,6 @@ export function schoolOf(db: DB, session: Session): string | null {
 /** The topic a question is filed under, also used as the new chat's title. */
 function questionTopic(text: string) {
   return text.trim().slice(0, 64);
-}
-
-/** "Most asked" and "Most opened" for the activity endpoint, computed from audit rows (PR 5). */
-function activityFrom(events: AuditEvent[]) {
-  const asked = new Map<string, number>();
-  const opened = new Map<string, number>();
-  for (const event of events) {
-    if (event.meta?.kind === "question") asked.set(event.meta.topic, (asked.get(event.meta.topic) ?? 0) + 1);
-    if (event.meta?.kind === "source_opened") opened.set(event.meta.title, (opened.get(event.meta.title) ?? 0) + 1);
-  }
-  const ranked = (counts: Map<string, number>) => [...counts.entries()].sort((a, b) => b[1] - a[1]);
-  return {
-    asked: ranked(asked).map(([label, count]) => ({ label, count })),
-    opened: ranked(opened).map(([title, count]) => ({ title, count })),
-  };
 }
 
 function classify(name: string, mime: string) {
@@ -1021,22 +1007,13 @@ export async function handle(method: string, parts: string[], request: Request) 
     }
   }
 
-  if (method === "GET" && parts[0] === "activity") {
-    const denied = deny(session, ["institution_admin", "super_admin"]);
-    if (denied) return denied;
-    if (!session) return fail("Sign in again.", 401);
-    const institutionId = userOf(db, session)?.institutionId ?? "";
-    const events = session.role === "super_admin" ? db.audit : db.audit.filter((event) => event.institutionId === institutionId);
-    return json({ activity: activityFrom(events), recent: events.slice(0, 8) });
-  }
-
   if (method === "GET" && parts[0] === "admin" && parts[1] === "home") {
     const denied = deny(session, ["institution_admin"]);
     if (denied) return denied;
     if (!session) return fail("Sign in again.", 401);
     const days = Number(new URL(request.url).searchParams.get("days") ?? 7);
     if (!homeRanges.includes(days as HomeRange)) return fail("Choose 7, 30, or 90 days.", 400);
-    return json(buildAdminHome(db, userOf(db, session)?.institutionId ?? "", days as HomeRange, new Date()));
+    return json(buildAdminHome(db, school ?? "", days as HomeRange, new Date()));
   }
 
   if (method === "GET" && parts[0] === "counts") {
@@ -1226,14 +1203,13 @@ export async function handle(method: string, parts: string[], request: Request) 
   if (method === "GET" && parts[0] === "institutions") {
     const denied = deny(session, ["super_admin"]);
     if (denied) return denied;
-    const rows = db.institutions.map((institution) => ({
-      ...institution,
-      people: db.users.filter((user) => user.institutionId === institution.id).length,
-      documents: db.documents.filter((doc) => doc.institutionId === institution.id && doc.scope === "institution").length,
-      personal: db.documents.filter((doc) => doc.institutionId === institution.id && doc.scope === "personal").length,
-      queue: db.queue.filter((item) => item.institutionId === institution.id && isWaiting(item)).length,
-    }));
-    return json({ institutions: rows });
+    const now = new Date();
+    if (!parts[1]) return json({ institutions: buildSchoolRows(db, now) });
+    const days = Number(new URL(request.url).searchParams.get("days") ?? "7");
+    if (![7, 30, 90].includes(days)) return fail("Choose 7, 30 or 90 days.", 400);
+    const school = buildSchoolRows(db, now).find((row) => row.id === parts[1]);
+    if (!school) return fail("School not found.", 404);
+    return json({ school, home: buildAdminHome(db, school.id, days as HomeRange, now) });
   }
 
   if (parts[0] === "health") {
@@ -1302,19 +1278,7 @@ export async function handle(method: string, parts: string[], request: Request) 
   if (method === "GET" && parts[0] === "overview") {
     const denied = deny(session, ["super_admin"]);
     if (denied) return denied;
-    return json({
-      queue: db.queue.filter(isWaiting).length,
-      roles: {
-        faculty: db.users.filter((user) => user.role === "faculty").length,
-        institution_admin: db.users.filter((user) => user.role === "institution_admin").length,
-        super_admin: db.users.filter((user) => user.role === "super_admin").length,
-      },
-      institutionDocs: db.documents.filter((doc) => doc.scope === "institution").length,
-      personalDocs: db.documents.filter((doc) => doc.scope === "personal").length,
-      waiting: db.users.filter((user) => user.status === "pending").length,
-      audit: db.audit.slice(0, 6),
-      health: healthNow(db.healthChecks),
-    });
+    return json(buildSuperOverview(db, new Date()));
   }
 
   if (method === "POST" && parts[0] === "settings" && parts[1] === "password") {

@@ -23,10 +23,11 @@ const ranges = [
 
 const timeFormat = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
-export function AuditScreen({ scope, initial = {} }: { scope: "admin" | "super"; initial?: { action?: string; q?: string; show?: string } }) {
+export function AuditScreen({ scope, initial = {} }: { scope: "admin" | "super"; initial?: { action?: string; q?: string; show?: string; school?: string } }) {
   const query = useQuery({ queryKey: ["audit", scope], queryFn: () => call<{ events: AuditEvent[] }>("/api/harness/audit") });
   const [action, setAction] = useState(initial.action && initial.action in auditActions ? initial.action : "");
   const [person, setPerson] = useState("");
+  const [school, setSchool] = useState(initial.school && initial.school in schoolName ? initial.school : "");
   const [range, setRange] = useState<(typeof ranges)[number]["key"]>(initial.show ? "7" : "all");
   const events = query.data?.events ?? [];
   const now = query.dataUpdatedAt;
@@ -34,7 +35,7 @@ export function AuditScreen({ scope, initial = {} }: { scope: "admin" | "super";
   const people = [...new Set(events.map((event) => event.actor))].sort();
   const actions = [...new Set(events.map((event) => event.action))].sort((a, b) => actionLabel(a).localeCompare(actionLabel(b)));
   const rows = events.filter(
-    (event) => (!action || event.action === action) && (!person || event.actor === person) && (!days || now - Date.parse(event.at) <= days * 86_400_000),
+    (event) => (!action || event.action === action) && (!person || event.actor === person) && (!school || event.institutionId === school) && (!days || now - Date.parse(event.at) <= days * 86_400_000),
   );
   const filters = [
     { label: "Unanswered", test: (event: AuditEvent) => event.meta?.kind === "question" && !event.meta.answered },
@@ -76,7 +77,7 @@ export function AuditScreen({ scope, initial = {} }: { scope: "admin" | "super";
           </section>
         ) : null}
         <DataTable
-          key={`${action}-${person}-${range}`}
+          key={`${action}-${person}-${range}-${school}`}
           label="Audit events"
           rows={rows}
           columns={columns}
@@ -98,6 +99,16 @@ export function AuditScreen({ scope, initial = {} }: { scope: "admin" | "super";
                   </option>
                 ))}
               </select>
+              {scope === "super" ? (
+                <select className={select} aria-label="School" value={school} onChange={(event) => setSchool(event.target.value)}>
+                  <option value="">All schools</option>
+                  {Object.entries(schoolName).map(([id, name]) => (
+                    <option key={id} value={id}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
               <select className={select} aria-label="Person" value={person} onChange={(event) => setPerson(event.target.value)}>
                 <option value="">Everyone</option>
                 {people.map((item) => (

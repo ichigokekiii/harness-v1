@@ -12,7 +12,7 @@ import { Badge, Button, buttonClass, Card, CardHeader, EmptyState, ErrorState, S
 import type { Delta } from "@/components/ui";
 import { feedbackReasons } from "@/lib/audit";
 import { cn } from "@/lib/cn";
-import { ageLabels } from "@/lib/queue";
+import { ageLabels, type AgeBucket } from "@/lib/queue";
 import type { AdminHome, HomeRange, Rate } from "@/server/admin-home";
 
 /*
@@ -46,7 +46,37 @@ function rateDelta(current: Rate, previous: Rate, days: number): Delta | undefin
   };
 }
 
-const span = {
+/** Where each tile and header link goes. A school admin's Home links into /admin; the super admin's school detail links elsewhere or nowhere. */
+export type HomeLinks = {
+  /** false hides Create ticket and Upload document, so a read-only view offers no actions. */
+  actions: boolean;
+  queue?: string;
+  age?: (bucket: AgeBucket) => string;
+  tickets?: string;
+  unanswered?: string;
+  notHelpful?: string;
+  asked?: string;
+  opened?: string;
+  audit?: string;
+  attention?: { person?: string; retirement?: string; signups?: string };
+  review?: (row: { documentId: string | null; question: string }) => string | undefined;
+};
+
+export const adminLinks: HomeLinks = {
+  actions: true,
+  queue: "/admin/queue",
+  age: (bucket) => `/admin/queue?age=${bucket}`,
+  tickets: "/admin/tickets",
+  unanswered: "/admin/audit?show=unanswered",
+  notHelpful: "/admin/audit?show=not-helpful",
+  asked: "/admin/audit?action=ask",
+  opened: "/admin/audit?action=source_opened",
+  audit: "/admin/audit",
+  attention: { person: "/admin/queue?band=person", retirement: "/admin/tickets?kind=retirement", signups: "/admin/people?tab=pending" },
+  review: (row) => (row.documentId ? `/admin/documents?doc=${row.documentId}` : `/admin/audit?q=${encodeURIComponent(row.question)}`),
+};
+
+export const span = {
   tile: "lg:col-span-3 [&>*]:h-full",
   wide: "sm:col-span-2 lg:col-span-8",
   side: "sm:col-span-2 lg:col-span-4",
@@ -54,7 +84,7 @@ const span = {
   full: "sm:col-span-2 lg:col-span-12",
 };
 
-function RangeSwitch({ value, onChange }: { value: HomeRange; onChange: (days: HomeRange) => void }) {
+export function RangeSwitch({ value, onChange }: { value: HomeRange; onChange: (days: HomeRange) => void }) {
   return (
     <div className="inline-flex rounded-full bg-soft p-0.5" role="group" aria-label="Date range">
       {ranges.map((days) => (
@@ -88,7 +118,7 @@ export function HomeScreen() {
       <Panel title="Home" description="What needs you today, and how the library is being used." action={<RangeSwitch value={days} onChange={setDays} />}>
         {query.isError ? <ErrorState onRetry={() => void query.refetch()} /> : null}
         {query.isLoading ? <HomeSkeleton /> : null}
-        {data ? <Bento data={data} /> : null}
+        {data ? <Bento data={data} links={adminLinks} /> : null}
       </Panel>
     </Frame>
   );
@@ -108,7 +138,7 @@ function HomeSkeleton() {
   );
 }
 
-function Bento({ data }: { data: AdminHome }) {
+export function Bento({ data, links }: { data: AdminHome; links: HomeLinks }) {
   const { days, waiting, answered, helpful, tickets, attention } = data;
   const person = waiting.buckets.reduce((sum, row) => sum + row.person, 0);
   return (
@@ -122,7 +152,7 @@ function Bento({ data }: { data: AdminHome }) {
             unit={waiting.total === 1 ? "page" : "pages"}
             delta={countDelta(waiting.total, waiting.previous, days, "pages", false)}
             note={waiting.oldest ? `Oldest: ${waiting.oldest.days} ${waiting.oldest.days === 1 ? "day" : "days"}` : "Nothing waiting"}
-            href="/admin/queue"
+            href={links.queue}
           >
             <Sparkline data={waiting.level} kind="level" tone="bad" unit="pages" height={40} label={`Pages waiting for review, last ${waiting.level.length} days`} />
           </StatTile>
@@ -134,7 +164,7 @@ function Bento({ data }: { data: AdminHome }) {
             unit={answered.current.total ? `${formatCount(answered.current.hits)} of ${formatCount(answered.current.total)}` : undefined}
             delta={rateDelta(answered.current, answered.previous, days)}
             note={answered.current.total ? `Faculty questions, last ${days} days` : "No questions yet"}
-            href="/admin/audit?show=unanswered"
+            href={links.unanswered}
           >
             <Sparkline data={answered.weekly} kind="level" tone="good" format={percent} height={40} label="Questions answered with a source, percent per week" />
           </StatTile>
@@ -146,7 +176,7 @@ function Bento({ data }: { data: AdminHome }) {
             unit={helpful.current.total ? `${formatCount(helpful.current.hits)} of ${formatCount(helpful.current.total)}` : undefined}
             delta={rateDelta(helpful.current, helpful.previous, days)}
             note={helpful.current.total ? `Rated answers, last ${days} days. Sample ratings.` : "No ratings yet"}
-            href="/admin/audit?show=not-helpful"
+            href={links.notHelpful}
           >
             <Sparkline data={helpful.weekly} kind="level" tone="good" format={percent} height={40} label="Answers rated helpful, percent per week" />
           </StatTile>
@@ -157,7 +187,7 @@ function Bento({ data }: { data: AdminHome }) {
             value={formatCount(tickets.open)}
             unit={tickets.open === 1 ? "ticket" : "tickets"}
             note={`${formatCount(tickets.openedInRange)} opened in the last ${days} days`}
-            href="/admin/tickets"
+            href={links.tickets}
           >
             <dl className="space-y-1.5 text-13">
               <div className="flex justify-between gap-3">
@@ -180,7 +210,7 @@ function Bento({ data }: { data: AdminHome }) {
                 ? `${formatCount(waiting.total)} pages waiting now. Oldest: ${waiting.oldest.title}, page ${waiting.oldest.page}, ${waiting.oldest.days} days.`
                 : "Nothing is waiting."
             }
-            href="/admin/queue"
+            href={links.queue}
             linkLabel="Open queue"
           />
           {waiting.total ? (
@@ -191,30 +221,30 @@ function Bento({ data }: { data: AdminHome }) {
                 { label: `Needs a person (under 80%) ${person}`, tone: "bad" },
                 { label: `Quick check (80 to 95%) ${waiting.total - person}`, tone: "warn" },
               ]}
-              rows={waiting.buckets.map((row) => ({ label: ageLabels[row.key], values: [row.person, row.quick], href: `/admin/queue?age=${row.key}` }))}
+              rows={waiting.buckets.map((row) => ({ label: ageLabels[row.key], values: [row.person, row.quick], href: links.age?.(row.key) }))}
             />
           ) : (
-            <EmptyState title="Nothing to review" body="Pages at 95% or more are indexed on upload and never wait." action={<Link className={buttonClass("primary", "sm")} href="/admin/queue">Upload a document</Link>} />
+            <EmptyState title="Nothing to review" body="Pages at 95% or more are indexed on upload and never wait." action={links.actions ? <Link className={buttonClass("primary", "sm")} href="/admin/queue">Upload a document</Link> : undefined} />
           )}
           <p className="mt-3 text-12 text-muted">Pages at 95% or more were indexed on upload and never wait.</p>
         </Card>
 
-        <NeedsAttention className={span.side} attention={attention} quick={waiting.total - person} />
-        <Unanswered className={span.half} data={data} />
-        <NotHelpful className={span.half} data={data} />
+        <NeedsAttention className={span.side} attention={attention} quick={waiting.total - person} links={links} />
+        <Unanswered className={span.half} data={data} links={links} />
+        <NotHelpful className={span.half} data={data} links={links} />
 
         <Card className={span.half}>
-          <CardHeader title="Most asked" meta={`Faculty questions by topic, last ${days} days`} href="/admin/audit?action=ask" linkLabel="Audit" />
+          <CardHeader title="Most asked" meta={`Faculty questions by topic, last ${days} days`} href={links.asked} linkLabel="Audit" />
           <RankedBars label={`Most asked topics, last ${days} days`} unit="questions" tone="neutral" layout="list" rows={data.asked.map((row) => ({ label: row.label, value: row.count }))} />
         </Card>
         <Card className={span.half}>
-          <CardHeader title="Most opened sources" meta={`Citations opened from Chat, last ${days} days`} href="/admin/audit?action=source_opened" linkLabel="Audit" />
+          <CardHeader title="Most opened sources" meta={`Citations opened from Chat, last ${days} days`} href={links.opened} linkLabel="Audit" />
           <RankedBars label={`Most opened sources, last ${days} days`} unit="opens" tone="neutral" layout="list" rows={data.opened.map((row) => ({ label: row.label, value: row.count }))} />
         </Card>
 
         <Card className={cn(span.full, "p-0")}>
           <div className="px-4 pt-5">
-            <CardHeader title="Recent activity" href="/admin/audit" linkLabel="View all audit" />
+            <CardHeader title="Recent activity" href={links.audit} linkLabel="View all audit" />
           </div>
           {data.recent.length ? (
             <ul className="divide-y divide-line">
@@ -231,18 +261,18 @@ function Bento({ data }: { data: AdminHome }) {
   );
 }
 
-function NeedsAttention({ attention, quick, className }: { attention: AdminHome["attention"]; quick: number; className: string }) {
+function NeedsAttention({ attention, quick, className, links }: { attention: AdminHome["attention"]; quick: number; className: string; links: HomeLinks }) {
   const rows = [
     {
       count: attention.needsPerson,
       text: `${attention.needsPerson === 1 ? "page needs" : "pages need"} a person`,
       sub: attention.flagged ? `${attention.flagged} flagged: possible injected instructions` : null,
-      href: "/admin/queue?band=person",
+      href: links.attention?.person,
       verb: "Review",
       tone: "var(--chart-7)",
     },
-    { count: attention.retirements, text: attention.retirements === 1 ? "retirement request" : "retirement requests", sub: null, href: "/admin/tickets?kind=retirement", verb: "Decide", tone: "var(--text-muted)" },
-    { count: attention.signups, text: attention.signups === 1 ? "sign-up waiting" : "sign-ups waiting", sub: null, href: "/admin/people?tab=pending", verb: "Approve", tone: "var(--text-muted)" },
+    { count: attention.retirements, text: attention.retirements === 1 ? "retirement request" : "retirement requests", sub: null, href: links.attention?.retirement, verb: "Decide", tone: "var(--text-muted)" },
+    { count: attention.signups, text: attention.signups === 1 ? "sign-up waiting" : "sign-ups waiting", sub: null, href: links.attention?.signups, verb: "Approve", tone: "var(--text-muted)" },
   ].filter((row) => row.count > 0);
   const total = rows.reduce((sum, row) => sum + row.count, 0);
   return (
@@ -254,16 +284,18 @@ function NeedsAttention({ attention, quick, className }: { attention: AdminHome[
       {rows.length ? (
         <ul className="divide-y divide-line">
           {rows.map((row) => (
-            <li key={row.href} className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0">
+            <li key={row.text} className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0">
               <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ background: row.tone }} />
               <span className="min-w-0 flex-1 text-14">
                 <span className="font-semibold tabular-nums">{row.count}</span> {row.text}
                 {row.sub ? <span className="block text-12 text-muted">{row.sub}</span> : null}
               </span>
-              <Link className="shrink-0 text-13 text-secondary hover:text-ink hover:underline" href={row.href}>
-                {row.verb} <span aria-hidden>→</span>
-                <span className="sr-only"> {row.text}</span>
-              </Link>
+              {row.href ? (
+                <Link className="shrink-0 text-13 text-secondary hover:text-ink hover:underline" href={row.href}>
+                  {row.verb} <span aria-hidden>→</span>
+                  <span className="sr-only"> {row.text}</span>
+                </Link>
+              ) : null}
             </li>
           ))}
         </ul>
@@ -277,7 +309,7 @@ function NeedsAttention({ attention, quick, className }: { attention: AdminHome[
   );
 }
 
-function Unanswered({ data, className }: { data: AdminHome; className: string }) {
+function Unanswered({ data, className, links }: { data: AdminHome; className: string; links: HomeLinks }) {
   const { current, weekly, topics } = data.answered;
   const client = useQueryClient();
   const toast = useToast();
@@ -299,7 +331,7 @@ function Unanswered({ data, className }: { data: AdminHome; className: string })
             ? `${formatCount(current.hits)} of ${formatCount(current.total)} answered with a source (${current.percent}%). ${formatCount(current.total - current.hits)} had none.`
             : "No questions yet"
         }
-        href="/admin/audit?show=unanswered"
+        href={links.unanswered}
         linkLabel="Audit"
       />
       {weekly.length ? (
@@ -322,7 +354,7 @@ function Unanswered({ data, className }: { data: AdminHome; className: string })
               </div>
               <div className="mt-2 flex items-center justify-between gap-2">
                 {row.ticketId ? <Badge tone="info">Ticket open</Badge> : <Badge>No ticket</Badge>}
-                {row.ticketId ? (
+                {!links.actions ? null : row.ticketId ? (
                   <Link className={buttonClass("secondary", "sm")} href={`/admin/queue?for=${row.ticketId}`}>
                     Upload document<span className="sr-only"> for {row.topic}</span>
                   </Link>
@@ -342,7 +374,7 @@ function Unanswered({ data, className }: { data: AdminHome; className: string })
   );
 }
 
-function NotHelpful({ data, className }: { data: AdminHome; className: string }) {
+function NotHelpful({ data, className, links }: { data: AdminHome; className: string; links: HomeLinks }) {
   const { current, previous, reasons, latest } = data.helpful;
   const delta = rateDelta(current, previous, data.days);
   return (
@@ -350,7 +382,7 @@ function NotHelpful({ data, className }: { data: AdminHome; className: string })
       <CardHeader
         title="Answers rated not helpful"
         meta={current.total ? `${formatCount(current.total - current.hits)} of ${formatCount(current.total)} rated answers. Sample ratings.` : "No ratings yet"}
-        href="/admin/audit?show=not-helpful"
+        href={links.notHelpful}
         linkLabel="Audit"
       />
       {current.percent !== null ? (
@@ -385,12 +417,11 @@ function NotHelpful({ data, className }: { data: AdminHome; className: string })
                 <div className="mt-1.5 flex min-w-0 items-center gap-2">
                   <Badge tone={row.reason === "wrong" ? "danger" : "neutral"}>{feedbackReasons[row.reason]}</Badge>
                   <span className="min-w-0 flex-1 truncate text-12 text-muted">{row.document ? `Cited: ${row.document.title}` : "No source cited"}</span>
-                  <Link
-                    className="shrink-0 text-12 font-medium text-ink hover:underline"
-                    href={row.document ? `/admin/documents?doc=${row.document.id}` : `/admin/audit?q=${encodeURIComponent(row.question)}`}
-                  >
-                    Review<span className="sr-only"> {row.question}</span>
-                  </Link>
+                  {links.review?.({ documentId: row.document?.id ?? null, question: row.question }) ? (
+                    <Link className="shrink-0 text-12 font-medium text-ink hover:underline" href={links.review({ documentId: row.document?.id ?? null, question: row.question }) as string}>
+                      Review<span className="sr-only"> {row.question}</span>
+                    </Link>
+                  ) : null}
                 </div>
               </li>
             ))}

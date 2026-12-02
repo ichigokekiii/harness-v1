@@ -3,6 +3,8 @@ import { ageBucket, bandOf, canBulkApprove, isWaiting, nextToReview, reviewOrder
 import { adminCounts, buildAdminHome } from "../src/server/admin-home";
 import { toCsv } from "../src/lib/csv";
 import { createSeed } from "../src/server/seed";
+import { flagLabel, schoolFlags } from "../src/lib/school-status";
+import { buildSchoolRows, buildSuperOverview } from "../src/server/super-overview";
 import { healthNow, healthView, recordCheck } from "../src/server/health";
 import { schoolForEmail, unassignedCount } from "../src/server/signups";
 
@@ -179,6 +181,52 @@ console.log("fixtures ok");
   check("a down check wins", healthNow(db4.healthChecks).model, "down");
   check("the last hour shows it", healthView(db4.healthChecks, at).services[0].hours[23], "down");
   console.log("phase 2 health ok");
+}
+
+// Phase 2: the Overview reconciles with its school rows, and the flag rules hold at their edges.
+{
+  const at = new Date("2026-11-30T12:00:00.000Z");
+  const now = at.getTime();
+  const db5 = createSeed(at);
+  const check = (label: string, actual: unknown, wanted: unknown) => {
+    if (JSON.stringify(actual) !== JSON.stringify(wanted)) {
+      console.error(`${label}: expected ${JSON.stringify(wanted)}, got ${JSON.stringify(actual)}`);
+      process.exit(1);
+    }
+  };
+  const view = buildSuperOverview(db5, at);
+  const rows = view.schools;
+  const sum = (pick: (row: (typeof rows)[number]) => number) => rows.reduce((total, row) => total + pick(row), 0);
+  check("waiting reconciles", view.totals.waiting, sum((row) => row.waiting.total));
+  check("waiting equals the badges", view.totals.waiting, db5.institutions.reduce((total, school) => total + adminCounts(db5, school.id).queue, 0));
+  check("waiting before reconciles", view.totals.waitingBefore, sum((row) => row.waiting.previous));
+  check("answered hits reconcile", [view.totals.answered.hits, view.totals.answered.total], [sum((row) => row.answered.hits), sum((row) => row.answered.total)]);
+  check("teachers reconcile", view.totals.teachers, { active: sum((row) => row.teachers.active), total: sum((row) => row.teachers.total) });
+  check("level reconciles", view.totals.waitingLevel.at(-1)?.count, view.totals.waiting);
+  check("totals", [view.totals.waiting, view.totals.oldestDays, view.totals.answered, view.totals.answeredBefore.percent, view.totals.teachers, view.totals.unassigned], [17, 9, { hits: 112, total: 125, percent: 90 }, 93, { active: 5, total: 6 }, 1]);
+  check("unassigned equals the badge", view.totals.unassigned, unassignedCount(db5));
+  check("flags", rows.map((row) => [row.name, row.flags.map(flagLabel)]), [["North Demo School", ["Answer rate low", "Admin inactive 6 days"]], ["Sample Academy", ["Oldest page 9 days"]]]);
+  check("library", view.library, { institution: 7, personal: 1, superseded: 1 });
+  check("people", view.people, { faculty: 6, admins: 2, supers: 1 });
+  check("documents add up", sum((row) => row.documents), view.library.institution);
+  check("eight weekly points", [rows[0].questionsWeekly.length, view.totals.answeredWeekly.length], [8, 8]);
+  check("rows equal buildSchoolRows", buildSchoolRows(db5, at).map((row) => row.id), rows.map((row) => row.id));
+
+  const hours = (h: number) => new Date(now - h * 3_600_000).toISOString();
+  const flags = (input: { oldest?: string | null; percent?: number | null; seen?: string | null }) =>
+    schoolFlags({ oldestCreatedAt: input.oldest ?? null, answered: { percent: input.percent ?? null }, adminLastSeen: input.seen === undefined ? hours(1) : input.seen }, now).map(flagLabel);
+  check("85 is not low", flags({ percent: 85 }), []);
+  check("84 is low", flags({ percent: 84 }), ["Answer rate low"]);
+  check("no questions means no rate flag", flags({ percent: null }), []);
+  check("admin seen 5 days ago is fine", flags({ seen: hours(120) }), []);
+  check("admin seen 5 days and a minute ago is not", flags({ seen: new Date(now - 120 * 3_600_000 - 60_000).toISOString() }), ["Admin inactive 5 days"]);
+  check("an admin who never signed in", flags({ seen: null }), ["Admin never signed in"]);
+  check("oldest page at exactly 168 hours is flagged", flags({ oldest: hours(168) }), ["Oldest page 7 days"]);
+  check("oldest page under 168 hours is not", flags({ oldest: hours(167) }), []);
+  const empty = buildSuperOverview({ ...db5, institutions: [...db5.institutions, { id: "inst-empty", name: "Empty School", city: "Nowhere", emailDomain: "empty.test" }] }, at);
+  const blank = empty.schools.find((row) => row.id === "inst-empty");
+  check("an empty school", [blank?.answered.percent, blank?.flags.map(flagLabel), blank?.waiting.oldestDays], [null, ["Admin never signed in"], null]);
+  console.log("phase 2 overview ok");
 }
 
 // CSV export must never run a cell as a formula (plan Review Focus 4).

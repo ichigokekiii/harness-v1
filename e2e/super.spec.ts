@@ -135,3 +135,107 @@ test.describe("Health", () => {
     await expect(page.getByText(/offline|search only/i).first()).toBeVisible();
   });
 });
+
+test.describe("Overview", () => {
+  test("the four tiles reconcile with the school table", async ({ page }) => {
+    await login(page, "superadmin");
+    await page.goto("/super-admin");
+    const tiles = page.locator("#content");
+    await expect(tiles.getByText("Pages waiting").first()).toBeVisible();
+    await expect(tiles.getByRole("link", { name: /Pages waiting/ })).toContainText("17");
+    await expect(tiles.getByRole("link", { name: /Answered with a source/ })).toContainText("90%");
+    await expect(tiles.getByRole("link", { name: /Answered with a source/ })).toContainText("112 of 125");
+    await expect(tiles.getByText("5 of 6")).toBeVisible();
+    await expect(tiles.getByRole("link", { name: /Unassigned sign-ups/ })).toContainText("1");
+    const table = page.getByRole("table", { name: "Schools that need attention" });
+    await expect(table.getByRole("row", { name: /North Demo School/ })).toContainText("5");
+    await expect(table.getByRole("row", { name: /Sample Academy/ })).toContainText("12");
+  });
+
+  test("North Demo School sorts first with two flags", async ({ page }) => {
+    await login(page, "superadmin");
+    await page.goto("/super-admin");
+    const rows = page.getByRole("table", { name: "Schools that need attention" }).locator(":scope > tbody > tr");
+    await expect(rows.nth(0)).toContainText("North Demo School");
+    await expect(rows.nth(0)).toContainText("Answer rate low");
+    await expect(rows.nth(0)).toContainText("Admin inactive 6 days");
+    await expect(rows.nth(1)).toContainText("Oldest page 9 days");
+  });
+
+  test("a school row opens its detail", async ({ page }) => {
+    await login(page, "superadmin");
+    await page.goto("/super-admin");
+    await page.getByRole("table", { name: "Schools that need attention" }).getByRole("link", { name: "North Demo School" }).click();
+    await expect(page).toHaveURL(/\/super-admin\/institutions\/inst-north$/);
+    await expect(page.getByRole("heading", { level: 1, name: "North Demo School" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Upload document" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /Create ticket/ })).toHaveCount(0);
+  });
+
+  test("after North approves a page, every count reads 16", async ({ page }) => {
+    await login(page, "admin-north");
+    const queue = await api<{ items: { id: string; confidence: number }[] }>(page, "GET", "queue");
+    const target = queue.data.items.find((item) => item.confidence === 93);
+    expect(target).toBeTruthy();
+    const item = await api<{ item: { ocrText: string; metadata: unknown } }>(page, "GET", `queue/${target!.id}`);
+    expect((await api(page, "POST", `queue/${target!.id}/review`, { action: "approve", ocrText: item.data.item.ocrText, metadata: item.data.item.metadata })).status).toBe(200);
+    await login(page, "superadmin");
+    await page.goto("/super-admin");
+    await expect(page.getByRole("link", { name: /Pages waiting/ })).toContainText("16");
+    await expect(page.getByRole("table", { name: "Schools that need attention" }).getByRole("row", { name: /North Demo School/ })).toContainText("4");
+    await page.goto("/super-admin/institutions/inst-north");
+    await expect(page.locator("#content")).toContainText(/Waiting for review\s*4\s*pages/);
+  });
+
+  test("a down service shows a banner", async ({ page }) => {
+    await login(page, "superadmin");
+    expect((await api(page, "PUT", "health", { ocr: "down" })).status).toBe(200);
+    await page.goto("/super-admin");
+    await expect(page.getByRole("alert").filter({ hasText: "OCR is down" })).toBeVisible();
+    await expect(page.getByRole("listitem").filter({ hasText: "OCR" }).first()).toContainText("Down");
+  });
+});
+
+test.describe("API", () => {
+  test("overview and institutions agree", async ({ page }) => {
+    await login(page, "superadmin");
+    const overview = await api<{ totals: { waiting: number }; schools: { waiting: { total: number } }[] }>(page, "GET", "overview");
+    const list = await api<{ institutions: { waiting: { total: number } }[] }>(page, "GET", "institutions");
+    const sum = list.data.institutions.reduce((total, row) => total + row.waiting.total, 0);
+    expect(overview.data.totals.waiting).toBe(sum);
+    expect(sum).toBe(17);
+  });
+
+  test("an unknown school is not found", async ({ page }) => {
+    await login(page, "superadmin");
+    expect((await api(page, "GET", "institutions/inst-nope")).status).toBe(404);
+    expect((await api(page, "GET", "institutions/inst-north?days=5")).status).toBe(400);
+  });
+
+  test("only the super admin can read the overview", async ({ page }) => {
+    await login(page, "admin");
+    expect((await api(page, "GET", "overview")).status).toBe(403);
+    expect((await api(page, "GET", "institutions")).status).toBe(403);
+  });
+});
+
+test.describe("Institutions", () => {
+  test("lists both schools and opens a detail", async ({ page }) => {
+    await login(page, "superadmin");
+    await page.goto("/super-admin/institutions");
+    const table = page.getByRole("table", { name: "Institutions" });
+    await expect(table).toContainText("Sample Academy");
+    await expect(table).toContainText("North Demo School");
+    await table.getByRole("link", { name: "Sample Academy" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Sample Academy" })).toBeVisible();
+    await expect(page.locator("#content")).toContainText(/Waiting for review\s*12\s*pages/);
+    await expect(page.getByRole("link", { name: /Waiting for review/ })).toHaveCount(0);
+  });
+
+  test("a school's audit link is filtered to that school", async ({ page }) => {
+    await login(page, "superadmin");
+    await page.goto("/super-admin/audit?school=inst-north");
+    await expect(page.getByRole("combobox", { name: "School" })).toHaveValue("inst-north");
+    await expect(page.getByRole("table", { name: "Audit events" }).first()).not.toContainText("Sample Academy");
+  });
+});
