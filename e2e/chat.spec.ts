@@ -29,6 +29,10 @@ test.describe("chat", () => {
 
     test("hostile markdown stays inert", async ({ page }) => {
       await login(page, "faculty");
+      const requested: string[] = [];
+      page.on("request", (request) => {
+        if (request.url().includes("x.test")) requested.push(request.url());
+      });
       await page.goto("/chat/thread-markdown-test");
       const answer = page.locator("article").filter({ hasText: "Here is the answer." });
       await expect(answer).toBeVisible();
@@ -37,6 +41,9 @@ test.describe("chat", () => {
       await expect(answer.locator("img, script")).toHaveCount(0);
       await expect(answer).toContainText("<script>window.__x=1</script>");
       await expect(answer.locator("a[href^='javascript']")).toHaveCount(0);
+      // Image syntax is dropped, so no remote fetch can start from answer text.
+      await expect(answer).toContainText("This marker has no source.");
+      expect(requested).toEqual([]);
     });
   });
 });

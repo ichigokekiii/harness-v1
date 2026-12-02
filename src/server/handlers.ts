@@ -143,6 +143,11 @@ function searchCopy(message: ChatMessage): ChatMessage {
   return {
     ...message,
     id: nid("msg"),
+    feedback: undefined,
+    reason: undefined,
+    earlier: undefined,
+    followUps: undefined,
+    status: "done",
     kind: "search",
     content: snippets || "Search only. The model is offline, and no page matched.",
     createdAt: new Date().toISOString(),
@@ -437,7 +442,18 @@ export async function handle(method: string, parts: string[], request: Request) 
             messages: [
               { id: nid("msg"), role: "user", content: known.messages.find((message) => message.role === "user")?.content ?? text, createdAt: stamp },
               kept.length > 0 && original
-                ? { ...original, id: nid("msg"), createdAt: stamp, content: renumberMarkers(original.content, keep), citations: kept }
+                ? {
+                    ...original,
+                    id: nid("msg"),
+                    createdAt: stamp,
+                    content: renumberMarkers(original.content, keep),
+                    citations: kept,
+                    feedback: undefined,
+                    reason: undefined,
+                    earlier: undefined,
+                    followUps: undefined,
+                    status: "done",
+                  }
                 : {
                     id: nid("msg"),
                     role: "assistant",

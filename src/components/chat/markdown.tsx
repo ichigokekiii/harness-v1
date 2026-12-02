@@ -40,36 +40,38 @@ function CitedSentence(props: ComponentProps<"mark"> & { node?: unknown; "data-c
 }
 
 const components: Components = {
-    p: (props) => <p className="text-16 leading-7 [&:not(:first-child)]:mt-3" {...bare(props)} />,
-    h1: (props) => <h3 className="mt-5 text-lg font-semibold first:mt-0" {...bare(props)} />,
-    h2: (props) => <h3 className="mt-5 text-lg font-semibold first:mt-0" {...bare(props)} />,
-    h3: (props) => <h4 className="mt-4 text-16 font-semibold first:mt-0" {...bare(props)} />,
-    h4: (props) => <h4 className="mt-4 text-16 font-semibold first:mt-0" {...bare(props)} />,
-    h5: (props) => <h5 className="mt-4 text-16 font-semibold first:mt-0" {...bare(props)} />,
-    h6: (props) => <h5 className="mt-4 text-16 font-semibold first:mt-0" {...bare(props)} />,
-    ul: (props) => <ul className="mt-3 list-disc space-y-1 pl-6 text-16 leading-7 first:mt-0" {...bare(props)} />,
-    ol: (props) => <ol className="mt-3 list-decimal space-y-1 pl-6 text-16 leading-7 first:mt-0" {...bare(props)} />,
-    blockquote: (props) => <blockquote className="mt-3 border-l-2 border-line pl-4 text-secondary" {...bare(props)} />,
-    hr: () => <hr className="my-4 border-line" />,
-    code: (props) => <code className="rounded-sm bg-soft px-1 py-0.5 font-mono text-14" {...bare(props)} />,
-    pre: (props) => <pre className="mt-3 overflow-x-auto rounded-lg bg-soft p-3 text-14 [&_code]:bg-transparent [&_code]:p-0" {...bare(props)} />,
-    a: ({ href, children }) =>
-      href ? (
-        <a className="underline underline-offset-2 hover:text-secondary" href={href} target="_blank" rel="noopener noreferrer">
-          {children}
-        </a>
-      ) : (
-        // react-markdown blanks a link it will not trust, such as javascript:. Keep the words, drop the link.
-        <span>{children}</span>
-      ),
-    table: (props) => (
-      <div className="mt-3 overflow-x-auto first:mt-0">
-        <table className="w-full border-collapse text-left text-15" {...bare(props)} />
-      </div>
+  p: (props) => <p {...bare(props)} className="text-16 leading-7 [&:not(:first-child)]:mt-3" />,
+  h1: (props) => <h3 {...bare(props)} className="mt-5 text-lg font-semibold first:mt-0" />,
+  h2: (props) => <h3 {...bare(props)} className="mt-5 text-lg font-semibold first:mt-0" />,
+  h3: (props) => <h4 {...bare(props)} className="mt-4 text-16 font-semibold first:mt-0" />,
+  h4: (props) => <h4 {...bare(props)} className="mt-4 text-16 font-semibold first:mt-0" />,
+  h5: (props) => <h5 {...bare(props)} className="mt-4 text-16 font-semibold first:mt-0" />,
+  h6: (props) => <h5 {...bare(props)} className="mt-4 text-16 font-semibold first:mt-0" />,
+  ul: (props) => <ul {...bare(props)} className="mt-3 list-disc space-y-1 pl-6 text-16 leading-7 first:mt-0" />,
+  ol: (props) => <ol {...bare(props)} className="mt-3 list-decimal space-y-1 pl-6 text-16 leading-7 first:mt-0" />,
+  blockquote: (props) => <blockquote {...bare(props)} className="mt-3 border-l-2 border-line pl-4 text-secondary" />,
+  hr: () => <hr className="my-4 border-line" />,
+  code: (props) => <code {...bare(props)} className="rounded-sm bg-soft px-1 py-0.5 font-mono text-14" />,
+  pre: (props) => <pre {...bare(props)} className="mt-3 overflow-x-auto rounded-lg bg-soft p-3 text-14 [&_code]:bg-transparent [&_code]:p-0" />,
+  a: ({ href, children }) =>
+    href ? (
+      <a className="underline underline-offset-2 hover:text-secondary" href={href} target="_blank" rel="noopener noreferrer">
+        {children}
+      </a>
+    ) : (
+      // react-markdown blanks a link it will not trust, such as javascript:. Keep the words, drop the link.
+      <span>{children}</span>
     ),
-    th: (props) => <th className="border-b border-line px-3 py-2 text-14 font-semibold" {...bare(props)} />,
-    td: (props) => <td className="border-b border-line px-3 py-2 align-top" {...bare(props)} />,
-    mark: CitedSentence,
+  table: (props) => (
+    <div className="mt-3 overflow-x-auto first:mt-0">
+      <table {...bare(props)} className="w-full border-collapse text-left text-15" />
+    </div>
+  ),
+  th: (props) => <th {...bare(props)} className="border-b border-line px-3 py-2 text-14 font-semibold" />,
+  td: (props) => <td {...bare(props)} className="border-b border-line px-3 py-2 align-top" />,
+  // Markdown images would make the browser fetch a remote URL from document-influenced text. Drop them.
+  img: () => null,
+  mark: CitedSentence,
 };
 
 /** Answer markdown. No raw HTML is parsed, and unsafe link targets are dropped by react-markdown's default URL handling. */

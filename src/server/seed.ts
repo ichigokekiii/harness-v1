@@ -409,7 +409,7 @@ export function createSeed(at: Date = new Date()): DB {
             createdAt: now,
             source: "sample",
             content:
-              "Here is the answer. <script>window.__x=1</script>\n\n<img src=x onerror=\"window.__x=1\">\n\n[click](javascript:window.__x=1)\n\nThis marker has no source.⟦9⟧",
+              "Here is the answer. <script>window.__x=1</script>\n\n<img src=x onerror=\"window.__x=1\">\n\n[click](javascript:window.__x=1)\n\n![beacon](https://x.test/p.png)\n\nThis marker has no source.⟦9⟧",
             citations: [
               {
                 id: "cite-md-eco",
