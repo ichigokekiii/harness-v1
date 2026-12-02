@@ -21,6 +21,11 @@ export type AnswerContext = {
   signal: AbortSignal;
   /** Milliseconds between words for the mock. 0 means no waiting (the JSON transport). Unset reads HARNESS_MOCK_STREAM_MS. */
   paceMs?: number;
+  /**
+   * Default true: asking a known question again shows the user's own saved answer (the JSON ask). The stream sets it to
+   * false, so a repeat ask is a follow-up in that thread with a fresh answer that can be stopped, saved and regenerated.
+   */
+  reuseOwnAnswer?: boolean;
 };
 
 export type AnswerEvent =
@@ -131,8 +136,8 @@ function plan(question: string, ctx: AnswerContext): Plan {
     : undefined;
   const visible = new Set(visibleDocs(db, session).map((doc) => doc.id));
 
-  // A repeat ask on the asker's own known thread shows its answer again. A follow-up never reuses: it always gets a new message.
-  const reusable = !ctx.threadId ? own?.messages.find(answered) : undefined;
+  // A repeat ask on the asker's own known thread shows its answer again (the JSON ask). A follow-up, and every stream, gets a new message.
+  const reusable = !ctx.threadId && ctx.reuseOwnAnswer !== false ? own?.messages.find(answered) : undefined;
   const sourceOf = known?.messages.find(answered);
   const foreign = Boolean(known) && known?.ownerId !== session.userId;
 

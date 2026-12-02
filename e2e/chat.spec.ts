@@ -223,6 +223,21 @@ test.describe("chat", () => {
       expect(audit.data.events.filter((event) => event.meta?.kind === "question" && event.meta.messageId === messageId)).toHaveLength(1);
     });
 
+    test("regenerate needs the id of the last answer and the owner's own thread", async ({ page }) => {
+      await login(page, "mira");
+      const first = await readStream(page, { text: ecosystems }, "?fail=after:5");
+      const { threadId = "", messageId = "" } = first.events[0]?.event ?? {};
+      // The last answer is failed, but this is not its id.
+      expect((await readStream(page, { threadId, mode: "regenerate", messageId: "msg-nope" }, "?pace=0")).status).toBe(409);
+      expect((await readStream(page, { threadId, mode: "regenerate" }, "?pace=0")).status).toBe(409);
+      // Someone else's thread is not found, even with the right ids.
+      await login(page, "faculty");
+      expect((await readStream(page, { threadId, mode: "regenerate", messageId }, "?pace=0")).status).toBe(404);
+      await login(page, "mira");
+      const read = await api<ThreadRead>(page, "GET", `threads/${threadId}`);
+      expect(read.data.thread.messages.at(-1)).toMatchObject({ id: messageId, status: "error" });
+    });
+
     test("a follow-up with a threadId continues that thread", async ({ page }) => {
       await login(page, "faculty");
       const ask = await api<{ threadId: string }>(page, "POST", "threads/ask", { text: "What is the attendance policy?", threadId: "thread-ecosystems" });
@@ -289,6 +304,91 @@ test.describe("chat", () => {
       expect(read.data.thread.messages).toHaveLength(2);
       const answer = read.data.thread.messages.at(-1);
       expect(await questionRows(page, answer?.id ?? "")).toHaveLength(1);
+    });
+
+    test("a repeat ask of a known question is a follow-up that Stop can keep", async ({ page }) => {
+      await login(page, "faculty");
+      const seeded = (await api<ThreadRead>(page, "GET", "threads/thread-ecosystems")).data.thread.messages;
+      expect(seeded).toHaveLength(2);
+      await login(page, "admin");
+      const before = (await api<AuditRead>(page, "GET", "audit")).data.events.filter((event) => event.meta?.kind === "question").length;
+      await login(page, "faculty");
+      await page.goto("/chat?pace=60");
+      await page.getByLabel("Message").fill(ecosystems);
+      await page.getByRole("button", { name: "Send" }).click();
+      await expect(page.getByText("Grade 7 Ecosystems (sample) says")).toBeVisible();
+      await page.getByRole("button", { name: "Stop" }).click();
+      await expect(page.getByText("Stopped", { exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Regenerate" })).toBeVisible();
+      await page.waitForURL(/\/chat\/thread-ecosystems/);
+      await page.reload();
+      await expect(page.getByText("Stopped", { exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Regenerate" })).toBeVisible();
+      const read = await api<ThreadRead>(page, "GET", "threads/thread-ecosystems");
+      const messages = read.data.thread.messages;
+      expect(messages.map((message) => [message.role, message.status])).toEqual([["user", undefined], ["assistant", undefined], ["user", undefined], ["assistant", "stopped"]]);
+      // The seeded answer is untouched and the new one has its own ids.
+      expect(messages.slice(0, 2)).toEqual(seeded);
+      expect(messages[3]?.id).not.toBe(seeded[1]?.id);
+      expect(messages[2]?.content).toBe(ecosystems);
+      const rows = await questionRows(page, messages[3]?.id ?? "");
+      expect(rows).toHaveLength(1);
+      const total = (await api<AuditRead>(page, "GET", "audit")).data.events.filter((event) => event.meta?.kind === "question").length;
+      expect(total - before).toBe(1);
+    });
+
+    test("a stream on one chat leaves no turn behind when another chat opens", async ({ page }) => {
+      await login(page, "faculty");
+      await page.goto("/chat/thread-ecosystems?pace=60");
+      await page.getByLabel("Message").fill("Tell me more about ecosystems.");
+      await page.getByRole("button", { name: "Send" }).click();
+      await expect(page.getByRole("button", { name: "Stop" })).toBeVisible();
+      await page.getByRole("link", { name: "Lab hours disagree" }).click();
+      await expect(page).toHaveURL(/thread-conflict/);
+      await page.getByLabel("Message").fill("Hello");
+      await expect(page.getByRole("button", { name: "Send" })).toBeEnabled();
+      await page.waitForTimeout(1500);
+      await expect(page.getByText("Stopped", { exact: true })).toHaveCount(0);
+      await expect(page.getByText("Tell me more about ecosystems.")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Send" })).toBeEnabled();
+      // The hang-up still saved the first chat's answer as stopped.
+      await page.getByRole("link", { name: "Grade 7 ecosystems" }).click();
+      await expect(page.getByText("Stopped", { exact: true })).toBeVisible();
+    });
+
+    test("Esc closes an open source sheet first and the next Esc stops the stream", async ({ page }) => {
+      await login(page, "faculty");
+      await page.goto("/chat/thread-ecosystems?pace=60");
+      await page.getByLabel("Message").fill("Tell me more about ecosystems.");
+      await page.getByRole("button", { name: "Send" }).click();
+      await page.getByRole("button", { name: /^Source 1, / }).last().click();
+      await expect(page.getByRole("heading", { name: "Sources" })).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("heading", { name: "Sources" })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Stop" })).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.getByText("Stopped", { exact: true })).toBeVisible();
+      // The model menu is the same: the first Esc closes it.
+      await page.getByRole("button", { name: "Regenerate" }).click();
+      await expect(page.getByRole("button", { name: "Stop" })).toBeVisible();
+      await page.getByRole("button", { name: /9B Heretic/ }).click();
+      await expect(page.getByRole("menu")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("menu")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Stop" })).toBeVisible();
+    });
+
+    test("a saved chat opens at the top, and only a sent question follows the bottom", async ({ page }) => {
+      await page.setViewportSize({ width: 375, height: 600 });
+      await login(page, "faculty");
+      await page.goto("/chat/thread-ecosystems?pace=60");
+      await expect(page.getByRole("table")).toBeVisible();
+      const scrollTop = () => page.evaluate(() => document.querySelector("article")?.closest<HTMLElement>(".overflow-y-auto")?.scrollTop ?? -1);
+      expect(await scrollTop()).toBe(0);
+      await page.getByLabel("Message").fill("Tell me more about ecosystems.");
+      await page.getByRole("button", { name: "Send" }).click();
+      await expect.poll(scrollTop).toBeGreaterThan(0);
+      await page.getByRole("button", { name: "Stop" }).click();
     });
 
     test("Esc stops a stream", async ({ page }) => {

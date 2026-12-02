@@ -35,17 +35,26 @@ export function Composer({
     function onDown(event: MouseEvent) {
       if (!menuRef.current?.contains(event.target as Node)) setModelOpen(false);
     }
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") setModelOpen(false);
+    }
     window.addEventListener("mousedown", onDown);
-    return () => window.removeEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
   }, [modelOpen]);
 
   useEffect(() => {
     if (!streaming) return;
     function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape" && !event.defaultPrevented) onStop();
+      // An open source sheet or menu takes the first Esc; the next one stops the answer.
+      if (event.key === "Escape" && !document.querySelector("[role=dialog], [role=menu]")) onStop();
     }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    // Capture: read the page before the sheet's own Esc handler has closed it.
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [streaming, onStop]);
 
   return (

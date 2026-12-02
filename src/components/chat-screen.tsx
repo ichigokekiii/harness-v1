@@ -62,7 +62,7 @@ function ChatColumn({ threadId }: { threadId?: string }) {
   const modelDown = (thread.data?.health.model ?? health.data?.health.model) === "down";
   const empty = !threadId && !live;
   const messages = withLiveTurn(thread.data?.thread.messages ?? [], live);
-  const { ref: scrollRef, away, onScroll, follow, jump } = useFollow(messages, live?.text.length ?? 0, stream.streaming);
+  const { ref: scrollRef, away, onScroll, follow, jump } = useFollow(threadId, messages, live?.text.length ?? 0, stream.streaming);
 
   function openSource(citation: Citation) {
     setSource(citation);
@@ -155,16 +155,24 @@ function ChatColumn({ threadId }: { threadId?: string }) {
  * Keeps the newest words in view while an answer is written, until the reader scrolls up. `away` then shows the jump pill.
  * `follow()` is for a new question or a regenerate, which always start at the bottom.
  */
-function useFollow(messages: ChatMessage[], textLength: number, streaming: boolean) {
+function useFollow(threadId: string | undefined, messages: ChatMessage[], textLength: number, streaming: boolean) {
   const ref = useRef<HTMLDivElement>(null);
-  const following = useRef(true);
+  // A saved chat opens where it always did. Following starts with a question the reader just sent.
+  const following = useRef(false);
   const [away, setAway] = useState(false);
   const reduceMotion = useReducedMotion();
 
+  const lastThread = useRef(threadId);
+
   useLayoutEffect(() => {
+    // Another chat on the same screen starts fresh (`away` only shows during a stream, which the switch aborted).
+    if (lastThread.current !== threadId) {
+      lastThread.current = threadId;
+      following.current = false;
+    }
     const element = ref.current;
     if (following.current && element) element.scrollTop = element.scrollHeight;
-  }, [messages.length, textLength, streaming]);
+  }, [threadId, messages.length, textLength, streaming]);
 
   return {
     ref,

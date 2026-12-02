@@ -75,6 +75,8 @@ export function useAnswerStream(threadId: string | undefined) {
     () => () => {
       // The same screen now shows another chat.
       controller.current?.abort();
+      // Drop it too, so the aborted run is no longer current and cannot settle onto the new chat.
+      controller.current = null;
       setTurn(null);
     },
     [threadId],

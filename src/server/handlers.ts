@@ -376,7 +376,7 @@ export async function handle(method: string, parts: string[], request: Request) 
         school: school ?? "",
         question: text,
         // The JSON transport waits for the whole answer, so it never paces the words.
-        context: { db, session, school: school ?? "", threadId: threadId ?? null, paceMs: streaming ? hooks.paceMs : 0 },
+        context: { db, session, school: school ?? "", threadId: threadId ?? null, paceMs: streaming ? hooks.paceMs : 0, reuseOwnAnswer: !streaming },
         controller,
         mode,
         messageId: mode === "regenerate" ? messageId : undefined,
