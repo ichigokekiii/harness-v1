@@ -1,5 +1,6 @@
 import type { AuditEvent, DB, EvalAttempt, EvalTask, Shape } from "@/lib/domain";
 import { sampleAdminAudit, samplePeople, sampleQueue, sampleTickets } from "@/server/sample-admin";
+import { sampleChecks } from "@/server/health";
 import { northSchool, northUsage } from "@/server/sample-north";
 import { sampleUsage } from "@/server/sample-usage";
 
@@ -60,7 +61,7 @@ const attempts: EvalAttempt[] = tasks.map((task) => ({
 }));
 
 /** Bump when the seed changes so a stale local store resets on load. */
-export const SEED_VERSION = 4;
+export const SEED_VERSION = 5;
 
 /** `at` is the moment the sample store is made; admin queue ages and usage weeks count back from it. */
 export function createSeed(at: Date = new Date()): DB {
@@ -469,7 +470,7 @@ export function createSeed(at: Date = new Date()): DB {
     ],
     evalTasks: tasks,
     evalAttempts: attempts,
-    health: { model: "up", ocr: "up", index: "up" },
+    healthChecks: sampleChecks(clock),
   };
   db.users.push(...people);
   db.documents.push(...north.documents);

@@ -285,6 +285,60 @@ export function StatusPill({ state, label }: { state: "up" | "down"; label?: str
   );
 }
 
+export type UptimeHour = "up" | "mixed" | "down" | "none";
+
+const hourStyle: Record<UptimeHour, { bg: string; word: string }> = {
+  up: { bg: "var(--chart-3)", word: "Up" },
+  mixed: { bg: "var(--chart-6)", word: "Restarted" },
+  down: { bg: "var(--chart-7)", word: "Down" },
+  none: { bg: "var(--bg-soft)", word: "No check" },
+};
+
+/** 24 hourly cells, oldest first. Color carries meaning only; the legend and a hidden table carry the words. */
+export function UptimeStrip({ hours, label }: { hours: UptimeHour[]; label: string }) {
+  const used = (["up", "mixed", "down", "none"] as const).filter((state) => hours.includes(state));
+  return (
+    <div>
+      <div aria-hidden className="flex h-5 gap-0.5">
+        {hours.map((hour, index) => (
+          <span key={index} className="min-w-0 flex-1 rounded-[3px]" style={{ background: hourStyle[hour].bg }} />
+        ))}
+      </div>
+      <div aria-hidden className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-12 text-muted">
+        <span>24 hours ago</span>
+        <span className="ml-auto flex flex-wrap gap-x-3">
+          {used.map((state) => (
+            <span key={state} className="inline-flex items-center gap-1.5">
+              <span className="size-2 rounded-[2px]" style={{ background: hourStyle[state].bg }} />
+              {hourStyle[state].word}
+            </span>
+          ))}
+        </span>
+        <span>Now</span>
+      </div>
+      <div className="sr-only">
+        <table>
+          <caption>{label}</caption>
+          <thead>
+            <tr>
+              <th>Hours ago</th>
+              <th>State</th>
+            </tr>
+          </thead>
+          <tbody>
+            {hours.map((hour, index) => (
+              <tr key={index}>
+                <td>{24 - index}</td>
+                <td>{hourStyle[hour].word}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 export type StackSeries = { label: string; tone: ChartTone };
 /** `href` makes the row label a link to that row's detail (e.g. the queue filtered to one age). */
 export type StackRow = { label: string; values: number[]; href?: string };

@@ -3,6 +3,7 @@ import { ageBucket, bandOf, canBulkApprove, isWaiting, nextToReview, reviewOrder
 import { adminCounts, buildAdminHome } from "../src/server/admin-home";
 import { toCsv } from "../src/lib/csv";
 import { createSeed } from "../src/server/seed";
+import { healthNow, healthView, recordCheck } from "../src/server/health";
 import { schoolForEmail, unassignedCount } from "../src/server/signups";
 
 const banned = ["xavier", "kimi", "google", "xs.edu", "gmail.com"];
@@ -155,6 +156,29 @@ console.log("fixtures ok");
   check("email domain, none", schoolForEmail(north, "a@example.test"), null);
   check("super admin has no school", north.users.find((user) => user.role === "super_admin")?.institutionId, null);
   console.log("phase 2 north ok");
+}
+
+// Phase 2: Health is a log of checks.
+{
+  const at = new Date("2026-11-30T12:00:00.000Z");
+  const db4 = createSeed(at);
+  const check = (label: string, actual: unknown, wanted: unknown) => {
+    if (JSON.stringify(actual) !== JSON.stringify(wanted)) {
+      console.error(`${label}: expected ${JSON.stringify(wanted)}, got ${JSON.stringify(actual)}`);
+      process.exit(1);
+    }
+  };
+  check("health now", healthNow(db4.healthChecks), { model: "up", ocr: "up", index: "up" });
+  const view = healthView(db4.healthChecks, at);
+  const byService = Object.fromEntries(view.services.map((service) => [service.service, service]));
+  check("ocr hours", [byService.ocr.hours.filter((hour) => hour === "up").length, byService.ocr.hours.filter((hour) => hour === "mixed").length, byService.ocr.upHours], [23, 1, 23]);
+  check("model and index up hours", [byService.model.upHours, byService.index.upHours], [24, 24]);
+  check("ocr last error", byService.ocr.lastError?.note, "Simulated: the OCR worker restarted.");
+  check("a service nobody checked is down", healthNow([]).model, "down");
+  recordCheck(db4, { at: at.toISOString(), service: "model", state: "down", source: "demo" });
+  check("a down check wins", healthNow(db4.healthChecks).model, "down");
+  check("the last hour shows it", healthView(db4.healthChecks, at).services[0].hours[23], "down");
+  console.log("phase 2 health ok");
 }
 
 // CSV export must never run a cell as a formula (plan Review Focus 4).

@@ -104,3 +104,34 @@ test.describe("Accounts", () => {
     await expect(page.getByRole("status").filter({ hasText: "platform admin" })).toBeVisible();
   });
 });
+
+test.describe("Health", () => {
+  test("each service shows its last day of checks and last error, with no percent", async ({ page }) => {
+    await login(page, "superadmin");
+    await page.goto("/super-admin/health");
+    await expect(page.getByText("Up for 23 of the last 24 hourly checks.")).toBeVisible();
+    await expect(page.getByText(/Simulated: the OCR worker restarted\./)).toBeVisible();
+    await expect(page.getByText("Up for 24 of the last 24 hourly checks.").first()).toBeVisible();
+    await expect(page.locator("#content").getByText(/\d+\s*%/)).toHaveCount(0);
+  });
+
+  test("the demo toggle only appears with ?demo=1", async ({ page }) => {
+    await login(page, "superadmin");
+    await page.goto("/super-admin/health");
+    await expect(page.getByRole("button", { name: /^Mark / })).toHaveCount(0);
+    await page.goto("/super-admin/health?demo=1");
+    await page.getByRole("button", { name: "Mark OCR down" }).click();
+    await expect(page.getByText("Marked OCR as down.")).toBeVisible();
+    const row = page.getByRole("listitem").filter({ hasText: "OCR" }).first();
+    await expect(row).toContainText("Down");
+    const table = row.getByRole("table", { name: "OCR, last 24 hours" });
+    await expect(table.getByRole("row").last()).toContainText("Down");
+  });
+
+  test("the chat still shows the degraded banner after the model is marked down (TC6)", async ({ page }) => {
+    await login(page, "faculty");
+    expect((await api(page, "PUT", "health", { model: "down" })).status).toBe(200);
+    await page.goto("/chat/thread-ecosystems");
+    await expect(page.getByText(/offline|search only/i).first()).toBeVisible();
+  });
+});

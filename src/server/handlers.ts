@@ -19,6 +19,7 @@ import { publicAccount, roleWords } from "@/lib/domain";
 import { canBulkApprove, isWaiting, rejectReasons } from "@/lib/queue";
 import { adminCounts, buildAdminHome, homeRanges, type HomeRange } from "@/server/admin-home";
 import { readSessionToken, tokenFromCookieHeader } from "@/lib/session";
+import { healthNow, healthView, recordCheck } from "@/server/health";
 import { decideSignup, schoolForEmail, unassignedCount } from "@/server/signups";
 import { addAudit, loadDb, resetDb, updateDb } from "@/server/db";
 
@@ -417,7 +418,7 @@ export async function handle(method: string, parts: string[], request: Request) 
     if (method === "GET" && parts[1]) {
       const thread = db.threads.find((item) => item.id === parts[1] && item.ownerId === session.userId);
       if (!thread) return fail("Thread not found.", 404);
-      return json({ thread, health: db.health });
+      return json({ thread, health: healthNow(db.healthChecks) });
     }
     if (method === "POST" && parts[1] === "ask") {
       const body = askSchema.safeParse(await request.json().catch(() => ({})));
@@ -478,7 +479,7 @@ export async function handle(method: string, parts: string[], request: Request) 
           next.threads.unshift(created);
           threadId = created.id;
           reply = live;
-        } else if (known && next.health.model === "down") {
+        } else if (known && healthNow(next.healthChecks).model === "down") {
           const assistant = known.messages.find((message) => message.role === "assistant");
           known.messages.push(userMessage);
           if (assistant) {
@@ -498,9 +499,9 @@ export async function handle(method: string, parts: string[], request: Request) 
               {
                 id: nid("msg"),
                 role: "assistant" as const,
-                kind: (next.health.model === "down" ? "search" : "decline") as AnswerKind,
+                kind: (healthNow(next.healthChecks).model === "down" ? "search" : "decline") as AnswerKind,
                 content:
-                  next.health.model === "down"
+                  healthNow(next.healthChecks).model === "down"
                     ? "Search only. The model is offline, and no approved page matched."
                     : "No reliable passage in the approved library matches that question.",
                 createdAt: new Date().toISOString(),
@@ -1239,7 +1240,7 @@ export async function handle(method: string, parts: string[], request: Request) 
     if (method === "GET") {
       const denied = deny(session, ["faculty", "institution_admin", "super_admin"]);
       if (denied) return denied;
-      return json({ health: db.health });
+      return json({ health: healthNow(db.healthChecks), history: healthView(db.healthChecks, new Date()) });
     }
     if (method === "PUT") {
       const denied = deny(session, ["faculty", "super_admin"]);
@@ -1248,13 +1249,15 @@ export async function handle(method: string, parts: string[], request: Request) 
       const body = healthSchema.safeParse(await request.json().catch(() => ({})));
       if (!body.success) return fail("Check the service status.", 400);
       updateDb((next) => {
-        if (body.data.model) next.health.model = body.data.model;
+        const at = new Date().toISOString();
+        const note = (service: string, state: string) => (state === "down" ? `Demo toggle: ${service} marked down.` : undefined);
+        if (body.data.model) recordCheck(next, { at, service: "model", state: body.data.model, note: note("the model", body.data.model), source: "demo" });
         if (session.role === "super_admin") {
-          if (body.data.ocr) next.health.ocr = body.data.ocr;
-          if (body.data.index) next.health.index = body.data.index;
+          if (body.data.ocr) recordCheck(next, { at, service: "ocr", state: body.data.ocr, note: note("OCR", body.data.ocr), source: "demo" });
+          if (body.data.index) recordCheck(next, { at, service: "index", state: body.data.index, note: note("the index", body.data.index), source: "demo" });
         }
       });
-      return json({ health: loadDb().health });
+      return json({ health: healthNow(loadDb().healthChecks), history: healthView(loadDb().healthChecks, new Date()) });
     }
   }
 
@@ -1310,7 +1313,7 @@ export async function handle(method: string, parts: string[], request: Request) 
       personalDocs: db.documents.filter((doc) => doc.scope === "personal").length,
       waiting: db.users.filter((user) => user.status === "pending").length,
       audit: db.audit.slice(0, 6),
-      health: db.health,
+      health: healthNow(db.healthChecks),
     });
   }
 

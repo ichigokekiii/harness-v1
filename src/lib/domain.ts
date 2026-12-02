@@ -324,6 +324,11 @@ export type Health = {
   index: ServiceState;
 };
 
+export type Service = "model" | "ocr" | "index";
+
+/** One check of one service. "Now" is the latest check, and the history is the rest. */
+export type HealthCheck = { at: string; service: Service; state: ServiceState; note?: string; source: "simulated" | "demo" | "live" };
+
 export type DB = {
   seedVersion?: number;
   users: Account[];
@@ -337,7 +342,7 @@ export type DB = {
   evalTasks: EvalTask[];
   evalAttempts: EvalAttempt[];
   institutions: Institution[];
-  health: Health;
+  healthChecks: HealthCheck[];
 };
 
 export function publicAccount(account: Account): PublicAccount {
