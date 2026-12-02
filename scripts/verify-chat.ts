@@ -408,6 +408,20 @@ async function answererChecks() {
   recordCheck(modelDown, { at: new Date().toISOString(), service: "model", state: "down", source: "demo" });
   const downOut = doneOf(await collect(mockAnswerer.answer(OUT_OF_SCOPE_QUESTIONS[0] ?? "", context(modelDown))));
   check("out of scope does not depend on the model", downOut.kind, "out_of_scope");
+  // R22: finishTurn marks an out-of-scope question's row, and a regenerate keeps the mark.
+  const scopeDb = freshDb();
+  const scopeEvents = await collect(mockAnswerer.answer(OUT_OF_SCOPE_QUESTIONS[0] ?? "", context(scopeDb)));
+  const scopeStart = scopeEvents[0];
+  if (scopeStart?.type !== "start") throw new Error("no start");
+  const scopeBase = { session: teacher, school: "inst-sample", threadId: scopeStart.threadId, question: OUT_OF_SCOPE_QUESTIONS[0] ?? "" };
+  const scopeRowsBefore = questionRows(scopeDb).length;
+  finishTurn(scopeDb, { ...scopeBase, end: { status: "done", message: doneOf(scopeEvents) }, mode: "new" });
+  const scopeMarked = () => questionRows(scopeDb).map((row) => (row.meta?.kind === "question" && row.meta.messageId === scopeMessageId ? row.meta.outOfScope : undefined)).find((value) => value !== undefined);
+  const scopeMessageId = doneOf(scopeEvents).id;
+  check("an out of scope row is marked", [questionRows(scopeDb).length - scopeRowsBefore, scopeMarked()], [1, true]);
+  finishTurn(scopeDb, { ...scopeBase, end: { status: "done", message: doneOf(scopeEvents) }, mode: "regenerate" });
+  check("regenerate keeps the mark", scopeMarked(), true);
+  check("an ordinary row is not marked", questionRows(turnDb).some((row) => row.meta?.kind === "question" && row.meta.outOfScope), false);
   const kinds: AnswerKind[] = ["grounded", "decline", "search", "conflict", "superseded", "out_of_scope"];
   check("only a decline can be reported", kinds.filter(canReport), ["decline"]);
   check("flags", kinds.map(answerFlag), [null, null, null, "Sources disagree", "This passage is superseded", null]);

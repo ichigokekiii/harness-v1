@@ -83,8 +83,10 @@ export function buildAdminHome(db: DB, institutionId: string, days: HomeRange, n
   const audit = db.audit.filter((event) => event.institutionId === institutionId);
   const questions = audit.flatMap((event) => (event.action === "ask" && event.meta?.kind === "question" ? [{ event, meta: event.meta }] : []));
   const asked = (from: number, to: number) => questions.filter(({ event }) => inRange(event.at, from, to));
+  // Out-of-scope questions are not gaps in the school's documents: they leave the answered rate and the gap tally.
+  const inScope = (rows: typeof questions) => rows.filter(({ meta }) => !meta.outOfScope);
   const answeredRate = (from: number, to: number) => {
-    const rows = asked(from, to);
+    const rows = inScope(asked(from, to));
     return rate(rows.filter(({ meta }) => meta.answered).length, rows.length);
   };
   const helpfulRate = (from: number, to: number) => {
@@ -102,13 +104,13 @@ export function buildAdminHome(db: DB, institutionId: string, days: HomeRange, n
   const current = asked(start, end);
   const openTickets = db.tickets.filter((ticket) => ticket.institutionId === institutionId && ticket.status === "open");
   const gaps = tally(
-    current.filter(({ meta }) => !meta.answered),
+    inScope(current).filter(({ meta }) => !meta.answered),
     ({ meta }) => meta.topic,
   ).map(([topic, count]) => ({
     topic,
     count,
     ticketId: openTickets.find((ticket) => ticket.kind === "missing_document" && ticket.topic === topic)?.id ?? null,
-    question: current.find(({ meta }) => meta.topic === topic && !meta.answered)?.event.detail ?? topic,
+    question: inScope(current).find(({ meta }) => meta.topic === topic && !meta.answered)?.event.detail ?? topic,
   }));
   const down = current.filter(({ meta }) => meta.rating === "down");
   const docTitle = (id: string | undefined) => {
@@ -156,7 +158,7 @@ export function buildAdminHome(db: DB, institutionId: string, days: HomeRange, n
     },
     asked: tally(current, ({ meta }) => meta.topic)
       .slice(0, 8)
-      .map(([label, count]) => ({ label, count, unanswered: current.filter(({ meta }) => meta.topic === label && !meta.answered).length })),
+      .map(([label, count]) => ({ label, count, unanswered: inScope(current).filter(({ meta }) => meta.topic === label && !meta.answered).length })),
     opened: tally(opens, (event) => (event.meta?.kind === "source_opened" ? `${event.meta.title}, p. ${event.meta.page}` : event.detail))
       .slice(0, 8)
       .map(([label, count]) => ({ label, count })),

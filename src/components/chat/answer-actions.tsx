@@ -201,7 +201,7 @@ export function AnswerActions({
           disabled={report.done || report.pending}
           onClick={report.onTicket}
         >
-          {report.done ? "Reported to the registrar" : "Report missing document"}
+          {report.done ? "Reported to your school's admins" : "Report missing document"}
         </button>
       ) : null}
     </div>

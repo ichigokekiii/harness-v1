@@ -172,6 +172,36 @@ console.log("fixtures ok");
   console.log("feedback fixtures ok");
 }
 
+// R22: an out-of-scope question is not a gap and not an unanswered question in the answered rate.
+{
+  const now = new Date("2026-11-30T12:00:00.000Z");
+  const db6 = createSeed(now);
+  const read = () => {
+    const home = buildAdminHome(db6, "inst-sample", 7, now);
+    return JSON.stringify([home.answered.current, home.answered.topics, home.asked]);
+  };
+  const before = read();
+  db6.audit.unshift({
+    id: "audit-out-of-scope-check",
+    at: now.toISOString(),
+    actor: "Sample",
+    action: "ask",
+    detail: "What is the capital of France?",
+    institutionId: "inst-sample",
+    meta: { kind: "question", topic: "Outside the documents", answered: false, documentIds: [], messageId: "msg-out-of-scope-check", outOfScope: true },
+  });
+  const after = JSON.parse(read()) as [unknown, { topic: string }[], { label: string; unanswered: number }[]];
+  if (JSON.stringify(after[0]) !== JSON.stringify(JSON.parse(before)[0])) {
+    console.error("An out-of-scope question changed the answered rate.");
+    process.exit(1);
+  }
+  if (after[1].some((row) => row.topic === "Outside the documents") || after[2].some((row) => row.unanswered > 0 && row.label === "Outside the documents")) {
+    console.error("An out-of-scope question appeared as a gap.");
+    process.exit(1);
+  }
+  console.log("out-of-scope fixtures ok");
+}
+
 // Phase 2: North Demo School, the second sample school (PR 6).
 {
   const at = new Date("2026-11-30T12:00:00.000Z");

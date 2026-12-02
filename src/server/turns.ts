@@ -83,6 +83,8 @@ export function finishTurn(db: DB, input: FinishInput): void {
   const citations = message.kind === "decline" ? [] : (message.citations ?? []);
   const answered = end.status !== "error" && citations.length > 0;
   const documentIds = [...new Set(citations.map((citation) => citation.docId))];
+  // An out-of-scope question is not a gap in the school's documents, so the admin Home leaves it out (R22).
+  const outOfScope = message.kind === "out_of_scope" ? ({ outOfScope: true } as const) : {};
 
   let thread = db.threads.find((item) => item.id === threadId);
 
@@ -101,7 +103,7 @@ export function finishTurn(db: DB, input: FinishInput): void {
     const row = questionRow(db, message.id);
     if (row?.meta?.kind === "question") {
       // A new body is a new answer to rate: the old rating goes with the old body.
-      row.meta = { kind: "question", topic: row.meta.topic, answered, documentIds, messageId: message.id };
+      row.meta = { kind: "question", topic: row.meta.topic, answered, documentIds, messageId: message.id, ...outOfScope };
       return;
     }
   } else {
@@ -132,7 +134,7 @@ export function finishTurn(db: DB, input: FinishInput): void {
     actorId: session.userId,
     detail: question.slice(0, 120),
     institutionId: school,
-    meta: { kind: "question", topic: thread?.title ?? questionTopic(question), answered, documentIds, ...(claimed ? {} : { messageId: message.id }) },
+    meta: { kind: "question", topic: thread?.title ?? questionTopic(question), answered, documentIds, ...(claimed ? {} : { messageId: message.id }), ...outOfScope },
   });
 }
 
@@ -154,8 +156,8 @@ export function rateAnswer(db: DB, threadId: string, messageId: string, input: R
   message.reason = reason;
   const row = questionRow(db, messageId);
   if (row?.meta?.kind === "question") {
-    const { kind, topic, answered, documentIds, messageId: rowMessageId } = row.meta;
-    row.meta = { kind, topic, answered, documentIds, messageId: rowMessageId, ...(rating ? { rating } : {}), ...(reason ? { reason } : {}) };
+    const { kind, topic, answered, documentIds, messageId: rowMessageId, outOfScope } = row.meta;
+    row.meta = { kind, topic, answered, documentIds, messageId: rowMessageId, ...(outOfScope ? { outOfScope } : {}), ...(rating ? { rating } : {}), ...(reason ? { reason } : {}) };
   }
   return true;
 }

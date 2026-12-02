@@ -1039,7 +1039,7 @@ test.describe("chat", () => {
       await expect(report).toHaveCount(1);
       await report.click();
       await expect(page.getByText("Sent to your school's admins", { exact: true })).toBeVisible();
-      await expect(page.getByRole("button", { name: "Reported to the registrar" })).toBeDisabled();
+      await expect(page.getByRole("button", { name: "Reported to your school's admins" })).toBeDisabled();
       const declinePath = new URL(page.url()).pathname;
 
       // Filing again from the same chat is a friendly message, not a second ticket.

@@ -117,7 +117,7 @@ export function buildSuperOverview(db: DB, now: Date): SuperOverview {
   const beforeTotal = sum((row) => row.answeredBefore.total);
   const oldest = schools.map((row) => row.waiting.oldestDays).filter((value): value is number => value !== null);
   const weeklyRate = (week: number): Rate => {
-    const rows = db.institutions.flatMap((school) => weekRows(db, school.id, end, week).filter((event) => event.meta?.kind === "question"));
+    const rows = db.institutions.flatMap((school) => weekRows(db, school.id, end, week).filter((event) => event.meta?.kind === "question" && !event.meta.outOfScope));
     return rate(rows.filter((event) => event.meta?.kind === "question" && event.meta.answered).length, rows.length);
   };
   const answeredWeekly = Array.from({ length: 8 }, (_, index) => {
