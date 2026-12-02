@@ -128,7 +128,6 @@ function freshMessage(message: ChatMessage): ChatMessage {
     feedback: undefined,
     reason: undefined,
     earlier: undefined,
-    followUps: undefined,
     status: "done",
   };
 }

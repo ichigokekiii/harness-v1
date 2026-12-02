@@ -41,7 +41,7 @@ export const northUsage: UsageProfile = {
   opensPerWeek: [4, 4],
 };
 
-function doc(id: string, title: string, pageCount: number, at: number): LibraryDocument {
+function doc(id: string, title: string, pages: string[], at: number): LibraryDocument {
   return {
     id,
     title,
@@ -56,7 +56,8 @@ function doc(id: string, title: string, pageCount: number, at: number): LibraryD
     status: "approved",
     retrieval: true,
     version: 1,
-    pageCount,
+    pageCount: pages.length,
+    pages,
     updatedAt: iso(at),
     approvedAt: iso(at),
     versions: [{ version: 1, updatedAt: iso(at), note: "Sample policy." }],
@@ -114,8 +115,26 @@ export function northSchool(now: number): {
     },
   ];
   const documents = [
-    doc("doc-north-attendance", "North Demo Attendance Policy (sample)", 4, now - 20 * DAY),
-    doc("doc-north-trips", "North Demo Field Trip Guide (sample)", 2, now - 14 * DAY),
+    doc(
+      "doc-north-attendance",
+      "North Demo Attendance Policy (sample)",
+      [
+        "North Demo Attendance Policy (sample). This policy covers school days, late arrivals, and absences at North Demo School.",
+        "Late arrivals. A student who arrives after the bell signs in at the front office.",
+        "Excused absences. A note from a parent or guardian excuses an absence.",
+        "Unexcused absences. Four unexcused absences lead to a meeting with the class adviser. The adviser records the meeting in the student file.",
+      ],
+      now - 20 * DAY,
+    ),
+    doc(
+      "doc-north-trips",
+      "North Demo Field Trip Guide (sample)",
+      [
+        "North Demo Field Trip Guide (sample). Students bring a water bottle, a signed slip, and a packed lunch.",
+        "Rules on the bus. Stay seated and follow the chaperone.",
+      ],
+      now - 14 * DAY,
+    ),
   ];
   const at = iso(now - 3 * DAY);
   const threads: Thread[] = [
@@ -134,6 +153,7 @@ export function northSchool(now: number): {
           createdAt: at,
           source: "sample",
           content: "North Demo Attendance Policy (sample) says a student with four unexcused absences meets the class adviser.⟦1⟧",
+          followUps: ["How do absences affect a field trip?", "What happens after four unexcused absences?"],
           citations: [
             {
               id: "cite-north-attendance",

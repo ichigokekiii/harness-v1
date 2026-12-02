@@ -62,7 +62,7 @@ const attempts: EvalAttempt[] = tasks.map((task) => ({
 }));
 
 /** Bump when the seed changes so a stale local store resets on load. */
-export const SEED_VERSION = 7;
+export const SEED_VERSION = 8;
 
 /** `at` is the moment the sample store is made; admin queue ages and usage weeks count back from it. */
 export function createSeed(at: Date = new Date()): DB {
@@ -136,6 +136,12 @@ export function createSeed(at: Date = new Date()): DB {
         version: 2,
         pageCount: 4,
         updatedAt: now,
+        pages: [
+          "Grade 7 Ecosystems (sample). This unit looks at how living things and their surroundings depend on each other. Students name the parts of an ecosystem and describe how they connect.",
+          "Energy in an ecosystem. A food web shows how energy moves through producers, consumers, and decomposers. Grass is a producer, a rabbit is a consumer, and fungi are decomposers. Draw one food web from your own schoolyard.",
+          "Changes in an ecosystem. Weather, new species, and people can change a food web. Students predict what happens to the other parts when one species is removed.",
+          "Review. Check that each student can name a producer, a consumer, and a decomposer, and can explain the arrows in a food web.",
+        ],
         versions: [
           { version: 1, updatedAt: "2025-08-01T00:00:00.000Z", note: "First sample upload." },
           { version: 2, updatedAt: now, note: "Corrected the food web paragraph." },
@@ -157,6 +163,10 @@ export function createSeed(at: Date = new Date()): DB {
         version: 1,
         pageCount: 2,
         updatedAt: now,
+        pages: [
+          "Sample Lab Safety. Wear goggles whenever a lab bench is in use. Wash hands before and after a live specimen lab. Report spills to the teacher right away.",
+          "Equipment. Return tools to the tray and wipe the bench before leaving. This sheet is a sample for demonstration only.",
+        ],
         versions: [{ version: 1, updatedAt: now, note: "Sample safety sheet." }],
       },
       {
@@ -175,6 +185,9 @@ export function createSeed(at: Date = new Date()): DB {
         version: 1,
         pageCount: 1,
         updatedAt: "2024-06-01T00:00:00.000Z",
+        pages: [
+          "Attendance memo 2024 (sample). Three unexcused absences start a review. Parents are told by letter. This memo is superseded by the 2025 memo.",
+        ],
         versions: [{ version: 1, updatedAt: "2024-06-01T00:00:00.000Z", note: "Superseded sample." }],
       },
       {
@@ -193,6 +206,9 @@ export function createSeed(at: Date = new Date()): DB {
         version: 1,
         pageCount: 1,
         updatedAt: "2025-06-01T00:00:00.000Z",
+        pages: [
+          "Attendance memo 2025 (sample). Five unexcused absences start a review with the class adviser. The adviser contacts the family within one week. This memo replaces the 2024 memo.",
+        ],
         versions: [{ version: 1, updatedAt: "2025-06-01T00:00:00.000Z", note: "Current sample memo." }],
       },
       {
@@ -211,6 +227,9 @@ export function createSeed(at: Date = new Date()): DB {
         version: 1,
         pageCount: 1,
         updatedAt: now,
+        pages: [
+          "Lab hours memo A (sample). Lab hours end at 15:00. Teachers lock the lab after the last class.",
+        ],
         versions: [{ version: 1, updatedAt: now, note: "Says lab hours end at 15:00." }],
       },
       {
@@ -229,6 +248,9 @@ export function createSeed(at: Date = new Date()): DB {
         version: 1,
         pageCount: 1,
         updatedAt: now,
+        pages: [
+          "Lab hours memo B (sample). Lab hours end at 16:00. Teachers lock the lab after the last class.",
+        ],
         versions: [{ version: 1, updatedAt: now, note: "Says lab hours end at 16:00." }],
       },
       {
@@ -248,6 +270,9 @@ export function createSeed(at: Date = new Date()): DB {
         pageCount: 1,
         updatedAt: now,
         shareStatus: "pending",
+        pages: [
+          "My field notes (sample). Notes for the pond visit: bring boots, a notebook, and a hand lens.",
+        ],
         versions: [{ version: 1, updatedAt: now, note: "Private sample notes." }],
       },
     ],
@@ -273,6 +298,7 @@ export function createSeed(at: Date = new Date()): DB {
             source: "sample",
             content:
               "Grade 7 Ecosystems (sample) says a food web shows how energy moves through producers, consumers, and decomposers.⟦1⟧ Sample Lab Safety says students wash hands before and after a live specimen lab.⟦2⟧\n\n| Role | Example |\n| --- | --- |\n| Producer | Grass |\n| Decomposer | Fungi |",
+            followUps: ["What are the lab safety rules?", "When do lab hours end?"],
             citations: [
               {
                 id: "cite-eco",
@@ -367,6 +393,7 @@ export function createSeed(at: Date = new Date()): DB {
             source: "sample",
             content:
               "Attendance memo 2025 (sample) says five unexcused absences start a review with the class adviser.⟦1⟧ For history only: the older Attendance memo 2024 (sample) started a review at three absences. That memo is superseded and no longer applies.",
+            followUps: ["When do lab hours end?", "What are the lab safety rules?"],
             citations: [
               {
                 id: "cite-2025",
@@ -413,6 +440,7 @@ export function createSeed(at: Date = new Date()): DB {
             createdAt: now,
             source: "sample",
             content: "Sample Lab Safety says students wash hands before and after a live specimen lab.⟦1⟧",
+            followUps: ["What should Grade 7 study about ecosystems?", "What is the attendance policy?"],
             citations: [
               {
                 id: "cite-safety-rules",

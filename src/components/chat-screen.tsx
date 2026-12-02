@@ -1,14 +1,15 @@
 "use client";
 
-import { ArrowDown, Warning, X } from "@phosphor-icons/react";
+import { ArrowDown, Warning } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion, useReducedMotion } from "motion/react";
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { call } from "@/api/client";
 import { AnswerActions, QuestionBubble } from "@/components/chat/answer-actions";
 import { Composer } from "@/components/chat/composer";
 import { HomeExtras } from "@/components/chat/home-extras";
 import { ChatMarkdown } from "@/components/chat/markdown";
+import { SourceRail } from "@/components/chat/source-rail";
 import { LIVE_ASSISTANT_ID, LIVE_USER_ID, useAnswerStream, withLiveTurn } from "@/components/chat/use-answer-stream";
 import { FileCard } from "@/components/file-card";
 import { useToast } from "@/components/providers";
@@ -144,6 +145,10 @@ function ChatColumn({ threadId }: { threadId?: string }) {
     <ThreadBody
       messages={messages}
       onCite={openSource}
+      onAsk={(question) => {
+        follow();
+        void stream.send(question);
+      }}
       onTicket={() => ticket.mutate()}
       ticketDone={ticket.isSuccess || ticket.error?.message === TICKET_OPEN}
       ticketPending={ticket.isPending}
@@ -314,6 +319,7 @@ function ThreadSkeleton() {
 function ThreadBody({
   messages,
   onCite,
+  onAsk,
   onTicket,
   ticketDone,
   ticketPending,
@@ -329,6 +335,7 @@ function ThreadBody({
 }: {
   messages: ChatMessage[];
   onCite: (citation: Citation) => void;
+  onAsk: (question: string) => void;
   onTicket: () => void;
   ticketDone: boolean;
   ticketPending: boolean;
@@ -384,6 +391,7 @@ function ThreadBody({
               busy={busy}
               onAgain={() => onAgain(message)}
               onCite={onCite}
+              onAsk={onAsk}
               onTicket={onTicket}
               ticketDone={ticketDone}
               ticketPending={ticketPending}
@@ -403,6 +411,7 @@ function AssistantTurn({
   busy,
   onAgain,
   onCite,
+  onAsk,
   onTicket,
   ticketDone,
   ticketPending,
@@ -414,6 +423,7 @@ function AssistantTurn({
   busy: boolean;
   onAgain: () => void;
   onCite: (citation: Citation) => void;
+  onAsk: (question: string) => void;
   onTicket: () => void;
   ticketDone: boolean;
   ticketPending: boolean;
@@ -435,7 +445,9 @@ function AssistantTurn({
   const status = shown.status;
   const writing = status === "streaming";
   // A cut-off answer lists only the sources its words already reached.
-  const cards = writing ? [] : status === "done" ? citations : citations.filter((_citation, position) => shown.content.includes(`⟦${position + 1}⟧`));
+  const reached = writing ? [] : status === "done" ? citations : citations.filter((_citation, position) => shown.content.includes(`⟦${position + 1}⟧`));
+  // One card per cited document.
+  const cards = reached.filter((citation, position) => reached.findIndex((other) => other.docId === citation.docId) === position);
   const openCitation = (position: number) => {
     const citation = citations[position - 1];
     if (citation) onCite(citation);
@@ -466,16 +478,25 @@ function AssistantTurn({
           </p>
         ))}
       {cards.length ? (
-        <div className="mt-4 flex flex-wrap gap-3">
-          {cards.map((citation) => (
-            <button
-              key={citation.id}
-              className="w-[210px] max-w-full text-left"
-              type="button"
-              onClick={() => onCite(citation)}
-            >
-              <FileCard title={citation.title} detail={`Page ${citation.page}`} preview={citation.snippet} />
-            </button>
+        <div className="mt-4" role="group" aria-labelledby={`${message.id}-sources`}>
+          <p id={`${message.id}-sources`} className="mb-2 text-13 font-medium text-secondary">
+            Sources ({cards.length})
+          </p>
+          <div className="flex flex-wrap gap-3">
+            {cards.map((citation) => (
+              <button key={citation.id} className="w-[210px] max-w-full text-left" type="button" onClick={() => onCite(citation)}>
+                <FileCard title={citation.title} detail={`Page ${citation.page}`} preview={citation.snippet} />
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
+      {viewingLatest && status === "done" && shown.kind === "grounded" && message.followUps?.length ? (
+        <div className="mt-4 flex flex-wrap gap-2" role="group" aria-label="Follow-up questions">
+          {message.followUps.slice(0, 2).map((question) => (
+            <Button key={question} variant="secondary" size="sm" disabled={busy} onClick={() => onAsk(question)}>
+              {question}
+            </Button>
           ))}
         </div>
       ) : null}
@@ -512,81 +533,5 @@ function AssistantTurn({
         />
       ) : null}
     </article>
-  );
-}
-
-function SourceRail({ citation, onClose }: { citation: Citation; onClose: () => void }) {
-  const closeRef = useRef<HTMLButtonElement>(null);
-  const reduceMotion = useReducedMotion();
-  const overlay = useSyncExternalStore(
-    (onStoreChange) => {
-      const media = window.matchMedia("(max-width: 1023px)");
-      media.addEventListener("change", onStoreChange);
-      return () => media.removeEventListener("change", onStoreChange);
-    },
-    () => window.matchMedia("(max-width: 1023px)").matches,
-    () => false,
-  );
-
-  useEffect(() => {
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    closeRef.current?.focus();
-    return () => opener?.focus();
-  }, []);
-
-  useEffect(() => {
-    function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") onClose();
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
-  return (
-    <motion.aside
-      className="fixed inset-0 z-30 flex flex-col bg-panel shadow-popover lg:static lg:w-[440px] lg:shrink-0 lg:border-l lg:border-line lg:shadow-none"
-      data-mp-def="source-rail"
-      data-mp-id={`source-${citation.id}`}
-      role="dialog"
-      aria-modal={overlay || undefined}
-      aria-label="Source"
-      initial={reduceMotion ? false : { opacity: 0, x: 24 }}
-      animate={{ opacity: 1, x: 0 }}
-      transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
-      onKeyDown={(event: React.KeyboardEvent<HTMLElement>) => {
-        if (overlay && event.key === "Tab") {
-          event.preventDefault();
-          closeRef.current?.focus();
-        }
-      }}
-    >
-      <div className="flex h-[52px] shrink-0 items-center justify-between pl-5 pr-2">
-        <h2 className="text-15 font-medium">Sources</h2>
-        <button ref={closeRef} className="inline-flex size-9 items-center justify-center rounded-lg text-secondary hover:bg-soft hover:text-ink" type="button" aria-label="Close sources" onClick={onClose}>
-          <X size={18} />
-        </button>
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-6">
-        <p className="text-15 font-medium">{citation.title}</p>
-        <p className="mt-0.5 text-13 text-muted">Page {citation.page}</p>
-        {citation.note ? <p className="mt-3 text-14 leading-6 text-secondary">{citation.note}</p> : null}
-        <article className="relative mt-5 min-h-[480px] rounded-lg bg-white px-7 py-8 text-13 leading-6 text-[#26251e] shadow-[0_1px_2px_rgb(38_37_30/8%),0_8px_24px_-12px_rgb(38_37_30/25%)] ring-1 ring-black/5">
-          <p className="text-11 font-medium text-[#67665f]">Page {citation.page}</p>
-          <p className="mt-6 font-medium">{citation.title}</p>
-          <div className="mt-4 space-y-2" aria-hidden>
-            <div className="h-2 w-full rounded bg-black/[0.06]" />
-            <div className="h-2 w-11/12 rounded bg-black/[0.06]" />
-            <div className="h-2 w-4/5 rounded bg-black/[0.06]" />
-          </div>
-          <mark className="block rounded-sm border border-cite-ink/30 bg-cite px-2 py-2 text-cite-ink" style={{ marginTop: citation.highlightTop }}>
-            {citation.snippet}
-          </mark>
-          <div className="mt-4 space-y-2" aria-hidden>
-            <div className="h-2 w-full rounded bg-black/[0.06]" />
-            <div className="h-2 w-3/4 rounded bg-black/[0.06]" />
-          </div>
-        </article>
-      </div>
-    </motion.aside>
   );
 }

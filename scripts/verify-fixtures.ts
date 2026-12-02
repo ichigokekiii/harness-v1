@@ -50,6 +50,24 @@ for (const item of db.queue.filter((entry) => entry.documentId)) {
     process.exit(1);
   }
 }
+// P3.10: every document has one page text per page, and every seeded citation's snippet appears on the page it cites.
+for (const doc of db.documents) {
+  if (doc.pages?.length !== doc.pageCount) {
+    console.error(`${doc.id} has ${doc.pages?.length ?? 0} page texts for ${doc.pageCount} pages.`);
+    process.exit(1);
+  }
+}
+for (const thread of db.threads) {
+  for (const message of thread.messages) {
+    for (const citation of message.citations ?? []) {
+      const doc = db.documents.find((entry) => entry.id === citation.docId);
+      if (!doc?.pages?.[citation.page - 1]?.includes(citation.snippet)) {
+        console.error(`Citation ${citation.id} snippet is not on ${citation.docId} page ${citation.page}.`);
+        process.exit(1);
+      }
+    }
+  }
+}
 console.log("fixtures ok");
 
 // Phase 1: one sample dataset that every admin tile, badge and page reads (plan §5.2).

@@ -12,7 +12,7 @@ import type {
   Session,
   Shape,
 } from "@/lib/domain";
-import { publicAccount, roleWords } from "@/lib/domain";
+import { publicAccount, roleWords, type Citation } from "@/lib/domain";
 import { canBulkApprove, isWaiting, rejectReasons } from "@/lib/queue";
 import { adminCounts, buildAdminHome, homeRanges, type HomeRange } from "@/server/admin-home";
 import { matchLine } from "@/lib/chat-history";
@@ -525,6 +525,19 @@ export async function handle(method: string, parts: string[], request: Request) 
     const denied = deny(session, ["faculty"]);
     if (denied) return denied;
     if (!session) return fail("Sign in again.", 401);
+    if (method === "GET" && parts[1]) {
+      // One page the asker can see: its text, and which of the asker's own chats cite it.
+      const doc = visibleDocs(db, session).find((item) => item.id === parts[1]);
+      if (!doc) return fail("Document not found.", 404);
+      const cites = (citations: Citation[] | undefined) => citations?.some((citation) => citation.docId === doc.id) ?? false;
+      const citedBy = db.threads
+        .filter((thread) => thread.ownerId === session.userId && !thread.deletedAt && !thread.unlisted)
+        .filter((thread) => thread.messages.some((message) => cites(message.citations) || message.earlier?.some((version) => cites(version.citations))))
+        .map((thread) => ({ threadId: thread.id, title: thread.title }));
+      // A page made outside the sample seed has no stored text yet: one honest line per page.
+      const pages = doc.pages ?? Array.from({ length: doc.pageCount }, () => "No page text is stored for this sample document.");
+      return json({ document: doc, pages, citedBy });
+    }
     if (method === "GET") {
       const scope = new URL(request.url).searchParams.get("scope");
       const docs = visibleDocs(db, session).filter((doc) => (scope === "personal" ? doc.scope === "personal" : scope === "institution" ? doc.scope === "institution" : true));

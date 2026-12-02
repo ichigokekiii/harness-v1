@@ -1193,4 +1193,150 @@ test.describe("chat", () => {
       expect(doc?.shareStatus).toBeUndefined();
     });
   });
+
+  test.describe("Source rail", () => {
+    type RailRead = { document: { id: string; pageCount: number }; pages: string[]; citedBy: { threadId: string; title: string }[] };
+
+    test("hovering a marker shows its preview fast", async ({ page }) => {
+      await login(page, "faculty");
+      await page.goto("/chat/thread-ecosystems");
+      const marker = page.getByRole("button", { name: /^Source 1, / });
+      await expect(marker).toBeVisible();
+      await page.waitForLoadState("networkidle");
+      await marker.evaluate((element) => {
+        const stamps = window as unknown as { __enter?: number; __shown?: number };
+        element.addEventListener(
+          "pointerenter",
+          () => {
+            stamps.__enter = performance.now();
+            const watch = new MutationObserver(() => {
+              if (document.querySelector('[role="tooltip"]')?.checkVisibility()) {
+                stamps.__shown = performance.now();
+                watch.disconnect();
+              }
+            });
+            watch.observe(document.body, { childList: true, subtree: true, attributes: true });
+          },
+          { once: true },
+        );
+      });
+      const requests: string[] = [];
+      page.on("request", (request) => requests.push(request.url()));
+      await marker.hover();
+      const tip = page.getByRole("tooltip");
+      await expect(tip).toBeVisible();
+      const waited = await page.evaluate(() => {
+        const stamps = window as unknown as { __enter?: number; __shown?: number };
+        return (stamps.__shown ?? Number.NaN) - (stamps.__enter ?? Number.NaN);
+      });
+      expect(waited).toBeLessThan(150);
+      await expect(tip).toContainText("Grade 7 Ecosystems (sample)");
+      await expect(tip).toContainText("Page 2");
+      await expect(tip).toContainText("A food web shows how energy moves through producers, consumers, and decomposers.");
+      await page.waitForTimeout(200);
+      expect(requests).toEqual([]);
+      // Esc dismisses it, and leaving the marker would too.
+      await page.keyboard.press("Escape");
+      await expect(tip).toHaveCount(0);
+      await page.mouse.move(0, 0);
+      await marker.focus();
+      await expect(page.getByRole("tooltip")).toBeVisible();
+    });
+
+    test("previous and next page work", async ({ page }) => {
+      await login(page, "faculty");
+      await page.goto("/chat/thread-ecosystems");
+      await page.getByRole("button", { name: /^Source 1, / }).click();
+      const rail = page.getByRole("dialog", { name: "Source" });
+      await expect(rail.getByRole("heading", { name: "Sources" })).toBeVisible();
+      await expect(rail.getByText("Page 2 of 4")).toBeVisible();
+      // The cited page shades the passage, and the box and the note are there.
+      await expect(rail.locator("mark")).toHaveText("A food web shows how energy moves through producers, consumers, and decomposers.");
+      await expect(rail.getByText("Matched passage")).toBeVisible();
+      await expect(rail.getByText("Answers stay inside approved documents")).toBeVisible();
+      await rail.getByRole("button", { name: "Next page" }).click();
+      await expect(rail.getByText("Page 3 of 4")).toBeVisible();
+      await expect(rail).toContainText("Changes in an ecosystem.");
+      await expect(rail.locator("mark")).toHaveCount(0);
+      await rail.getByRole("button", { name: "Next page" }).click();
+      await expect(rail.getByText("Page 4 of 4")).toBeVisible();
+      await expect(rail.getByRole("button", { name: "Next page" })).toBeDisabled();
+      for (const page_ of [3, 2, 1]) {
+        await rail.getByRole("button", { name: "Previous page" }).click();
+        await expect(rail.getByText(`Page ${page_} of 4`)).toBeVisible();
+      }
+      await expect(rail.getByRole("button", { name: "Previous page" })).toBeDisabled();
+    });
+
+    test("Open document points at the document view", async ({ page }) => {
+      await login(page, "faculty");
+      await page.goto("/chat/thread-ecosystems");
+      await page.getByRole("button", { name: /^Source 2, / }).click();
+      // The document view itself arrives with the library rebuild (P3.11), so only the target is asserted here.
+      await expect(page.getByRole("link", { name: "Open document" })).toHaveAttribute("href", "/library/doc-safety");
+    });
+
+    test("Tab reaches each marker and Enter opens the rail", async ({ page }) => {
+      await login(page, "faculty");
+      await page.goto("/chat/thread-ecosystems");
+      await expect(page.getByRole("button", { name: /^Source 1, / })).toBeVisible();
+      await page.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined));
+      const focusedName = () => page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? "");
+      let name = "";
+      for (let step = 0; step < 120 && !name.startsWith("Source 1, "); step += 1) {
+        await page.keyboard.press("Tab");
+        name = await focusedName();
+      }
+      expect(name).toBe("Source 1, Grade 7 Ecosystems (sample), page 2");
+      // Focus shows the preview too.
+      await expect(page.getByRole("tooltip")).toContainText("Grade 7 Ecosystems (sample)");
+      await page.keyboard.press("Tab");
+      expect(await focusedName()).toBe("Source 2, Sample Lab Safety, page 1");
+      await page.keyboard.press("Enter");
+      await expect(page.getByRole("heading", { name: "Sources" })).toBeVisible();
+      await expect(page.getByText("Page 1 of 2")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Close sources" })).toBeFocused();
+    });
+
+    test("Sources (n) lists each cited document and a follow-up sends a question", async ({ page }) => {
+      await login(page, "faculty");
+      await page.goto("/chat/thread-ecosystems");
+      const row = page.getByRole("group", { name: "Sources (2)" });
+      await expect(row).toBeVisible();
+      await expect(row).toContainText("Grade 7 Ecosystems (sample)");
+      await expect(row).toContainText("Sample Lab Safety");
+      const followUps = page.getByRole("group", { name: "Follow-up questions" });
+      await expect(followUps.getByRole("button")).toHaveCount(2);
+      await followUps.getByRole("button", { name: "What are the lab safety rules?" }).click();
+      // The question joins this chat as a sent question (the first answer's button is the other match).
+      await expect(page.getByText("What are the lab safety rules?", { exact: true })).toHaveCount(2);
+      // The answer streams into the same chat and lists its own source.
+      await expect(page.getByRole("group", { name: "Sources (1)" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Stop" })).toHaveCount(0);
+      expect(page.url()).toContain("/chat/thread-ecosystems");
+    });
+
+    test("GET library/:id returns the pages and only the asker's own chats", async ({ page }) => {
+      await login(page, "faculty");
+      const list = await api<{ documents: { id: string; pageCount: number }[] }>(page, "GET", "library");
+      expect(list.data.documents.length).toBeGreaterThan(0);
+      for (const doc of list.data.documents) {
+        const read = await api<RailRead>(page, "GET", `library/${doc.id}`);
+        expect(read.status).toBe(200);
+        expect(read.data.pages.length).toBe(doc.pageCount);
+        expect(read.data.document.id).toBe(doc.id);
+      }
+      const eco = await api<RailRead>(page, "GET", "library/doc-ecosystems");
+      expect(eco.data.citedBy).toEqual([{ threadId: "thread-ecosystems", title: "Grade 7 ecosystems" }]);
+      expect(eco.data.pages[1]).toContain("A food web shows how energy moves through producers, consumers, and decomposers.");
+      // Another school's page and another teacher's private page are not found.
+      expect((await api(page, "GET", "library/doc-north-attendance")).status).toBe(404);
+      expect((await api(page, "GET", "library/doc-nope")).status).toBe(404);
+      await login(page, "mira");
+      expect((await api(page, "GET", "library/doc-notes")).status).toBe(404);
+      const theirs = await api<RailRead>(page, "GET", "library/doc-ecosystems");
+      expect(theirs.status).toBe(200);
+      expect(theirs.data.citedBy).toEqual([]);
+    });
+  });
 });

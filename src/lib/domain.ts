@@ -138,6 +138,8 @@ export type LibraryDocument = {
   approvedAt?: string;
   /** The document that replaced this one, when status is "superseded" by a newer version. */
   supersededBy?: string;
+  /** Sample text of each page, in order. One entry per page of `pageCount`. */
+  pages?: string[];
   versions: { version: number; updatedAt: string; note: string }[];
 };
 

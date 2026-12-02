@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, type ComponentProps } from "react";
+import { createContext, useContext, useEffect, useId, useRef, useState, type ComponentProps } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Citation } from "@/lib/domain";
@@ -16,6 +16,72 @@ function bare<P extends { node?: unknown }>(props: P): Omit<P, "node"> {
 type CitationContext = { citations: Citation[]; onOpen: (index: number) => void };
 const CitationsContext = createContext<CitationContext>({ citations: [], onOpen: () => undefined });
 
+/**
+ * The numbered marker. Hover or keyboard focus shows a preview of the source (title, page, a two-line quote) from the
+ * citation itself, so there is no request. It uses the native popover like the kit's RowMenu, so no overflow clips it.
+ * Esc or leaving closes it, and a click opens the rail instead.
+ */
+function CitationMarker({ cite, citation, onOpen }: { cite: number; citation: Citation; onOpen: (index: number) => void }) {
+  const [open, setOpen] = useState(false);
+  const tipId = useId();
+  const anchor = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
+
+  function place(tip: HTMLElement | null) {
+    const marker = anchor.current;
+    if (!tip || !marker) return;
+    if (!tip.matches(":popover-open")) tip.showPopover();
+    const box = marker.getBoundingClientRect();
+    tip.style.left = `${Math.max(8, Math.min(box.left, window.innerWidth - tip.offsetWidth - 8))}px`;
+    const below = box.bottom + 6;
+    tip.style.top = below + tip.offsetHeight > window.innerHeight - 8 ? `${Math.max(8, box.top - tip.offsetHeight - 6)}px` : `${below}px`;
+  }
+
+  return (
+    <>
+      <button
+        ref={anchor}
+        className="relative mx-0.5 inline-flex h-[20px] min-w-[20px] -translate-y-px items-center justify-center rounded-full bg-primary px-1.5 align-middle text-11 font-semibold text-primary-ink after:absolute after:-inset-3 hover:bg-primary-hover"
+        type="button"
+        aria-label={`Source ${cite}, ${citation.title}, page ${citation.page}`}
+        aria-describedby={open ? tipId : undefined}
+        onClick={() => {
+          setOpen(false);
+          onOpen(cite);
+        }}
+        onPointerEnter={() => setOpen(true)}
+        onPointerLeave={() => setOpen(false)}
+        // Focus from a click or a tap shows nothing (the click opens the rail); keyboard focus shows the preview.
+        onFocus={(event) => setOpen(event.currentTarget.matches(":focus-visible"))}
+        onBlur={() => setOpen(false)}
+      >
+        {cite}
+      </button>
+      {open ? (
+        <span
+          ref={place}
+          id={tipId}
+          role="tooltip"
+          popover="manual"
+          className="fixed m-0 block w-64 max-w-[calc(100vw-16px)] rounded-xl bg-elevated p-3 text-left text-ink shadow-popover"
+        >
+          <span className="block text-13 font-medium">{citation.title}</span>
+          <span className="block text-12 text-muted">Page {citation.page}</span>
+          <span className="mt-1.5 line-clamp-2 block text-13 leading-5 text-secondary">{citation.snippet}</span>
+        </span>
+      ) : null}
+    </>
+  );
+}
+
 /** The sentence a marker supports, plus its numbered button. Reads the citations from context so this component keeps one identity across renders (a new one would remount the buttons and lose focus). */
 function CitedSentence(props: ComponentProps<"mark"> & { node?: unknown; "data-cite"?: string | number }) {
   const { citations, onOpen } = useContext(CitationsContext);
@@ -25,16 +91,7 @@ function CitedSentence(props: ComponentProps<"mark"> & { node?: unknown; "data-c
   return (
     <>
       {children ? <mark className="rounded-sm bg-cite px-0.5 text-cite-ink">{children}</mark> : null}
-      {citation ? (
-        <button
-          className="relative mx-0.5 inline-flex h-[20px] min-w-[20px] -translate-y-px items-center justify-center rounded-full bg-primary px-1.5 align-middle text-11 font-semibold text-primary-ink after:absolute after:-inset-3 hover:bg-primary-hover"
-          type="button"
-          aria-label={`Source ${cite}, ${citation.title}, page ${citation.page}`}
-          onClick={() => onOpen(cite)}
-        >
-          {cite}
-        </button>
-      ) : null}
+      {citation ? <CitationMarker cite={cite} citation={citation} onOpen={onOpen} /> : null}
     </>
   );
 }
