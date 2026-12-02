@@ -6,6 +6,9 @@ export async function reset(page: Page) {
 }
 
 export async function login(page: Page, username: string) {
+  // Leave the app first: a pending request on the old page gets a 401 once the cookie is gone, and the app
+  // redirects to /login while this goto is running.
+  await page.goto("about:blank");
   await page.context().clearCookies();
   await page.goto("/login");
   await page.getByLabel("Username").fill(username);
