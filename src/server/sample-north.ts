@@ -133,8 +133,7 @@ export function northSchool(now: number): {
           kind: "grounded",
           createdAt: at,
           source: "sample",
-          content: "North Demo Attendance Policy (sample) says a student with four unexcused absences meets the class adviser.",
-          segments: [{ text: "North Demo Attendance Policy (sample) says a student with four unexcused absences meets the class adviser.", cite: 1 }],
+          content: "North Demo Attendance Policy (sample) says a student with four unexcused absences meets the class adviser.⟦1⟧",
           citations: [
             {
               id: "cite-north-attendance",

@@ -61,7 +61,7 @@ const attempts: EvalAttempt[] = tasks.map((task) => ({
 }));
 
 /** Bump when the seed changes so a stale local store resets on load. */
-export const SEED_VERSION = 5;
+export const SEED_VERSION = 6;
 
 /** `at` is the moment the sample store is made; admin queue ages and usage weeks count back from it. */
 export function createSeed(at: Date = new Date()): DB {
@@ -271,17 +271,7 @@ export function createSeed(at: Date = new Date()): DB {
             createdAt: now,
             source: "sample",
             content:
-              "Grade 7 Ecosystems (sample) says a food web shows how energy moves through producers, consumers, and decomposers. Sample Lab Safety says students wash hands before and after a live specimen lab.",
-            segments: [
-              {
-                text: "Grade 7 Ecosystems (sample) says a food web shows how energy moves through producers, consumers, and decomposers.",
-                cite: 1,
-              },
-              {
-                text: " Sample Lab Safety says students wash hands before and after a live specimen lab.",
-                cite: 2,
-              },
-            ],
+              "Grade 7 Ecosystems (sample) says a food web shows how energy moves through producers, consumers, and decomposers.⟦1⟧ Sample Lab Safety says students wash hands before and after a live specimen lab.⟦2⟧\n\n| Role | Example |\n| --- | --- |\n| Producer | Grass |\n| Decomposer | Fungi |",
             citations: [
               {
                 id: "cite-eco",
@@ -327,12 +317,7 @@ export function createSeed(at: Date = new Date()): DB {
             createdAt: now,
             source: "sample",
             content:
-              "Lab hours memo A (sample) says lab hours end at 15:00. Lab hours memo B (sample) says lab hours end at 16:00. The two sources disagree. Confirm the current memo before posting a schedule.",
-            segments: [
-              { text: "Lab hours memo A (sample) says lab hours end at 15:00.", cite: 1 },
-              { text: " Lab hours memo B (sample) says lab hours end at 16:00.", cite: 2 },
-              { text: " The two sources disagree. Confirm the current memo before posting a schedule." },
-            ],
+              "Lab hours memo A (sample) says lab hours end at 15:00.⟦1⟧ Lab hours memo B (sample) says lab hours end at 16:00.⟦2⟧ The two sources disagree. Confirm the current memo before posting a schedule.",
             citations: [
               {
                 id: "cite-hours-a",
@@ -380,16 +365,7 @@ export function createSeed(at: Date = new Date()): DB {
             createdAt: now,
             source: "sample",
             content:
-              "Attendance memo 2025 (sample) says five unexcused absences start a review with the class adviser. For history only: the older Attendance memo 2024 (sample) started a review at three absences. That memo is superseded and no longer applies.",
-            segments: [
-              {
-                text: "Attendance memo 2025 (sample) says five unexcused absences start a review with the class adviser.",
-                cite: 1,
-              },
-              {
-                text: " For history only: the older Attendance memo 2024 (sample) started a review at three absences. That memo is superseded and no longer applies.",
-              },
-            ],
+              "Attendance memo 2025 (sample) says five unexcused absences start a review with the class adviser.⟦1⟧ For history only: the older Attendance memo 2024 (sample) started a review at three absences. That memo is superseded and no longer applies.",
             citations: [
               {
                 id: "cite-2025",
@@ -411,6 +387,49 @@ export function createSeed(at: Date = new Date()): DB {
                 highlightHeight: 16,
                 status: "superseded",
                 note: "History only. Attendance memo 2024 (sample) is superseded by Attendance memo 2025 (sample).",
+              },
+            ],
+          },
+        ],
+      },
+      {
+        // Fixture for the markdown safety specs. Reachable by link, left out of the chat list.
+        id: "thread-markdown-test",
+        title: "Markdown test (sample)",
+        ownerId: "user-faculty",
+        institutionId: "inst-sample",
+        updatedAt: now,
+        unlisted: true,
+        messages: [
+          { id: "msg-md-user", role: "user", content: "Show the markdown test.", createdAt: now },
+          {
+            id: "msg-md-assistant",
+            role: "assistant",
+            kind: "grounded",
+            createdAt: now,
+            source: "sample",
+            content:
+              "Here is the answer. <script>window.__x=1</script>\n\n<img src=x onerror=\"window.__x=1\">\n\n[click](javascript:window.__x=1)\n\nThis marker has no source.⟦9⟧",
+            citations: [
+              {
+                id: "cite-md-eco",
+                docId: "doc-ecosystems",
+                title: "Grade 7 Ecosystems (sample)",
+                page: 2,
+                snippet: "A food web shows how energy moves through producers, consumers, and decomposers.",
+                highlightTop: 28,
+                highlightHeight: 18,
+                status: "current",
+              },
+              {
+                id: "cite-md-safety",
+                docId: "doc-safety",
+                title: "Sample Lab Safety",
+                page: 1,
+                snippet: "Wash hands before and after a live specimen lab.",
+                highlightTop: 46,
+                highlightHeight: 14,
+                status: "current",
               },
             ],
           },

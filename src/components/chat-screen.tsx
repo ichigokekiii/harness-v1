@@ -6,12 +6,14 @@ import { motion, useReducedMotion } from "motion/react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { call } from "@/api/client";
+import { ChatMarkdown } from "@/components/chat/markdown";
 import { FileCard } from "@/components/file-card";
 import { useToast } from "@/components/providers";
 import { Shell } from "@/components/shell";
 import { LOCAL_MODEL } from "@/lib/model";
 import type { ChatMessage, Health, Thread } from "@/lib/domain";
 import { cn } from "@/lib/cn";
+import { stripMarkers } from "@/lib/markdown-citations";
 
 type ThreadResponse = { thread: Thread; health: Health };
 type Citation = NonNullable<ChatMessage["citations"]>[number];
@@ -377,6 +379,10 @@ function AssistantTurn({
 }) {
   const [copied, setCopied] = useState(false);
   const citations = message.citations ?? [];
+  const openCitation = (index: number) => {
+    const citation = citations[index - 1];
+    if (citation) onCite(citation);
+  };
   const flag =
     message.kind === "conflict" ? "Sources disagree" : message.kind === "superseded" ? "This passage is superseded" : null;
 
@@ -388,28 +394,7 @@ function AssistantTurn({
           {flag}
         </p>
       ) : null}
-      <p className="text-16 leading-7">
-        {message.segments?.length
-          ? message.segments.map((segment, index) => {
-              const citation = segment.cite ? citations[segment.cite - 1] : undefined;
-              return (
-                <span key={`${message.id}-${index}`}>
-                  {segment.cite ? <mark className="rounded-sm bg-cite px-0.5 text-cite-ink">{segment.text}</mark> : segment.text}
-                  {segment.cite && citation ? (
-                    <button
-                      className="relative mx-0.5 inline-flex h-[20px] min-w-[20px] -translate-y-px items-center justify-center rounded-full bg-primary px-1.5 align-middle text-11 font-semibold text-primary-ink after:absolute after:-inset-3 hover:bg-primary-hover"
-                      type="button"
-                      aria-label={`Source ${segment.cite}, ${citation.title}, page ${citation.page}`}
-                      onClick={() => onCite(citation)}
-                    >
-                      {segment.cite}
-                    </button>
-                  ) : null}
-                </span>
-              );
-            })
-          : message.content}
-      </p>
+      <ChatMarkdown content={message.content} citations={citations} onOpen={openCitation} />
       {citations
         .filter((citation) => citation.status === "superseded" && citation.note)
         .map((citation) => (
@@ -438,7 +423,7 @@ function AssistantTurn({
           aria-label={copied ? "Copied" : "Copy answer"}
           title={copied ? "Copied" : "Copy"}
           onClick={() => {
-            void navigator.clipboard?.writeText(message.content);
+            void navigator.clipboard?.writeText(stripMarkers(message.content));
             setCopied(true);
             window.setTimeout(() => setCopied(false), 1400);
           }}

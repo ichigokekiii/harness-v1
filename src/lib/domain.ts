@@ -67,11 +67,18 @@ export type Citation = {
 
 export type AnswerKind = "grounded" | "decline" | "search" | "conflict" | "superseded";
 
-export type Segment = {
-  text: string;
-  cite?: number;
+export type MessageStatus = "streaming" | "done" | "stopped" | "error";
+
+/** An earlier body of the same answer, kept when the teacher regenerates it. */
+export type AnswerVersion = {
+  content: string;
+  kind: AnswerKind;
+  citations: Citation[];
+  status: MessageStatus;
+  createdAt: string;
 };
 
+/** `content` is markdown. A citation is `⟦n⟧` (1-based into `citations`) placed after the sentence it supports. */
 export type ChatMessage = {
   id: string;
   role: "user" | "assistant";
@@ -79,8 +86,13 @@ export type ChatMessage = {
   createdAt: string;
   kind?: AnswerKind;
   citations?: Citation[];
-  segments?: Segment[];
   source?: "sample" | "live";
+  /** Absent means "done". */
+  status?: MessageStatus;
+  feedback?: "up" | "down";
+  reason?: FeedbackReason;
+  earlier?: AnswerVersion[];
+  followUps?: string[];
 };
 
 export type Thread = {
@@ -90,6 +102,8 @@ export type Thread = {
   institutionId: string;
   updatedAt: string;
   messages: ChatMessage[];
+  /** Fixture threads reachable by link but left out of the chat list and the command palette. */
+  unlisted?: boolean;
 };
 
 export type DocScope = "institution" | "personal";

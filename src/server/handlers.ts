@@ -17,6 +17,7 @@ import type {
 import { publicAccount, roleWords } from "@/lib/domain";
 import { canBulkApprove, isWaiting, rejectReasons } from "@/lib/queue";
 import { adminCounts, buildAdminHome, homeRanges, type HomeRange } from "@/server/admin-home";
+import { renumberMarkers, stripMarkers } from "@/lib/markdown-citations";
 import { readSessionToken, tokenFromCookieHeader } from "@/lib/session";
 import { buildSchoolRows, buildSuperOverview } from "@/server/super-overview";
 import { healthNow, healthView, recordCheck, refreshSimulated } from "@/server/health";
@@ -138,7 +139,7 @@ function routeQuestion(text: string, institutionId: string) {
 }
 
 function searchCopy(message: ChatMessage): ChatMessage {
-  const snippets = (message.citations ?? []).map((citation, index) => `[${index + 1}] ${citation.snippet}`).join(" ");
+  const snippets = (message.citations ?? []).map((citation, index) => `${citation.snippet}⟦${index + 1}⟧`).join("\n\n");
   return {
     ...message,
     id: nid("msg"),
@@ -397,8 +398,8 @@ export async function handle(method: string, parts: string[], request: Request) 
     if (method === "GET" && parts.length === 1) {
       return json({
         threads: db.threads
-          .filter((thread) => thread.ownerId === session.userId)
-          .map(({ messages, ...thread }) => ({ ...thread, preview: messages.at(-1)?.content ?? "" })),
+          .filter((thread) => thread.ownerId === session.userId && !thread.unlisted)
+          .map(({ messages, ...thread }) => ({ ...thread, preview: stripMarkers(messages.at(-1)?.content ?? "") })),
       });
     }
     if (method === "GET" && parts[1]) {
@@ -424,7 +425,8 @@ export async function handle(method: string, parts: string[], request: Request) 
           // Someone else's sample thread: the asker gets a copy of their own, with only the sources they can see.
           const visible = new Set(visibleDocs(next, session).map((doc) => doc.id));
           const original = known.messages.find((message) => message.role === "assistant");
-          const kept = (original?.citations ?? []).filter((citation) => visible.has(citation.docId));
+          const keep = (original?.citations ?? []).map((citation) => visible.has(citation.docId));
+          const kept = (original?.citations ?? []).filter((_citation, index) => keep[index]);
           const stamp = new Date().toISOString();
           const copy: Thread = {
             id: nid("thread"),
@@ -435,7 +437,7 @@ export async function handle(method: string, parts: string[], request: Request) 
             messages: [
               { id: nid("msg"), role: "user", content: known.messages.find((message) => message.role === "user")?.content ?? text, createdAt: stamp },
               kept.length > 0 && original
-                ? { ...original, id: nid("msg"), createdAt: stamp, citations: kept }
+                ? { ...original, id: nid("msg"), createdAt: stamp, content: renumberMarkers(original.content, keep), citations: kept }
                 : {
                     id: nid("msg"),
                     role: "assistant",
@@ -810,7 +812,8 @@ export async function handle(method: string, parts: string[], request: Request) 
             message.kind = "decline";
             message.content = "This answer was removed because its source was deleted.";
             message.citations = [];
-            message.segments = undefined;
+            message.earlier = undefined;
+            message.followUps = undefined;
           }
         }
         addAudit(next, { actor: session.name, action: "document_deleted", detail: `Deleted ${target.title} permanently, with its search entries and cached answers.`, institutionId });
