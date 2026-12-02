@@ -146,6 +146,16 @@ test.describe("PR 6: second school", () => {
     expect(read.data.thread.messages.at(-1)?.citations?.map((c) => c.docId)).toContain("doc-ecosystems");
   });
 
+  test("asking the same known question twice reuses her own thread", async ({ page }) => {
+    await login(page, "mira");
+    const text = "What should Grade 7 study about ecosystems?";
+    const first = await api<{ threadId: string }>(page, "POST", "threads/ask", { text });
+    const second = await api<{ threadId: string }>(page, "POST", "threads/ask", { text });
+    expect(second.data.threadId).toBe(first.data.threadId);
+    const list = await api<{ threads: { title: string }[] }>(page, "GET", "threads");
+    expect(list.data.threads.filter((thread) => thread.title === "Grade 7 ecosystems")).toHaveLength(1);
+  });
+
   test("a faculty member cannot file a ticket on someone else's thread or document", async ({ page }) => {
     await login(page, "mira");
     expect((await api(page, "POST", "threads/thread-ecosystems/ticket", {})).status).toBe(404);

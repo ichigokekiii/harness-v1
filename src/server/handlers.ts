@@ -415,7 +415,11 @@ export async function handle(method: string, parts: string[], request: Request) 
       let reply: ChatMessage | undefined;
       updateDb((next) => {
         let known = knownId ? next.threads.find((thread) => thread.id === knownId && thread.institutionId === school) : undefined;
-        if (known && known.ownerId !== session.userId) {
+        const mine = known && known.ownerId !== session.userId ? next.threads.find((thread) => thread.ownerId === session.userId && thread.title === known?.title && thread.institutionId === school) : undefined;
+        if (mine) {
+          threadId = mine.id;
+          known = mine;
+        } else if (known && known.ownerId !== session.userId) {
           // Someone else's sample thread: the asker gets a copy of their own, with only the sources they can see.
           const visible = new Set(visibleDocs(next, session).map((doc) => doc.id));
           const original = known.messages.find((message) => message.role === "assistant");
