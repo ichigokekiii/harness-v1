@@ -40,7 +40,8 @@ export type Account = {
   email: string;
   role: Role;
   department: string;
-  institutionId: string;
+  /** null only for a sign-up no school has claimed yet, and for the super admin. */
+  institutionId: string | null;
   status: "active" | "disabled" | "pending" | "declined";
   /** When a pending sign-up asked to join. */
   requestedAt?: string;
@@ -194,6 +195,7 @@ export type AuditAction =
   | "disable"
   | "approve_account"
   | "decline_account"
+  | "move_account"
   | "retire"
   | "dismiss"
   | "close"
@@ -216,7 +218,8 @@ export type AuditEvent = {
   actor: string;
   action: AuditAction;
   detail: string;
-  institutionId: string;
+  /** null for platform rows, such as a sign-up no school has claimed. */
+  institutionId: string | null;
   /** Who did it, on question and source rows, so "active teachers" can count people. */
   actorId?: string;
   meta?: AuditMeta;

@@ -19,6 +19,7 @@ import { publicAccount, roleWords } from "@/lib/domain";
 import { canBulkApprove, isWaiting, rejectReasons } from "@/lib/queue";
 import { adminCounts, buildAdminHome, homeRanges, type HomeRange } from "@/server/admin-home";
 import { readSessionToken, tokenFromCookieHeader } from "@/lib/session";
+import { decideSignup, schoolForEmail, unassignedCount } from "@/server/signups";
 import { addAudit, loadDb, resetDb, updateDb } from "@/server/db";
 
 const loginSchema = z.object({
@@ -267,7 +268,7 @@ export async function registerLocal(input: unknown) {
       email,
       role: "faculty",
       department: "General",
-      institutionId: next.institutions[0]?.id ?? "inst-sample",
+      institutionId: schoolForEmail(next, email),
       status: "pending",
       requestedAt: new Date().toISOString(),
     };
@@ -279,7 +280,7 @@ export async function registerLocal(input: unknown) {
       institutionId: account.institutionId,
     });
   });
-  return { ok: true as const };
+  return { ok: true as const, matched: schoolForEmail(db, email) !== null };
 }
 
 export async function loginFastApi(email: string, password: string) {
@@ -905,23 +906,20 @@ export async function handle(method: string, parts: string[], request: Request) 
         .object({ role: z.enum(["faculty", "institution_admin"]).optional(), reason: z.string().max(300).optional() })
         .safeParse(await request.json().catch(() => ({})));
       if (!body.success) return fail("Check the decision.", 400);
-      const institutionId = userOf(db, session)?.institutionId ?? "";
-      const person = db.users.find((item) => item.id === parts[1] && item.institutionId === institutionId && item.role !== "super_admin");
+      const person = db.users.find((item) => item.id === parts[1] && item.institutionId === school && item.role !== "super_admin");
       if (!person) return fail("Person not found.", 404);
-      if (person.status !== "pending") return fail("That sign-up was already decided.", 409);
+      let outcome: ReturnType<typeof decideSignup> | undefined;
       updateDb((next) => {
-        const account = next.users.find((item) => item.id === person.id);
-        if (!account) return;
-        if (parts[2] === "approve") {
-          account.status = "active";
-          account.role = body.data.role ?? account.role;
-          addAudit(next, { actor: session.name, action: "approve_account", detail: `Approved ${account.name} as ${roleWords(account.role)}.`, institutionId });
-        } else {
-          account.status = "declined";
-          const reason = body.data.reason?.trim();
-          addAudit(next, { actor: session.name, action: "decline_account", detail: `Declined ${account.name}'s sign-up${reason ? `: ${reason}` : "."}`, institutionId });
-        }
+        outcome = decideSignup(
+          next,
+          session.name,
+          person.id,
+          parts[2] === "approve"
+            ? { kind: "approve", role: body.data.role ?? (person.role === "institution_admin" ? "institution_admin" : "faculty"), institutionId: school ?? "" }
+            : { kind: "decline", reason: body.data.reason },
+        );
       });
+      if (outcome && "error" in outcome) return fail(outcome.error, outcome.status);
       return json({ ok: true });
     }
     if (method === "POST" && parts[2] === "status") {
@@ -1041,9 +1039,10 @@ export async function handle(method: string, parts: string[], request: Request) 
   }
 
   if (method === "GET" && parts[0] === "counts") {
-    const denied = deny(session, ["institution_admin"]);
+    const denied = deny(session, ["institution_admin", "super_admin"]);
     if (denied) return denied;
     if (!session) return fail("Sign in again.", 401);
+    if (session.role === "super_admin") return json({ accounts: unassignedCount(db) });
     return json(adminCounts(db, userOf(db, session)?.institutionId ?? ""));
   }
 
@@ -1264,25 +1263,35 @@ export async function handle(method: string, parts: string[], request: Request) 
     if (denied) return denied;
     if (!session) return fail("Sign in again.", 401);
     if (method === "GET") {
-      return json({ accounts: db.users.filter((user) => user.status === "pending").map(publicAccount) });
-    }
-    if (method === "POST" && parts[2] === "approve") {
-      let missing = false;
-      updateDb((next) => {
-        const person = next.users.find((item) => item.id === parts[1] && item.status === "pending");
-        if (!person) {
-          missing = true;
-          return;
-        }
-        person.status = "active";
-        addAudit(next, {
-          actor: session.name,
-          action: "approve_account",
-          detail: `Approved ${person.name}.`,
-          institutionId: person.institutionId,
-        });
+      return json({
+        accounts: db.users.filter((user) => user.status === "pending" && user.role !== "super_admin").map(publicAccount),
+        schools: db.institutions.map(({ id, name }) => ({ id, name })),
       });
-      if (missing) return fail("That account is not waiting.", 404);
+    }
+    if (method === "POST" && (parts[2] === "approve" || parts[2] === "decline" || parts[2] === "move")) {
+      // D8: the super admin can decide any school's sign-up, and is the only one who can see a sign-up with no school.
+      const body = z
+        .object({
+          institutionId: z.string().optional(),
+          role: z.enum(["faculty", "institution_admin"]).optional(),
+          reason: z.string().max(300).optional(),
+        })
+        .safeParse(await request.json().catch(() => ({})));
+      if (!body.success) return fail("Check the decision.", 400);
+      let outcome: ReturnType<typeof decideSignup> | undefined;
+      updateDb((next) => {
+        const person = next.users.find((item) => item.id === parts[1]);
+        const role = body.data.role ?? (person?.role === "institution_admin" ? "institution_admin" : "faculty");
+        outcome = decideSignup(
+          next,
+          session.name,
+          parts[1],
+          parts[2] === "decline"
+            ? { kind: "decline", reason: body.data.reason }
+            : { kind: parts[2] as "approve" | "move", role, institutionId: body.data.institutionId ?? "" },
+        );
+      });
+      if (outcome && "error" in outcome) return fail(outcome.error, outcome.status);
       return json({ ok: true });
     }
   }

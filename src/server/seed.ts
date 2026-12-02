@@ -109,7 +109,7 @@ export function createSeed(at: Date = new Date()): DB {
         email: "operator@sampleacademy.test",
         role: "super_admin",
         department: "Platform",
-        institutionId: "inst-sample",
+        institutionId: null,
         status: "active",
       },
     ],
@@ -474,6 +474,11 @@ export function createSeed(at: Date = new Date()): DB {
   db.users.push(...people);
   db.documents.push(...north.documents);
   db.threads.push(...north.threads);
+  // A sign-up no school has claimed yet: only the super admin sees it (D8).
+  const kaiAt = new Date(clock - 50 * 3_600_000).toISOString();
+  db.users.push({ id: "user-kai", username: "kai", password: "123456", name: "Kai Sample", email: "kai@example.test", role: "faculty", department: "General", institutionId: null, status: "pending", requestedAt: kaiAt });
+  db.audit.unshift({ id: "audit-kai-register", at: kaiAt, actor: "Kai Sample", action: "register", detail: "Kai Sample asked to join.", institutionId: null });
+  db.audit.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   const registrar = db.users.find((user) => user.id === "user-admin");
   if (registrar) registrar.lastSignInAt = new Date(clock - 90 * 60_000).toISOString();
   for (const doc of db.documents) {

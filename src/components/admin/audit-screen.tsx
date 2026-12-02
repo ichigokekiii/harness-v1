@@ -46,12 +46,12 @@ export function AuditScreen({ scope, initial = {} }: { scope: "admin" | "super";
     { key: "actor", header: "Person", sortValue: (event) => event.actor, cell: (event) => <span className="whitespace-nowrap font-medium">{event.actor}</span> },
     { key: "action", header: "Action", sortValue: (event) => actionLabel(event.action), cell: (event) => <Badge tone={auditActions[event.action as AuditAction]?.tone ?? "neutral"}>{actionLabel(event.action)}</Badge> },
     { key: "detail", header: "Object", cell: (event) => <span className="text-secondary">{withRoleLabels(event.detail)}</span> },
-    ...(scope === "super" ? [{ key: "school", header: "School", cell: (event: AuditEvent) => <span className="whitespace-nowrap">{schoolName[event.institutionId] ?? event.institutionId}</span> }] : []),
+    ...(scope === "super" ? [{ key: "school", header: "School", cell: (event: AuditEvent) => <span className="whitespace-nowrap">{event.institutionId ? (schoolName[event.institutionId] ?? event.institutionId) : "No school"}</span> }] : []),
   ];
 
   function exportCsv(list: AuditEvent[]) {
     const header = ["Time", "Person", "Action", "Object", ...(scope === "super" ? ["School"] : [])];
-    const body = list.map((event) => [event.at, event.actor, actionLabel(event.action), withRoleLabels(event.detail), ...(scope === "super" ? [schoolName[event.institutionId] ?? event.institutionId] : [])]);
+    const body = list.map((event) => [event.at, event.actor, actionLabel(event.action), withRoleLabels(event.detail), ...(scope === "super" ? [event.institutionId ? (schoolName[event.institutionId] ?? event.institutionId) : "No school"] : [])]);
     const url = URL.createObjectURL(new Blob(["\uFEFF", toCsv([header, ...body])], { type: "text/csv;charset=utf-8" }));
     const link = document.createElement("a");
     link.href = url;

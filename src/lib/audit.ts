@@ -18,6 +18,7 @@ export const auditActions: Record<AuditAction, { label: string; tone: BadgeTone 
   disable: { label: "Turned off", tone: "danger" },
   approve_account: { label: "Sign-up approved", tone: "success" },
   decline_account: { label: "Sign-up declined", tone: "danger" },
+  move_account: { label: "Sign-up moved", tone: "info" },
   retire: { label: "Retired", tone: "warning" },
   dismiss: { label: "Dismissed", tone: "neutral" },
   close: { label: "Closed", tone: "neutral" },

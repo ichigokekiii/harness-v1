@@ -3,6 +3,7 @@ import { ageBucket, bandOf, canBulkApprove, isWaiting, nextToReview, reviewOrder
 import { adminCounts, buildAdminHome } from "../src/server/admin-home";
 import { toCsv } from "../src/lib/csv";
 import { createSeed } from "../src/server/seed";
+import { schoolForEmail, unassignedCount } from "../src/server/signups";
 
 const banned = ["xavier", "kimi", "google", "xs.edu", "gmail.com"];
 import { readdirSync } from "node:fs";
@@ -149,6 +150,10 @@ console.log("fixtures ok");
   if (north.users.some((user) => user.password !== "123456")) check("passwords", "drifted", "123456");
   const ids = north.audit.map((row) => row.id);
   if (new Set(ids).size !== ids.length) check("audit ids", "duplicates", "unique");
+  check("unassigned sign-ups", unassignedCount(north), 1);
+  check("email domain, North", schoolForEmail(north, "a@northdemo.test"), "inst-north");
+  check("email domain, none", schoolForEmail(north, "a@example.test"), null);
+  check("super admin has no school", north.users.find((user) => user.role === "super_admin")?.institutionId, null);
   console.log("phase 2 north ok");
 }
 

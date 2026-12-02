@@ -307,6 +307,7 @@ test.describe("People", () => {
   test("approving a sign-up activates it and the person can sign in", async ({ page }) => {
     await login(page, "admin");
     await page.goto("/admin/people?tab=pending");
+    await expect(page.getByRole("table", { name: "Pending people" })).not.toContainText("Unknown");
     await page.getByRole("combobox", { name: "Role for Juan Demo" }).selectOption("faculty");
     await page.getByRole("button", { name: "Approve Juan Demo" }).click();
     await expect(page.getByRole("status").filter({ hasText: "Approved Juan Demo as faculty." })).toBeVisible();

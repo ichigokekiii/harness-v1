@@ -85,11 +85,11 @@ function useCounts(enabled: boolean) {
     queryKey: ["counts"],
     enabled,
     refetchInterval: 30_000,
-    queryFn: () => call<Record<NavBadge, number>>("/api/harness/counts"),
+    queryFn: () => call<Partial<Record<NavBadge, number>>>("/api/harness/counts"),
   });
 }
 
-const badgeWords: Record<NavBadge, string> = { queue: "waiting", people: "pending", tickets: "open" };
+const badgeWords: Record<NavBadge, string> = { queue: "waiting", people: "pending", tickets: "open", accounts: "without a school" };
 
 function useBoards(enabled: boolean) {
   return useQuery({
@@ -276,7 +276,7 @@ function SidebarBody({
   const inSpace = inSpacePath(pathname);
   const threads = useThreads(faculty && !inSpace);
   const boards = useBoards(faculty && inSpace);
-  const counts = useCounts(me.role === "institution_admin");
+  const counts = useCounts(me.role === "institution_admin" || me.role === "super_admin");
   const items = navigation[me.role].filter((item) => !(faculty && (item.label === "Chat" || item.label === "Space")));
   const row = (active: boolean) =>
     cn(

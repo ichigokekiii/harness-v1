@@ -1,7 +1,7 @@
 import type { Role } from "@/lib/domain";
 
 /** Which /api/harness/counts number a nav row shows as a badge (plan §5.1, D17). */
-export type NavBadge = "queue" | "people" | "tickets";
+export type NavBadge = "queue" | "people" | "tickets" | "accounts";
 
 export type NavItem = {
   href: string;
@@ -38,7 +38,7 @@ export const navigation: Record<Role, NavItem[]> = {
   ],
   super_admin: [
     { href: "/super-admin", label: "Overview" },
-    { href: "/super-admin/accounts", label: "Accounts" },
+    { href: "/super-admin/accounts", label: "Accounts", badge: "accounts" },
     { href: "/super-admin/institutions", label: "Institutions" },
     { href: "/super-admin/audit", label: "Audit" },
     { href: "/super-admin/health", label: "Health" },

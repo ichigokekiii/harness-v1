@@ -23,12 +23,14 @@ const field =
 export function RegisterScreen() {
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
+  const [matched, setMatched] = useState(true);
   const form = useForm<FormValues>({ resolver: zodResolver(schema), defaultValues: { name: "", username: "", email: "", password: "" } });
 
   async function onSubmit(values: FormValues) {
     setError(null);
     try {
-      await call("/api/auth/register", { method: "POST", body: values });
+      const result = await call<{ matched: boolean }>("/api/auth/register", { method: "POST", body: values });
+      setMatched(result.matched);
       setDone(true);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not create the account.");
@@ -49,7 +51,7 @@ export function RegisterScreen() {
           {done ? (
             <div className="mt-8 space-y-4">
               <p className="text-15 leading-6" role="status">
-                Your account is waiting. You can sign in after your school&apos;s admin approves it.
+                {matched ? "Your account is waiting. You can sign in after your school&apos;s admin approves it." : "Your account is waiting. No school matches your email yet, so the platform admin will match it to your school."}
               </p>
               <Link className="inline-flex h-10 items-center text-15 font-medium text-ink underline underline-offset-4" href="/login">
                 Back to sign in
