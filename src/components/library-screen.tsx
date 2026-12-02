@@ -1,56 +1,44 @@
 "use client";
 
-import { Archive, ShareNetwork, SquaresFour, UploadSimple } from "@phosphor-icons/react";
+import { ArrowRight, ShareNetwork, SquaresFour, UploadSimple } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { call } from "@/api/client";
-import { FileCard, lessonCover } from "@/components/file-card";
+import { FileCard } from "@/components/file-card";
 import { useToast } from "@/components/providers";
 import { Panel, Shell, StateMessage, useMe } from "@/components/shell";
+import { Badge, Button, buttonClass, Field, Tabs } from "@/components/ui";
+import { badgesOf, kindLabels, pages } from "@/components/library/doc-info";
 import type { Board, LibraryDocument } from "@/lib/domain";
-
-const kindLabels: Record<LibraryDocument["kind"], string> = {
-  pdf: "PDF",
-  image: "Image",
-  docx: "DOCX",
-  policy: "Policy",
-};
-
-function pages(count: number) {
-  return `${count} ${count === 1 ? "page" : "pages"}`;
-}
-
-function statusLabel(doc: LibraryDocument) {
-  if (doc.scope === "personal") {
-    // An upload waits for the school's review before chat can cite it. Pending and rejected uploads carry no share state.
-    if (doc.status === "pending" && !doc.shareStatus) return "Pending";
-    if (doc.status === "rejected" && !doc.shareStatus) return "Not approved";
-    if (doc.shareStatus === "pending") return "Waiting for review";
-    if (doc.shareStatus === "approved") return "Shared";
-    if (doc.shareStatus === "rejected") return "Share declined";
-    return "Private";
-  }
-  if (doc.status === "approved") return "Approved";
-  if (doc.status === "pending") return "Waiting";
-  if (doc.status === "rejected") return "Removed from search";
-  return "Superseded";
-}
+import { cn } from "@/lib/cn";
 
 type Scope = "institution" | "personal";
 const scopeOf = (value: string | null): Scope => (value === "personal" ? "personal" : "institution");
 
+type TypeFilter = "all" | "pdf" | "policy" | "form";
+type Sort = "newest" | "title";
+type View = "grid" | "list";
+
+/** The library has no "form" kind of its own: a form is a file that is neither a PDF nor a policy (a scan or a DOCX). */
+const matchesType = (doc: LibraryDocument, type: TypeFilter) => (type === "all" ? true : type === "form" ? doc.kind === "image" || doc.kind === "docx" : doc.kind === type);
+const stamp = (doc: LibraryDocument) => Date.parse(doc.approvedAt ?? doc.updatedAt);
+
 export function LibraryScreen() {
   const router = useRouter();
   const tab = scopeOf(useSearchParams().get("tab"));
-  // The address names the tab. A tap changes it, and so does arriving from a link such as the chat upload note.
+  // The address names the tab. A tap changes it, and so does arriving from a link.
   const [scope, setScope] = useState<Scope>(tab);
   const [seen, setSeen] = useState(tab);
   if (seen !== tab) {
     setSeen(tab);
     setScope(tab);
   }
+  const [search, setSearch] = useState("");
+  const [type, setType] = useState<TypeFilter>("all");
+  const [sort, setSort] = useState<Sort>("newest");
+  const [view, setView] = useState<View>("grid");
   const client = useQueryClient();
   const me = useMe();
   const boards = useQuery({
@@ -66,7 +54,7 @@ export function LibraryScreen() {
   const upload = useMutation({
     mutationFn: (file: File) => call<{ message: string; status: "pending" | "approved" }>("/api/harness/library/upload", { method: "POST", body: { name: file.name, mime: file.type } }),
     onSuccess: async (result, file) => {
-      toast.push(result.status === "pending" ? `Uploaded ${file.name}. It is waiting for your school's review.` : `Uploaded ${file.name} to My folder.`);
+      toast.push(result.status === "pending" ? `Uploaded ${file.name}. It is waiting for your school's review.` : `Uploaded ${file.name} to Personal.`);
       await client.invalidateQueries({ queryKey: ["library"] });
     },
   });
@@ -78,95 +66,123 @@ export function LibraryScreen() {
     },
     onError: () => toast.push("Couldn't share. Try again."),
   });
-  const retire = useMutation({
-    mutationFn: (id: string) => call(`/api/harness/library/${id}/retire`, { method: "POST", body: {} }),
-    onSuccess: (_result, id) => toast.push(`Asked your admins to retire ${titleOf(id)}.`),
-    onError: () => toast.push("Couldn't send the request. Try again."),
-  });
-  const docs = query.data?.documents ?? [];
+  const all = query.data?.documents ?? [];
+  const needle = search.trim().toLowerCase();
+  const docs = all
+    .filter((doc) => matchesType(doc, type) && (!needle || doc.title.toLowerCase().includes(needle)))
+    .sort((a, b) => (sort === "title" ? a.title.localeCompare(b.title) : stamp(b) - stamp(a)));
   return (
     <Shell>
       <Panel
         title="Library"
         action={
-          <label className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-4 text-sm font-medium text-primary-ink">
-            <UploadSimple size={16} />
-            Upload
-            <input
-              className="sr-only"
-              aria-label="Upload"
-              type="file"
-              disabled={upload.isPending}
-              onChange={(event) => {
-                const file = event.target.files?.[0];
-                if (file) upload.mutate(file);
-              }}
-            />
-          </label>
+          scope === "personal" ? (
+            <label className={cn(buttonClass("primary", "md", "cursor-pointer focus-within:ring-2 focus-within:ring-focus focus-within:ring-offset-2"), upload.isPending && "pointer-events-none opacity-60")}>
+              <UploadSimple size={16} />
+              Upload to personal
+              <input
+                className="sr-only"
+                aria-label="Upload to personal"
+                type="file"
+                disabled={upload.isPending}
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (file) upload.mutate(file);
+                  event.target.value = "";
+                }}
+              />
+            </label>
+          ) : undefined
         }
       >
-        <div className="mb-4 flex gap-2" role="tablist" aria-label="Library folders">
-          {(["institution", "personal"] as const).map((item) => (
-            <button
-              key={item}
-              className={`min-h-9 rounded-control px-3 text-sm ${scope === item ? "bg-panel font-medium shadow-sm" : "text-secondary"}`}
-              type="button"
-              role="tab"
-              aria-selected={scope === item}
-              onClick={() => {
-                setScope(item);
-                router.replace(`/library?tab=${item}`, { scroll: false });
-              }}
-            >
-              {item === "institution" ? "Slides" : "My folder"}
-            </button>
-          ))}
+        <Tabs
+          label="Library folders"
+          tabs={[
+            { key: "institution", label: "Institution" },
+            { key: "personal", label: "Personal" },
+          ]}
+          value={scope}
+          onChange={(next) => {
+            setScope(next);
+            router.replace(`/library?tab=${next}`, { scroll: false });
+          }}
+        />
+        {scope === "personal" ? <p className="-mt-2 mb-4 text-13 text-secondary">Private until an admin approves it.</p> : null}
+        <div className="mb-5 flex flex-wrap items-end gap-3" role="search" aria-label="Filter documents">
+          <Field label="Search" className="w-full sm:w-64">
+            {(props) => <input {...props} type="search" value={search} placeholder="Search by title" onChange={(event) => setSearch(event.target.value)} />}
+          </Field>
+          <Field label="Type" className="w-36">
+            {(props) => (
+              <select {...props} value={type} onChange={(event) => setType(event.target.value as TypeFilter)}>
+                <option value="all">All types</option>
+                <option value="pdf">PDF</option>
+                <option value="policy">Policy</option>
+                <option value="form">Form</option>
+              </select>
+            )}
+          </Field>
+          <Field label="Sort" className="w-36">
+            {(props) => (
+              <select {...props} value={sort} onChange={(event) => setSort(event.target.value as Sort)}>
+                <option value="newest">Newest</option>
+                <option value="title">Title</option>
+              </select>
+            )}
+          </Field>
+          <div className="flex gap-1.5" role="group" aria-label="Layout">
+            {(["grid", "list"] as const).map((item) => (
+              <Button key={item} variant={view === item ? "primary" : "secondary"} aria-pressed={view === item} onClick={() => setView(item)}>
+                {item === "grid" ? "Grid" : "List"}
+              </Button>
+            ))}
+          </div>
         </div>
         {upload.isError ? <p className="mb-3 text-sm text-danger" role="alert">{upload.error.message}</p> : null}
         {upload.data ? <p className="mb-3 text-sm text-secondary" role="status">{upload.data.message}</p> : null}
-        {retire.isSuccess ? <p className="mb-3 text-sm text-secondary" role="status">Retirement request sent.</p> : null}
         {query.isLoading ? <p role="status">Loading the library</p> : null}
         {query.isError ? <StateMessage title="Library unavailable" body="Try the folder again." onRetry={() => void query.refetch()} /> : null}
-        {!query.isLoading && docs.length === 0 ? <StateMessage title="Nothing in this folder" body="Upload a PDF, JPEG, or PNG. A DOCX file can be a slide source." /> : null}
-        <ul className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
-          {docs.map((doc, index) => (
-            <li key={doc.id} className="min-w-0">
-              <FileCard
-                title={doc.title}
-                detail={[
-                  kindLabels[doc.kind] ?? doc.kind,
-                  pages(doc.pageCount),
-                  statusLabel(doc),
-                  doc.scope === "institution" ? me.data?.institutionName : undefined,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-                preview={doc.versions.at(-1)?.note || doc.title}
-                image={lessonCover(index)}
-              />
-              <div className="mt-2 flex flex-wrap items-center gap-2 px-0.5">
+        {!query.isLoading && all.length === 0 ? <StateMessage title="Nothing in this folder" body="Upload a PDF, JPEG, or PNG. A DOCX file can be a slide source." /> : null}
+        {all.length > 0 && docs.length === 0 ? <StateMessage title="No documents match" body="Try a different search or type." /> : null}
+        <ul aria-label="Documents" data-view={view} className={cn("grid gap-5", view === "grid" ? "sm:grid-cols-2 xl:grid-cols-3" : "grid-cols-1")}>
+          {docs.map((doc) => (
+            <li key={doc.id} className={cn("min-w-0", view === "list" && "flex flex-wrap items-center gap-x-6 gap-y-2")}>
+              <div className={view === "list" ? "w-44 shrink-0" : undefined}>
+                <Link className="block rounded-xl" href={`/library/${doc.id}`}>
+                  <FileCard
+                    title={doc.title}
+                    detail={[kindLabels[doc.kind] ?? doc.kind, pages(doc.pageCount), doc.scope === "institution" ? me.data?.institutionName : undefined].filter(Boolean).join(" · ")}
+                    preview={doc.firstPage || doc.versions.at(-1)?.note || doc.title}
+                    compact={view === "list"}
+                    paper
+                    lift
+                    layered={doc.versions.length > 1}
+                    faded={doc.status === "superseded"}
+                  />
+                </Link>
+              </div>
+              <div className={cn("flex flex-wrap items-center gap-2 px-0.5", view === "grid" && "mt-2")}>
+                {badgesOf(doc).map((badge) => (
+                  <Badge key={badge.label} tone={badge.tone}>
+                    {badge.label}
+                  </Badge>
+                ))}
+                {doc.status === "superseded" ? (
+                  <Link
+                    className="inline-flex h-5 items-center gap-1 rounded-full bg-soft px-2 text-12 font-medium text-ink underline-offset-2 hover:underline"
+                    href={`/library/${doc.supersededBy ?? doc.id}`}
+                    aria-label={doc.supersededBy ? "Superseded. Open the current version." : "Superseded"}
+                  >
+                    Superseded
+                    {doc.supersededBy ? <ArrowRight size={11} aria-hidden /> : null}
+                  </Link>
+                ) : null}
                 {doc.scope === "personal" && doc.status === "approved" && doc.shareStatus !== "pending" && doc.shareStatus !== "approved" ? (
-                  <button className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-13 text-secondary hover:bg-soft hover:text-ink disabled:opacity-60" type="button" disabled={share.isPending} onClick={() => share.mutate(doc.id)}>
+                  <Button variant="ghost" size="sm" disabled={share.isPending} onClick={() => share.mutate(doc.id)}>
                     <ShareNetwork size={15} />
                     Share to institution library
-                  </button>
+                  </Button>
                 ) : null}
-                {doc.scope === "institution" && doc.status === "approved" ? (
-                  <button className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-13 text-secondary hover:bg-soft hover:text-ink disabled:opacity-60" type="button" disabled={retire.isPending} onClick={() => retire.mutate(doc.id)}>
-                    <Archive size={15} />
-                    Request retirement
-                  </button>
-                ) : null}
-                <details className="text-12 text-secondary">
-                  <summary className="cursor-pointer rounded-lg px-2 py-1 hover:bg-soft">Version history</summary>
-                  <ul className="mt-1 space-y-1 px-2">
-                    {doc.versions.map((version) => (
-                      <li key={`${doc.id}-${version.version}`}>
-                        v{version.version}: {version.note}
-                      </li>
-                    ))}
-                  </ul>
-                </details>
               </div>
             </li>
           ))}

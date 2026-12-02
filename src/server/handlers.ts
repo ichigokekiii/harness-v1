@@ -133,10 +133,15 @@ function userOf(db: DB, session: Session) {
   return db.users.find((user) => user.id === session.userId) ?? null;
 }
 
-/** The school the signed-in person belongs to, or null when there is none. Every school-scoped route starts here. */
-/** Page text is read one document at a time (`GET library/:id`); lists and boards leave it out. */
-const withoutPages = (doc: LibraryDocument): LibraryDocument => ({ ...doc, pages: undefined });
+/** Page text is read one document at a time (`GET library/:id`); lists and boards carry a short first-page preview instead. */
+const PREVIEW_LENGTH = 280;
+const withoutPages = (doc: LibraryDocument): LibraryDocument => {
+  const first = doc.pages?.[0]?.trim();
+  const firstPage = first && first.length > PREVIEW_LENGTH ? `${first.slice(0, PREVIEW_LENGTH).trimEnd()}…` : first;
+  return { ...doc, pages: undefined, firstPage };
+};
 
+/** The school the signed-in person belongs to, or null when there is none. Every school-scoped route starts here. */
 export function schoolOf(db: DB, session: Session): string | null {
   return userOf(db, session)?.institutionId ?? null;
 }
@@ -539,7 +544,8 @@ export async function handle(method: string, parts: string[], request: Request) 
         .map((thread) => ({ threadId: thread.id, title: thread.title }));
       // A page made outside the sample seed has no stored text yet: one honest line per page.
       const pages = doc.pages ?? Array.from({ length: doc.pageCount }, () => "No page text is stored for this sample document.");
-      return json({ document: withoutPages(doc), pages, citedBy });
+      const newer = doc.supersededBy ? visibleDocs(db, session).find((item) => item.id === doc.supersededBy) : undefined;
+      return json({ document: withoutPages(doc), pages, citedBy, newer: newer ? { id: newer.id, title: newer.title } : null });
     }
     if (method === "GET") {
       const scope = new URL(request.url).searchParams.get("scope");
@@ -573,7 +579,7 @@ export async function handle(method: string, parts: string[], request: Request) 
           version: 1,
           pageCount: 1,
           updatedAt: new Date().toISOString(),
-          versions: [{ version: 1, updatedAt: new Date().toISOString(), note: kind === "docx" ? "Uploaded to My folder." : "Uploaded to My folder. Waiting for review." }],
+          versions: [{ version: 1, updatedAt: new Date().toISOString(), note: kind === "docx" ? "Uploaded to Personal." : "Uploaded to Personal. Waiting for review." }],
         };
         documentId = doc.id;
         next.documents.unshift(doc);
@@ -616,7 +622,7 @@ export async function handle(method: string, parts: string[], request: Request) 
       return json({
         documentId,
         status: kind === "docx" ? "approved" : "pending",
-        message: kind === "docx" ? "Saved as a slide source. It is not added to chat retrieval." : "Saved to My folder. It is waiting for your school's review.",
+        message: kind === "docx" ? "Saved as a slide source. It is not added to chat retrieval." : "Saved to Personal. It is waiting for your school's review.",
       });
     }
     if (method === "POST" && parts[2] === "share") {
@@ -648,7 +654,7 @@ export async function handle(method: string, parts: string[], request: Request) 
           source: "faculty_share",
           uploadedBy: session.name,
           institutionId: doc.institutionId,
-          scanLines: [doc.title, "Shared from My folder."],
+          scanLines: [doc.title, "Shared from Personal."],
           ocrText: doc.title,
           metadata: {
             subject: doc.subject,
@@ -666,7 +672,12 @@ export async function handle(method: string, parts: string[], request: Request) 
       return json({ status: "pending" });
     }
     if (method === "POST" && parts[2] === "retire") {
-      if (!visibleDocs(db, session).some((item) => item.id === parts[1])) return fail("Document not found.", 404);
+      const target = visibleDocs(db, session).find((item) => item.id === parts[1]);
+      if (!target) return fail("Document not found.", 404);
+      if (target.scope !== "institution" || target.status !== "approved") return fail("Only an approved school document can be retired.", 409);
+      if (db.tickets.some((ticket) => ticket.kind === "retirement" && ticket.status === "open" && ticket.documentId === target.id)) {
+        return fail("A retirement request for this document is already open.", 409);
+      }
       updateDb((next) => {
         const doc = next.documents.find((item) => item.id === parts[1]);
         next.tickets.unshift({

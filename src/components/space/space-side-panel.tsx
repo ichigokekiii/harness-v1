@@ -2,7 +2,7 @@
 
 import { ArrowUp, Check } from "@phosphor-icons/react";
 import { useState } from "react";
-import { FileCard, lessonCover } from "@/components/file-card";
+import { FileCard } from "@/components/file-card";
 import { useSpace } from "@/components/space-store";
 import { LayerTree } from "@/components/space/space-layers";
 import { newShape } from "@/components/space/space-utils";
@@ -114,7 +114,7 @@ export function SpaceSidePanel({
       ) : null}
       {tab === "library" ? (
         <ul className="space-y-3 overflow-auto p-3">
-          {documents.map((doc, index) => (
+          {documents.map((doc) => (
             <li key={doc.id}>
               <button
                 className="w-full cursor-grab text-left active:cursor-grabbing"
@@ -124,7 +124,7 @@ export function SpaceSidePanel({
                 onDragStart={(event) => event.dataTransfer.setData("text/plain", doc.title)}
                 onClick={() => addShape(newShape("frame", 140, 160, doc.title))}
               >
-                <FileCard title={doc.title} preview={doc.title} image={lessonCover(index)} compact />
+                <FileCard title={doc.title} preview={doc.firstPage || doc.title} paper compact />
               </button>
             </li>
           ))}

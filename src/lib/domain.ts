@@ -138,8 +138,10 @@ export type LibraryDocument = {
   approvedAt?: string;
   /** The document that replaced this one, when status is "superseded" by a newer version. */
   supersededBy?: string;
-  /** Sample text of each page, in order. One entry per page of `pageCount`. */
+  /** Sample text of each page, in order. One entry per page of `pageCount`. Only `GET library/:id` carries it. */
   pages?: string[];
+  /** The start of page 1, capped, for the card sheet. Lists carry this instead of `pages`. */
+  firstPage?: string;
   versions: { version: number; updatedAt: string; note: string }[];
 };
 

@@ -36,9 +36,8 @@ export function HomeExtras({ disabled, onAsk }: { disabled: boolean; onAsk: (que
           </h2>
           <ul className="grid gap-2 sm:grid-cols-3">
             {newest.map((doc) => (
-              // Until the document view ships, a page opens in the library.
               <li key={doc.id} className="min-w-0">
-                <Link className="block rounded-xl border border-line px-3 py-2 hover:bg-soft" href="/library">
+                <Link className="block rounded-xl border border-line px-3 py-2 hover:bg-soft" href={`/library/${doc.id}`}>
                   <span className="block truncate text-13 font-medium">{doc.title}</span>
                   <span className="block text-12 text-muted">{dateFormat.format(new Date(doc.approvedAt))}</span>
                 </Link>

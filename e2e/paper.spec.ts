@@ -307,13 +307,12 @@ test.describe("PR 7", () => {
     for (const [index, doc] of home.data.newest.entries()) {
       await expect(links.nth(index)).toContainText(doc.title);
       await expect(links.nth(index)).toContainText(dateOf(doc.approvedAt));
-      // Until the document view ships, the link goes to the library, which exists.
-      await expect(links.nth(index)).toHaveAttribute("href", "/library");
+      await expect(links.nth(index)).toHaveAttribute("href", `/library/${doc.id}`);
     }
     await expect(strip).not.toContainText("pending-notes");
     await links.first().click();
-    await expect(page).toHaveURL(/\/library$/);
-    await expect(page.getByRole("heading", { name: "Library" }).first()).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`/library/${home.data.newest[0].id}$`));
+    await expect(page.getByRole("heading", { level: 1, name: home.data.newest[0].title })).toBeVisible();
   });
 
   test("North shows one chip and only its own documents", async ({ page }) => {
@@ -375,5 +374,57 @@ test.describe("PR 10", () => {
     await expect(page.getByText("Sample draft. No file was read. Teacher review required.", { exact: true })).toBeVisible();
     await expect(page.getByText("Drafted 1 frame", { exact: true })).toBeVisible();
     await expect(page.getByText("Teacher edit required")).toHaveCount(0);
+  });
+});
+
+/* PR 8: library, Institution and Personal tabs, badges and dates, the document view. */
+test.describe("PR 8", () => {
+  type LibraryRead = { documents: { id: string; title: string; status: string; scope: string; approvedAt?: string; supersededBy?: string }[] };
+  const pdf = { name: "unit-plan.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 sample") };
+
+  test("a faculty upload appears in Personal as Pending and in the admin queue", async ({ page }) => {
+    await login(page, "faculty");
+    await page.goto("/library?tab=personal");
+    await page.getByLabel("Upload to personal").setInputFiles(pdf);
+    const card = page.getByRole("listitem").filter({ hasText: "unit-plan" });
+    await expect(card.getByText("Pending review")).toBeVisible();
+    await expect(card.getByRole("button", { name: "Share to institution library" })).toHaveCount(0);
+
+    await login(page, "admin");
+    await page.goto("/admin/queue");
+    const row = page.getByRole("row").filter({ hasText: "unit-plan" });
+    await expect(row).toContainText("Uploaded by Demo Teacher to their personal library");
+  });
+
+  test("a superseded document links to the current version", async ({ page }) => {
+    await login(page, "faculty");
+    await page.goto("/library");
+    const old = page.getByRole("listitem").filter({ hasText: "Attendance memo 2024" });
+    await expect(old.locator("[data-faded]")).toHaveCount(1);
+    await old.getByRole("link", { name: /Superseded/ }).click();
+    await expect(page).toHaveURL(/\/library\/doc-attendance-new$/);
+    await expect(page.getByRole("heading", { level: 1, name: "Attendance memo 2025 (sample)" })).toBeVisible();
+  });
+
+  test("approval dates show on institution documents", async ({ page }) => {
+    await login(page, "faculty");
+    const list = await api<LibraryRead>(page, "GET", "library?scope=institution");
+    const approved = list.data.documents.filter((doc) => doc.status === "approved");
+    expect(approved.length).toBeGreaterThan(0);
+    await page.goto("/library");
+    for (const doc of approved) {
+      const card = page.getByRole("listitem").filter({ has: page.getByRole("link", { name: doc.title }) });
+      await expect(card.getByText(`Approved ${dateOf(doc.approvedAt ?? "")}`)).toBeVisible();
+    }
+  });
+
+  test("the document view lists the chats that cited it", async ({ page }) => {
+    await login(page, "faculty");
+    await page.goto("/library/doc-ecosystems");
+    await expect(page.getByRole("heading", { level: 1, name: "Grade 7 Ecosystems (sample)" })).toBeVisible();
+    const cited = page.getByRole("region", { name: "Cited in your chats" });
+    await expect(cited.getByRole("link", { name: "Grade 7 ecosystems" })).toHaveAttribute("href", "/chat/thread-ecosystems");
+    await cited.getByRole("link", { name: "Grade 7 ecosystems" }).click();
+    await expect(page).toHaveURL(/\/chat\/thread-ecosystems$/);
   });
 });

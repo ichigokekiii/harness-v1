@@ -17,7 +17,7 @@ function friendly(message: string) {
   return /^(failed to fetch|load failed|networkerror|network request failed)/i.test(message.trim()) || !message.trim() ? "The upload did not go through." : message;
 }
 
-type Upload = { name: string; state: "uploading" | "pending" | "saved" | "error"; text: string };
+type Upload = { name: string; state: "uploading" | "pending" | "saved" | "error"; text: string; docId?: string };
 
 export function Composer({
   streaming,
@@ -46,10 +46,10 @@ export function Composer({
   const client = useQueryClient();
   const toast = useToast();
   const send = useMutation({
-    mutationFn: (file: File) => call<{ message: string; status: "pending" | "approved" }>("/api/harness/library/upload", { method: "POST", body: { name: file.name, mime: file.type } }),
+    mutationFn: (file: File) => call<{ documentId: string; message: string; status: "pending" | "approved" }>("/api/harness/library/upload", { method: "POST", body: { name: file.name, mime: file.type } }),
     onMutate: (file) => setUpload({ name: file.name, state: "uploading", text: "Uploading" }),
     onSuccess: async (result, file) => {
-      setUpload({ name: file.name, state: result.status === "pending" ? "pending" : "saved", text: result.status === "pending" ? WAITING : result.message });
+      setUpload({ name: file.name, state: result.status === "pending" ? "pending" : "saved", text: result.status === "pending" ? WAITING : result.message, docId: result.documentId });
       toast.push(result.status === "pending" ? `Uploaded ${file.name}. It is waiting for your school's review.` : `Uploaded ${file.name}.`);
       await client.invalidateQueries({ queryKey: ["library"] });
     },
@@ -111,7 +111,7 @@ export function Composer({
           <div className="mb-2 ml-1.5 flex max-w-full items-start gap-2 rounded-xl border border-line py-1.5 pl-2.5 pr-1.5 text-13" role={upload.state === "error" ? "alert" : "status"}>
             <FileText size={16} className="mt-0.5 shrink-0 text-secondary" />
             {upload.state === "pending" || upload.state === "saved" ? (
-              <Link className="min-w-0 flex-1 hover:underline" href="/library?tab=personal">
+              <Link className="min-w-0 flex-1 hover:underline" href={upload.docId ? `/library/${upload.docId}` : "/library?tab=personal"}>
                 <span className="block truncate font-medium">{upload.name}</span>
                 <span className="block text-12 text-secondary">{upload.text}</span>
               </Link>

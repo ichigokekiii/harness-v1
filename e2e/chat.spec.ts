@@ -1088,7 +1088,9 @@ test.describe("chat", () => {
       await page.getByLabel("Attach a file").setInputFiles(pdf);
       const note = page.getByText(chip);
       await expect(note).toBeVisible();
-      await expect(page.getByRole("link", { name: /ecosystems-notes/ })).toHaveAttribute("href", "/library?tab=personal");
+      const uploadedId = (await api<{ documents: Doc[] }>(page, "GET", "library?scope=personal")).data.documents.find((doc) => doc.title === "ecosystems-notes")?.id;
+      expect(uploadedId).toBeTruthy();
+      await expect(page.getByRole("link", { name: /ecosystems-notes/ })).toHaveAttribute("href", `/library/${uploadedId}`);
       // The question goes as typed, with no "Attached" line.
       await page.getByRole("textbox", { name: "Message" }).fill(ecosystems);
       await page.getByRole("button", { name: "Send" }).click();
@@ -1099,7 +1101,7 @@ test.describe("chat", () => {
       expect(read.data.thread.messages.some((message) => message.content.includes("Attached"))).toBe(false);
 
       await page.goto("/library?tab=personal");
-      await expect(page.getByRole("tab", { name: "My folder" })).toHaveAttribute("aria-selected", "true");
+      await expect(page.getByRole("tab", { name: "Personal" })).toHaveAttribute("aria-selected", "true");
       const card = page.getByRole("listitem").filter({ hasText: "ecosystems-notes" });
       await expect(card).toContainText("Pending");
       await expect(card.getByRole("button", { name: "Share to institution library" })).toHaveCount(0);
@@ -1272,8 +1274,11 @@ test.describe("chat", () => {
       await login(page, "faculty");
       await page.goto("/chat/thread-ecosystems");
       await page.getByRole("button", { name: /^Source 2, / }).click();
-      // The document view itself arrives with the library rebuild (P3.11), so only the target is asserted here.
-      await expect(page.getByRole("link", { name: "Open document" })).toHaveAttribute("href", "/library/doc-safety");
+      const open = page.getByRole("link", { name: "Open document" });
+      await expect(open).toHaveAttribute("href", "/library/doc-safety");
+      await open.click();
+      await expect(page).toHaveURL(/\/library\/doc-safety$/);
+      await expect(page.getByRole("heading", { level: 1, name: "Sample Lab Safety" })).toBeVisible();
     });
 
     test("Tab reaches each marker and Enter opens the rail", async ({ page }) => {

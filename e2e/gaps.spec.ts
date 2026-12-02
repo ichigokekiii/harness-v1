@@ -62,6 +62,7 @@ const routes: { user: string; path: string }[] = [
   { user: "superadmin", path: "/super-admin/accounts" },
   { user: "superadmin", path: "/super-admin/audit" },
   { user: "faculty", path: "/library" },
+  { user: "faculty", path: "/library/doc-ecosystems" },
   { user: "faculty", path: "/space/board-ecosystems" },
   { user: "faculty", path: "/settings" },
 ];

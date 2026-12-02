@@ -31,8 +31,8 @@ test("on a phone the source sheet takes focus and gives it back", async ({ page 
 test("a bad upload is rejected, a good one waits for review, and a share stays pending", async ({ page }) => {
   await login(page, "faculty");
   await page.getByRole("link", { name: "Library" }).click();
-  await page.getByRole("tab", { name: "My folder" }).click();
-  await page.getByLabel("Upload").setInputFiles({
+  await page.getByRole("tab", { name: "Personal" }).click();
+  await page.getByLabel("Upload to personal").setInputFiles({
     name: "notes.txt",
     mimeType: "text/plain",
     buffer: Buffer.from("hello"),
@@ -40,8 +40,8 @@ test("a bad upload is rejected, a good one waits for review, and a share stays p
   await expect(page.getByText("Use a PDF, JPEG, or PNG.")).toBeVisible();
   await expect(page.getByText(/Waiting for review/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Share to institution library" })).toHaveCount(0);
-  // A good file is saved to My folder as Pending. It cannot be shared or cited until the school approves it.
-  await page.getByLabel("Upload").setInputFiles({ name: "unit-plan.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 sample") });
+  // A good file is saved to Personal as Pending review. It cannot be shared or cited until the school approves it.
+  await page.getByLabel("Upload to personal").setInputFiles({ name: "unit-plan.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 sample") });
   await expect(page.getByRole("status").filter({ hasText: "waiting for your school's review" }).first()).toBeVisible();
   const card = page.getByRole("listitem").filter({ hasText: "unit-plan" });
   await expect(card).toContainText("Pending");
