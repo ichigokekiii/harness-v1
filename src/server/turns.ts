@@ -1,0 +1,277 @@
+import type { AnswerVersion, ChatMessage, Citation, DB, MessageStatus, Session } from "@/lib/domain";
+import { questionTopic, type Answerer, type AnswerContext, type AnswerEvent, type StartEvent } from "@/server/answerer";
+import { addAudit, nid, updateDb } from "@/server/db";
+
+/*
+ * A turn is one question and its answer. The Answerer only produces events; this file is the only place a turn
+ * is written to the store. Both transports (JSON ask, NDJSON stream) go through `beginTurn`, which settles the
+ * turn exactly once when the stream ends, is stopped, fails, or the client hangs up.
+ */
+
+export type TurnEnd = { status: Exclude<MessageStatus, "streaming">; message: ChatMessage };
+export type TurnMode = "new" | "regenerate" | "edit";
+
+type FinishInput = {
+  session: Session;
+  school: string;
+  threadId: string;
+  question: string;
+  end: TurnEnd;
+  mode: TurnMode;
+  /** The new thread's title when this turn creates it. Defaults to the question. */
+  title?: string;
+  /** For "edit": the user message whose text is replaced and after which everything is dropped. */
+  userMessageId?: string;
+};
+
+const inFlight = new Set<string>();
+
+/** Threads with an answer being written right now, in this process. A second stream on one of them is refused with 409. */
+export function streamingThreads(): Set<string> {
+  return inFlight;
+}
+
+function questionRow(db: DB, messageId: string) {
+  return db.audit.find((event) => event.meta?.kind === "question" && event.meta.messageId === messageId);
+}
+
+/**
+ * Writes the answer and its audit row. Call it inside one `updateDb`.
+ *  - "new": appends the question and the answer, creating the thread when it does not exist. When the thread already
+ *    holds a message with the answer's id (asking a known question again) the thread is left as it was. Writes a row
+ *    unless the answer errored.
+ *  - "regenerate": replaces the message with that id, keeping the old body in `earlier` (a stopped body is kept, an
+ *    errored partial is not). Updates the question's row instead of adding one, and creates it when it is missing.
+ *  - "edit": replaces the text of `userMessageId`, drops everything after it, appends the answer, and writes a new row.
+ */
+export function finishTurn(db: DB, input: FinishInput): void {
+  const { session, school, threadId, question, end, mode } = input;
+  const now = new Date().toISOString();
+  const message: ChatMessage = { ...end.message, status: end.status };
+  const citations = message.kind === "decline" ? [] : (message.citations ?? []);
+  const answered = end.status !== "error" && citations.length > 0;
+  const documentIds = [...new Set(citations.map((citation) => citation.docId))];
+
+  let thread = db.threads.find((item) => item.id === threadId);
+
+  if (mode === "regenerate") {
+    const previous = thread?.messages.find((item) => item.id === message.id && item.role === "assistant");
+    if (!thread || !previous) return;
+    const kept: AnswerVersion[] = previous.earlier ?? [];
+    const earlier: AnswerVersion[] =
+      previous.status === "error"
+        ? kept
+        : [...kept, { content: previous.content, kind: previous.kind ?? "grounded", citations: previous.citations ?? [], status: previous.status ?? "done", createdAt: previous.createdAt }];
+    const next: ChatMessage = { ...message, earlier: earlier.length > 0 ? earlier : undefined, feedback: undefined, reason: undefined };
+    thread.messages = thread.messages.map((item) => (item.id === message.id ? next : item));
+    thread.updatedAt = now;
+    if (end.status === "error") return;
+    const row = questionRow(db, message.id);
+    if (row?.meta?.kind === "question") {
+      // A new body is a new answer to rate: the old rating goes with the old body.
+      row.meta = { kind: "question", topic: row.meta.topic, answered, documentIds, messageId: message.id };
+      return;
+    }
+  } else {
+    if (!thread) {
+      thread = { id: threadId, title: input.title ?? questionTopic(question), ownerId: session.userId, institutionId: school, updatedAt: now, messages: [] };
+      db.threads.unshift(thread);
+    }
+    const editAt = mode === "edit" ? thread.messages.findIndex((item) => item.id === input.userMessageId && item.role === "user") : -1;
+    if (editAt >= 0) {
+      const edited = thread.messages[editAt];
+      thread.messages = [...thread.messages.slice(0, editAt), { ...edited, content: question }, message];
+      thread.updatedAt = now;
+    } else if (!thread.messages.some((item) => item.id === message.id)) {
+      thread.messages.push({ id: nid("msg"), role: "user", content: question, createdAt: now }, message);
+      thread.updatedAt = now;
+    }
+  }
+
+  if (end.status === "error") return;
+  addAudit(db, {
+    actor: session.name,
+    action: "ask",
+    actorId: session.userId,
+    detail: question.slice(0, 120),
+    institutionId: school,
+    meta: { kind: "question", topic: thread?.title ?? questionTopic(question), answered, documentIds, messageId: message.id },
+  });
+}
+
+/** Folds the events of one turn, so a stopped or failed stream can still be saved as the partial answer it was. */
+function trackTurn() {
+  let start: StartEvent | undefined;
+  let citations: Citation[] = [];
+  let text = "";
+  let done: ChatMessage | undefined;
+  return {
+    apply(event: AnswerEvent) {
+      switch (event.type) {
+        case "start":
+          start = event;
+          break;
+        case "citations":
+          citations = event.citations;
+          break;
+        case "delta":
+          text += event.text;
+          break;
+        case "done":
+          done = event.message;
+          break;
+        case "error":
+          break;
+        default: {
+          const unhandled: never = event;
+          throw new Error(`Unhandled answer event: ${JSON.stringify(unhandled)}`);
+        }
+      }
+    },
+    finished: () => Boolean(done),
+    /** The answer as it should be saved: the final message when there was one, else what arrived so far. */
+    end(status: "stopped" | "error"): TurnEnd | null {
+      if (done) return { status: "done", message: done };
+      if (!start) return null;
+      const partial: ChatMessage = {
+        id: start.messageId,
+        role: "assistant",
+        kind: start.kind ?? (citations.length > 0 ? "grounded" : "decline"),
+        content: text,
+        createdAt: new Date().toISOString(),
+        citations,
+        source: start.source ?? "sample",
+      };
+      return { status, message: partial };
+    },
+  };
+}
+
+export type Turn = {
+  start: StartEvent;
+  /** Every event including `start`. Ends after `done` or `error`. The turn is saved when this ends or is returned early. */
+  events: AsyncGenerator<AnswerEvent>;
+  abort: () => void;
+};
+
+export type BeganTurn = { ok: true; turn: Turn } | { ok: false; status: 409 | 502; error: string };
+
+const BUSY = "An answer is still being written.";
+const FAILED = "The answer could not be finished.";
+
+/** Test hook (never in production): ends the stream with `error` once `count` deltas went out. */
+async function* failAfter(events: AsyncIterable<AnswerEvent>, count: number): AsyncGenerator<AnswerEvent> {
+  let sent = 0;
+  for await (const event of events) {
+    if ((event.type === "delta" || event.type === "done") && sent >= count) {
+      yield { type: "error", message: `Test failure after ${count} deltas.` };
+      return;
+    }
+    if (event.type === "delta") sent += 1;
+    yield event;
+  }
+}
+
+export async function beginTurn(input: {
+  answerer: Answerer;
+  session: Session;
+  school: string;
+  question: string;
+  context: Omit<AnswerContext, "signal">;
+  /** Aborting this stops the Answerer. The caller wires the request's own signal and a client hang-up to it. */
+  controller: AbortController;
+  mode: TurnMode;
+  failAfter?: number;
+}): Promise<BeganTurn> {
+  const { session, school, question, controller, mode } = input;
+  const busy = (): BeganTurn => ({ ok: false, status: 409, error: BUSY });
+  if (input.context.threadId && inFlight.has(input.context.threadId)) return busy();
+
+  const source = input.answerer.answer(question, { ...input.context, signal: controller.signal });
+  const iterator = (input.failAfter === undefined ? source : failAfter(source, input.failAfter))[Symbol.asyncIterator]();
+  const first = await iterator.next();
+  const opening = first.done ? undefined : first.value;
+  if (opening?.type !== "start") {
+    controller.abort();
+    await iterator.return?.();
+    return { ok: false, status: 502, error: opening?.type === "error" ? opening.message : FAILED };
+  }
+  if (inFlight.has(opening.threadId)) {
+    controller.abort();
+    await iterator.return?.();
+    return busy();
+  }
+  const started: StartEvent = opening;
+  inFlight.add(started.threadId);
+
+  const tracker = trackTurn();
+  async function* run(): AsyncGenerator<AnswerEvent> {
+    let failed = false;
+    try {
+      tracker.apply(started);
+      yield started;
+      for (;;) {
+        const next = await iterator.next();
+        if (next.done) break;
+        tracker.apply(next.value);
+        yield next.value;
+        if (next.value.type === "error") {
+          failed = true;
+          return;
+        }
+        if (next.value.type === "done") return;
+      }
+      if (!controller.signal.aborted) {
+        failed = true;
+        yield { type: "error", message: FAILED };
+      }
+    } catch {
+      failed = true;
+      yield { type: "error", message: FAILED };
+    } finally {
+      inFlight.delete(started.threadId);
+      const end = tracker.end(failed ? "error" : "stopped");
+      if (end) {
+        try {
+          updateDb((db) => finishTurn(db, { session, school, threadId: started.threadId, question, end, mode, title: started.title }));
+        } catch (cause) {
+          console.error("Could not save the turn.", cause);
+        }
+      }
+      controller.abort();
+      try {
+        await iterator.return?.();
+      } catch {
+        // The adapter is already closed.
+      }
+    }
+  }
+  return { ok: true, turn: { start: started, events: run(), abort: () => controller.abort() } };
+}
+
+/** Runs a turn to its end without a client, for the JSON transport. Returns how it ended. */
+export async function drain(turn: Turn): Promise<"done" | "stopped" | "error"> {
+  let last: AnswerEvent["type"] = "start";
+  for await (const event of turn.events) last = event.type;
+  return last === "done" ? "done" : last === "error" ? "error" : "stopped";
+}
+
+/** One AnswerEvent per line. Hanging up aborts the Answerer and saves what arrived as a stopped answer. */
+export function ndjsonStream(turn: Turn): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+  return new ReadableStream<Uint8Array>({
+    async pull(stream) {
+      try {
+        const next = await turn.events.next();
+        if (next.done) stream.close();
+        else stream.enqueue(encoder.encode(`${JSON.stringify(next.value)}\n`));
+      } catch {
+        stream.close();
+      }
+    },
+    async cancel() {
+      turn.abort();
+      await turn.events.return(undefined);
+    },
+  });
+}

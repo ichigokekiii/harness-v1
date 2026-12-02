@@ -223,7 +223,7 @@ export type FeedbackReason = "wrong" | "not_in_documents" | "outdated" | "other"
 
 /** Usage facts carried on audit rows, so every dashboard count is computed from one log (PR 5). */
 export type AuditMeta =
-  | { kind: "question"; topic: string; answered: boolean; documentIds: string[]; rating?: "up" | "down"; reason?: FeedbackReason }
+  | { kind: "question"; topic: string; answered: boolean; documentIds: string[]; messageId?: string; rating?: "up" | "down"; reason?: FeedbackReason }
   | { kind: "source_opened"; title: string; page: number; documentId?: string };
 
 export type AuditEvent = {

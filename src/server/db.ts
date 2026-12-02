@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import type { AuditEvent, DB } from "@/lib/domain";
+import type { AuditEvent, DB, Session } from "@/lib/domain";
 import { createSeed, SEED_VERSION } from "@/server/seed";
 
 function dbFile() {
@@ -62,4 +62,18 @@ export function addAudit(db: DB, event: Omit<AuditEvent, "id" | "at">) {
 
 export function freshDb(): DB {
   return clone(createSeed());
+}
+
+export function nid(prefix: string) {
+  return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
+}
+
+/** The documents a signed-in person can see: their own personal pages and their school's pages that are not rejected. */
+export function visibleDocs(db: DB, session: Session) {
+  const institutionId = db.users.find((user) => user.id === session.userId)?.institutionId ?? "";
+  return db.documents.filter((doc) => {
+    if (doc.scope === "personal") return doc.ownerId === session.userId;
+    if (doc.institutionId !== institutionId) return false;
+    return doc.status !== "rejected";
+  });
 }

@@ -2,10 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import type {
   Account,
-  Thread,
-  AnswerKind,
   Board,
-  ChatMessage,
   DB,
   LibraryDocument,
   QueueItem,
@@ -17,12 +14,14 @@ import type {
 import { publicAccount, roleWords } from "@/lib/domain";
 import { canBulkApprove, isWaiting, rejectReasons } from "@/lib/queue";
 import { adminCounts, buildAdminHome, homeRanges, type HomeRange } from "@/server/admin-home";
-import { renumberMarkers, stripMarkers } from "@/lib/markdown-citations";
+import { stripMarkers } from "@/lib/markdown-citations";
 import { readSessionToken, tokenFromCookieHeader } from "@/lib/session";
 import { buildSchoolRows, buildSuperOverview } from "@/server/super-overview";
 import { healthNow, healthView, recordCheck, refreshSimulated } from "@/server/health";
 import { decideSignup, schoolForEmail, unassignedCount } from "@/server/signups";
-import { addAudit, loadDb, resetDb, saveDb, updateDb } from "@/server/db";
+import { addAudit, loadDb, nid, resetDb, saveDb, updateDb, visibleDocs } from "@/server/db";
+import { answererFor } from "@/server/answerer";
+import { beginTurn, drain, ndjsonStream, streamingThreads } from "@/server/turns";
 
 const loginSchema = z.object({
   username: z.string().trim().min(1, "Enter a username."),
@@ -31,7 +30,11 @@ const loginSchema = z.object({
 
 const askSchema = z.object({
   text: z.string().trim().min(1, "Enter a question."),
+  /** A follow-up: the answer is appended to this thread. */
+  threadId: z.string().min(1).optional(),
 });
+
+const streamSchema = askSchema.extend({ mode: z.literal("new").optional() });
 
 const uploadSchema = z.object({
   name: z.string().trim().min(1),
@@ -86,10 +89,6 @@ function fail(error: string, status: number) {
   return json({ error }, status);
 }
 
-function nid(prefix: string) {
-  return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
-}
-
 async function sessionFrom(request: Request) {
   return readSessionToken(tokenFromCookieHeader(request.headers.get("cookie") ?? ""));
 }
@@ -109,101 +108,12 @@ export function schoolOf(db: DB, session: Session): string | null {
   return userOf(db, session)?.institutionId ?? null;
 }
 
-/** The topic a question is filed under, also used as the new chat's title. */
-function questionTopic(text: string) {
-  return text.trim().slice(0, 64);
-}
-
 function classify(name: string, mime: string) {
   const lower = name.toLowerCase();
   if (mime === "application/pdf" || lower.endsWith(".pdf")) return "pdf" as const;
   if (mime === "image/jpeg" || mime === "image/png" || /\.(jpe?g|png)$/.test(lower)) return "image" as const;
   if (lower.endsWith(".docx") || mime.includes("wordprocessingml")) return "docx" as const;
   return null;
-}
-
-/** Known threads belong to a school: a question only reaches the sample thread of the asker's own school. */
-function routeQuestion(text: string, institutionId: string) {
-  const value = text.toLowerCase();
-  if (institutionId === "inst-north") {
-    return value.includes("attendance") || value.includes("absence") || value.includes("field trip") ? "thread-north-attendance" : null;
-  }
-  if (institutionId !== "inst-sample") return null;
-  if (value.includes("ecosystem") || value.includes("food web") || value.includes("decomposer")) {
-    return "thread-ecosystems";
-  }
-  if (value.includes("lab hour") || value.includes("disagree")) return "thread-conflict";
-  // The attendance thread answers from the current 2025 memo and names the 2024 memo only as history.
-  if (value.includes("attendance") || value.includes("absence") || value.includes("superseded")) return "thread-superseded";
-  return null;
-}
-
-function searchCopy(message: ChatMessage): ChatMessage {
-  const snippets = (message.citations ?? []).map((citation, index) => `${citation.snippet}⟦${index + 1}⟧`).join("\n\n");
-  return {
-    ...message,
-    id: nid("msg"),
-    feedback: undefined,
-    reason: undefined,
-    earlier: undefined,
-    followUps: undefined,
-    status: "done",
-    kind: "search",
-    content: snippets || "Search only. The model is offline, and no page matched.",
-    createdAt: new Date().toISOString(),
-  };
-}
-
-async function maybeLiveAnswer(session: Session, text: string): Promise<ChatMessage | null> {
-  if (process.env.NEXT_PUBLIC_HARNESS_API !== "fastapi" || !session.apiToken) return null;
-  const base = process.env.NEXT_PUBLIC_FASTAPI_URL || "http://127.0.0.1:8000";
-  try {
-    const response = await fetch(`${base}/chat`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${session.apiToken}`,
-      },
-      body: JSON.stringify({ query: text }),
-      cache: "no-store",
-    });
-    if (!response.ok) return null;
-    const data = (await response.json()) as {
-      declined?: boolean;
-      answer?: string;
-      citations?: { id: string; docId: string; page: number; snippet: string; title: string }[];
-    };
-    const citations = (data.citations ?? []).map((citation) => ({
-      id: citation.id,
-      docId: citation.docId,
-      title: citation.title,
-      page: citation.page,
-      snippet: citation.snippet,
-      highlightTop: 30,
-      highlightHeight: 16,
-      status: "current" as const,
-    }));
-    return {
-      id: nid("msg"),
-      role: "assistant",
-      kind: data.declined ? "decline" : "grounded",
-      content: data.answer || "No answer returned.",
-      createdAt: new Date().toISOString(),
-      citations,
-      source: "live",
-    };
-  } catch {
-    return null;
-  }
-}
-
-function visibleDocs(db: DB, session: Session) {
-  const institutionId = userOf(db, session)?.institutionId ?? "";
-  return db.documents.filter((doc) => {
-    if (doc.scope === "personal") return doc.ownerId === session.userId;
-    if (doc.institutionId !== institutionId) return false;
-    return doc.status !== "rejected";
-  });
 }
 
 export async function loginLocal(username: string, password: string) {
@@ -378,10 +288,23 @@ function decide(
   });
 }
 
+/** Test hooks for threads/stream: `?pace=<ms>` and `?fail=after:<n>`. Ignored in production. */
+function testHooks(request: Request): { paceMs?: number; failAfter?: number } {
+  if (process.env.NODE_ENV === "production") return {};
+  const params = new URL(request.url).searchParams;
+  const pace = params.get("pace");
+  const fail = /^after:(\d+)$/.exec(params.get("fail") ?? "");
+  return {
+    paceMs: pace !== null && pace !== "" && Number.isFinite(Number(pace)) && Number(pace) >= 0 ? Number(pace) : undefined,
+    failAfter: fail ? Number(fail[1]) : undefined,
+  };
+}
+
 export async function handle(method: string, parts: string[], request: Request) {
   if (method === "POST" && parts[0] === "reset") {
     if (process.env.NODE_ENV === "production") return fail("Not found.", 404);
     resetDb();
+    streamingThreads().clear();
     return json({ ok: true });
   }
 
@@ -412,134 +335,38 @@ export async function handle(method: string, parts: string[], request: Request) 
       if (!thread) return fail("Thread not found.", 404);
       return json({ thread, health: healthNow(db.healthChecks) });
     }
-    if (method === "POST" && parts[1] === "ask") {
-      const body = askSchema.safeParse(await request.json().catch(() => ({})));
+    if (method === "POST" && (parts[1] === "ask" || parts[1] === "stream")) {
+      const streaming = parts[1] === "stream";
+      const body = (streaming ? streamSchema : askSchema).safeParse(await request.json().catch(() => ({})));
       if (!body.success) return fail(body.error.issues[0]?.message ?? "Enter a question.", 400);
-      const text = body.data.text;
-      const live = await maybeLiveAnswer(session, text);
-      const knownId = routeQuestion(text, school ?? "");
-      let threadId = knownId;
-      let reply: ChatMessage | undefined;
-      updateDb((next) => {
-        let known = knownId ? next.threads.find((thread) => thread.id === knownId && thread.institutionId === school) : undefined;
-        const mine = known && known.ownerId !== session.userId ? next.threads.find((thread) => thread.ownerId === session.userId && thread.title === known?.title && thread.institutionId === school) : undefined;
-        if (mine) {
-          threadId = mine.id;
-          known = mine;
-        } else if (known && known.ownerId !== session.userId) {
-          // Someone else's sample thread: the asker gets a copy of their own, with only the sources they can see.
-          const visible = new Set(visibleDocs(next, session).map((doc) => doc.id));
-          const original = known.messages.find((message) => message.role === "assistant");
-          const keep = (original?.citations ?? []).map((citation) => visible.has(citation.docId));
-          const kept = (original?.citations ?? []).filter((_citation, index) => keep[index]);
-          const stamp = new Date().toISOString();
-          const copy: Thread = {
-            id: nid("thread"),
-            title: known.title,
-            ownerId: session.userId,
-            institutionId: school ?? "",
-            updatedAt: stamp,
-            messages: [
-              { id: nid("msg"), role: "user", content: known.messages.find((message) => message.role === "user")?.content ?? text, createdAt: stamp },
-              kept.length > 0 && original
-                ? {
-                    ...original,
-                    id: nid("msg"),
-                    createdAt: stamp,
-                    content: renumberMarkers(original.content, keep),
-                    citations: kept,
-                    feedback: undefined,
-                    reason: undefined,
-                    earlier: undefined,
-                    followUps: undefined,
-                    status: "done",
-                  }
-                : {
-                    id: nid("msg"),
-                    role: "assistant",
-                    kind: "decline",
-                    content: "No reliable passage in the approved library matches that question.",
-                    createdAt: stamp,
-                    citations: [],
-                    source: "sample",
-                  },
-            ],
-          };
-          next.threads.unshift(copy);
-          threadId = copy.id;
-          known = copy;
-        }
-        const userMessage: ChatMessage = {
-          id: nid("msg"),
-          role: "user",
-          content: text,
-          createdAt: new Date().toISOString(),
-        };
-        if (live) {
-          const created = {
-            id: nid("thread"),
-            title: questionTopic(text),
-            ownerId: session.userId,
-            institutionId: school ?? "",
-            updatedAt: new Date().toISOString(),
-            messages: [userMessage, live],
-          };
-          next.threads.unshift(created);
-          threadId = created.id;
-          reply = live;
-        } else if (known && healthNow(next.healthChecks).model === "down") {
-          const assistant = known.messages.find((message) => message.role === "assistant");
-          known.messages.push(userMessage);
-          if (assistant) {
-            reply = searchCopy(assistant);
-            known.messages.push(reply);
-          }
-          known.updatedAt = new Date().toISOString();
-        } else if (!known) {
-          const created = {
-            id: nid("thread"),
-            title: questionTopic(text),
-            ownerId: session.userId,
-            institutionId: school ?? "",
-            updatedAt: new Date().toISOString(),
-            messages: [
-              userMessage,
-              {
-                id: nid("msg"),
-                role: "assistant" as const,
-                kind: (healthNow(next.healthChecks).model === "down" ? "search" : "decline") as AnswerKind,
-                content:
-                  healthNow(next.healthChecks).model === "down"
-                    ? "Search only. The model is offline, and no approved page matched."
-                    : "No reliable passage in the approved library matches that question.",
-                createdAt: new Date().toISOString(),
-                citations: [],
-                source: "sample" as const,
-              },
-            ],
-          };
-          next.threads.unshift(created);
-          threadId = created.id;
-          reply = created.messages[1];
-        } else {
-          reply = known.messages.find((message) => message.role === "assistant");
-        }
-        const citations = reply?.kind === "decline" ? [] : (reply?.citations ?? []);
-        addAudit(next, {
-          actor: session.name,
-          action: "ask",
-          actorId: session.userId,
-          detail: text.slice(0, 120),
-          institutionId: school ?? "",
-          meta: {
-            kind: "question",
-            topic: known?.title ?? questionTopic(text),
-            answered: citations.length > 0,
-            documentIds: [...new Set(citations.map((citation) => citation.docId))],
-          },
-        });
+      const { text, threadId } = body.data;
+      // A new thread is not saved until its answer ends, so a thread that is being written counts as found.
+      if (threadId && streamingThreads().has(threadId)) return fail("An answer is still being written.", 409);
+      if (threadId && !db.threads.some((item) => item.id === threadId && item.ownerId === session.userId)) return fail("Thread not found.", 404);
+      const hooks = streaming ? testHooks(request) : {};
+      // The request's own signal stops the Answerer when the client hangs up.
+      const controller = new AbortController();
+      if (request.signal.aborted) controller.abort();
+      request.signal.addEventListener("abort", () => controller.abort(), { once: true });
+      const began = await beginTurn({
+        answerer: answererFor(session),
+        session,
+        school: school ?? "",
+        question: text,
+        // The JSON transport waits for the whole answer, so it never paces the words.
+        context: { db, session, school: school ?? "", threadId: threadId ?? null, paceMs: streaming ? hooks.paceMs : 0 },
+        controller,
+        mode: "new",
+        failAfter: hooks.failAfter,
       });
-      return json({ threadId });
+      if (!began.ok) return fail(began.error, began.status);
+      if (streaming) {
+        return new Response(ndjsonStream(began.turn), {
+          headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store, no-transform", "x-accel-buffering": "no" },
+        });
+      }
+      if ((await drain(began.turn)) === "error") return fail("The answer could not be finished.", 502);
+      return json({ threadId: began.turn.start.threadId });
     }
     if (method === "POST" && parts[2] === "ticket") {
       if (!db.threads.some((item) => item.id === parts[1] && item.ownerId === session.userId)) return fail("Thread not found.", 404);

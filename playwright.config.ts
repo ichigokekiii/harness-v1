@@ -20,6 +20,6 @@ export default defineConfig({
     url: `http://127.0.0.1:${port}/login`,
     reuseExistingServer: true,
     timeout: 120_000,
-    env: { NEXT_TELEMETRY_DISABLED: "1", NEXT_PUBLIC_HARNESS_API: "mock" },
+    env: { NEXT_TELEMETRY_DISABLED: "1", NEXT_PUBLIC_HARNESS_API: "mock", HARNESS_MOCK_STREAM_MS: "5" },
   },
 });
