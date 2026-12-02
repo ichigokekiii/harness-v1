@@ -9,6 +9,7 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "verify:fixtures": "tsx scripts/verify-fixtures.ts",
+    "verify:chat": "tsx scripts/verify-chat.ts",
     "test:e2e": "playwright test"
   },
   "dependencies": {
