@@ -10,8 +10,8 @@ import type { SchoolRow } from "@/server/super-overview";
 
 export function InstitutionsScreen() {
   const router = useRouter();
-  const query = useQuery({ queryKey: ["institutions"], queryFn: () => call<{ institutions: SchoolRow[] }>("/api/harness/institutions") });
-  const now = query.dataUpdatedAt ? new Date(query.dataUpdatedAt).toISOString() : new Date(0).toISOString();
+  const query = useQuery({ queryKey: ["institutions"], queryFn: () => call<{ institutions: SchoolRow[]; now: string }>("/api/harness/institutions") });
+  const now = query.data?.now ?? "";
   return (
     <Shell>
       <Panel title="Institutions" description="Every school on the platform. Open one to see what its admin sees.">

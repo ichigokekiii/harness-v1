@@ -19,9 +19,9 @@ import { canBulkApprove, isWaiting, rejectReasons } from "@/lib/queue";
 import { adminCounts, buildAdminHome, homeRanges, type HomeRange } from "@/server/admin-home";
 import { readSessionToken, tokenFromCookieHeader } from "@/lib/session";
 import { buildSchoolRows, buildSuperOverview } from "@/server/super-overview";
-import { healthNow, healthView, recordCheck } from "@/server/health";
+import { healthNow, healthView, recordCheck, refreshSimulated } from "@/server/health";
 import { decideSignup, schoolForEmail, unassignedCount } from "@/server/signups";
-import { addAudit, loadDb, resetDb, updateDb } from "@/server/db";
+import { addAudit, loadDb, resetDb, saveDb, updateDb } from "@/server/db";
 
 const loginSchema = z.object({
   username: z.string().trim().min(1, "Enter a username."),
@@ -381,6 +381,7 @@ export async function handle(method: string, parts: string[], request: Request) 
 
   const session = await sessionFrom(request);
   const db = loadDb();
+  if (refreshSimulated(db, Date.now())) saveDb(db);
   // Faculty and school admins always belong to a school. A miss is a 401, never another school's data.
   const school = session && session.role !== "super_admin" ? schoolOf(db, session) : null;
   if (session && session.role !== "super_admin" && !school) return fail("Sign in again.", 401);
@@ -1207,7 +1208,7 @@ export async function handle(method: string, parts: string[], request: Request) 
     const denied = deny(session, ["super_admin"]);
     if (denied) return denied;
     const now = new Date();
-    if (!parts[1]) return json({ institutions: buildSchoolRows(db, now) });
+    if (!parts[1]) return json({ institutions: buildSchoolRows(db, now), now: now.toISOString() });
     const days = Number(new URL(request.url).searchParams.get("days") ?? "7");
     if (![7, 30, 90].includes(days)) return fail("Choose 7, 30 or 90 days.", 400);
     const school = buildSchoolRows(db, now).find((row) => row.id === parts[1]);
@@ -1222,7 +1223,9 @@ export async function handle(method: string, parts: string[], request: Request) 
       return json({ health: healthNow(db.healthChecks), history: healthView(db.healthChecks, new Date()) });
     }
     if (method === "PUT") {
-      const denied = deny(session, ["faculty", "super_admin"]);
+      // Marking the model down changes every school's chat, so only the super admin can do it; the faculty
+      // demo path (the degraded-banner test) stays available outside production.
+      const denied = deny(session, process.env.NODE_ENV === "production" ? ["super_admin"] : ["faculty", "super_admin"]);
       if (denied) return denied;
     if (!session) return fail("Sign in again.", 401);
       const body = healthSchema.safeParse(await request.json().catch(() => ({})));

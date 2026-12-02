@@ -89,3 +89,16 @@ export function sampleChecks(now: number): HealthCheck[] {
   checks.push({ at: new Date(now - 2 * 60_000 - 21 * HOUR - 38 * 60_000).toISOString(), service: "ocr", state: "down", note: "Simulated: the OCR worker restarted.", source: "simulated" });
   return checks.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
+
+/**
+ * Simulated checks are seeded once, so in a store that outlives its seed day they would age out and every
+ * strip would go grey. When the newest simulated check is over an hour old, replace the simulated checks with
+ * a fresh window ending now and keep real and demo checks from the last 24 hours. Returns true when it changed `db`.
+ */
+export function refreshSimulated(db: DB, now: number): boolean {
+  const newest = Math.max(0, ...db.healthChecks.filter((check) => check.source === "simulated").map((check) => Date.parse(check.at)));
+  if (now - newest <= HOUR) return false;
+  const kept = db.healthChecks.filter((check) => check.source !== "simulated" && now - Date.parse(check.at) < 24 * HOUR);
+  db.healthChecks = [...sampleChecks(now), ...kept].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  return true;
+}

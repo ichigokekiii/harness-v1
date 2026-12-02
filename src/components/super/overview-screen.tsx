@@ -138,7 +138,7 @@ export function OverviewScreen() {
               </div>
               <ul className="divide-y divide-line">
                 {data.recent.map((event) => (
-                  <AuditLine key={event.id} event={event} school={event.institutionId ? (schoolName[event.institutionId] ?? event.institutionId) : "No school"} />
+                  <AuditLine key={event.id} event={event} school={event.institutionId ? (data.schools.find((row) => row.id === event.institutionId)?.name ?? schoolName[event.institutionId] ?? event.institutionId) : "No school"} />
                 ))}
               </ul>
             </Card>

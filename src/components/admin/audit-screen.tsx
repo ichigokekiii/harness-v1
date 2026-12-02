@@ -27,7 +27,13 @@ export function AuditScreen({ scope, initial = {} }: { scope: "admin" | "super";
   const query = useQuery({ queryKey: ["audit", scope], queryFn: () => call<{ events: AuditEvent[] }>("/api/harness/audit") });
   const [action, setAction] = useState(initial.action && initial.action in auditActions ? initial.action : "");
   const [person, setPerson] = useState("");
-  const [school, setSchool] = useState(initial.school && initial.school in schoolName ? initial.school : "");
+  const schools = useQuery({
+    queryKey: ["institutions"],
+    enabled: scope === "super",
+    queryFn: () => call<{ institutions: { id: string; name: string }[] }>("/api/harness/institutions"),
+  });
+  const names: Record<string, string> = { ...schoolName, ...Object.fromEntries((schools.data?.institutions ?? []).map((row) => [row.id, row.name])) };
+  const [school, setSchool] = useState(initial.school ?? "");
   const [range, setRange] = useState<(typeof ranges)[number]["key"]>(initial.show ? "7" : "all");
   const events = query.data?.events ?? [];
   const now = query.dataUpdatedAt;
@@ -47,12 +53,12 @@ export function AuditScreen({ scope, initial = {} }: { scope: "admin" | "super";
     { key: "actor", header: "Person", sortValue: (event) => event.actor, cell: (event) => <span className="whitespace-nowrap font-medium">{event.actor}</span> },
     { key: "action", header: "Action", sortValue: (event) => actionLabel(event.action), cell: (event) => <Badge tone={auditActions[event.action as AuditAction]?.tone ?? "neutral"}>{actionLabel(event.action)}</Badge> },
     { key: "detail", header: "Object", cell: (event) => <span className="text-secondary">{withRoleLabels(event.detail)}</span> },
-    ...(scope === "super" ? [{ key: "school", header: "School", cell: (event: AuditEvent) => <span className="whitespace-nowrap">{event.institutionId ? (schoolName[event.institutionId] ?? event.institutionId) : "No school"}</span> }] : []),
+    ...(scope === "super" ? [{ key: "school", header: "School", cell: (event: AuditEvent) => <span className="whitespace-nowrap">{event.institutionId ? (names[event.institutionId] ?? event.institutionId) : "No school"}</span> }] : []),
   ];
 
   function exportCsv(list: AuditEvent[]) {
     const header = ["Time", "Person", "Action", "Object", ...(scope === "super" ? ["School"] : [])];
-    const body = list.map((event) => [event.at, event.actor, actionLabel(event.action), withRoleLabels(event.detail), ...(scope === "super" ? [event.institutionId ? (schoolName[event.institutionId] ?? event.institutionId) : "No school"] : [])]);
+    const body = list.map((event) => [event.at, event.actor, actionLabel(event.action), withRoleLabels(event.detail), ...(scope === "super" ? [event.institutionId ? (names[event.institutionId] ?? event.institutionId) : "No school"] : [])]);
     const url = URL.createObjectURL(new Blob(["\uFEFF", toCsv([header, ...body])], { type: "text/csv;charset=utf-8" }));
     const link = document.createElement("a");
     link.href = url;
@@ -102,7 +108,7 @@ export function AuditScreen({ scope, initial = {} }: { scope: "admin" | "super";
               {scope === "super" ? (
                 <select className={select} aria-label="School" value={school} onChange={(event) => setSchool(event.target.value)}>
                   <option value="">All schools</option>
-                  {Object.entries(schoolName).map(([id, name]) => (
+                  {Object.entries(names).map(([id, name]) => (
                     <option key={id} value={id}>
                       {name}
                     </option>
