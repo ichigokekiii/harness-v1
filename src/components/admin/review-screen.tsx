@@ -94,7 +94,7 @@ export function ReviewScreen({ id }: { id: string }) {
           <ErrorState title="Page not found" body="It may have been reviewed or deleted." />
         </Panel>
       ) : item ? (
-        <Review key={item.id} item={item} waiting={list.data?.items ?? []} router={router} client={client} toast={toast} />
+        <Review key={`${item.id}:${item.status}`} item={item} waiting={list.data?.items ?? []} router={router} client={client} toast={toast} />
       ) : (
         <Panel title="OCR review" crumbs={[{ label: "OCR review", href: "/admin/queue" }]}>
           <div className="grid gap-6 lg:grid-cols-2" role="status" aria-label="Loading the page">
