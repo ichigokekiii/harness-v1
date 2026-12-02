@@ -54,6 +54,8 @@ export function Composer({
     function onKey(event: KeyboardEvent) {
       // An open source sheet or menu takes the first Esc; the next one stops the answer. A row menu (a popover) is always in the
       // page, so only one that is open counts.
+      // Esc in some other text box (renaming a chat in the sidebar) belongs to that box.
+      if (event.target instanceof HTMLInputElement) return;
       if (event.key === "Escape" && !document.querySelector("[role=dialog], [role=menu]:not([popover]), [role=menu]:popover-open")) onStop();
     }
     // Capture: read the page before the sheet's own Esc handler has closed it.

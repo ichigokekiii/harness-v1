@@ -1,5 +1,5 @@
 import type { AnswerVersion, ChatMessage, Citation, DB, FeedbackReason, MessageStatus, Session } from "@/lib/domain";
-import { questionTopic, type Answerer, type AnswerContext, type AnswerEvent, type StartEvent } from "@/server/answerer";
+import { CANNED_THREAD_IDS, questionTopic, type Answerer, type AnswerContext, type AnswerEvent, type StartEvent } from "@/server/answerer";
 import { addAudit, nid, updateDb } from "@/server/db";
 
 /*
@@ -20,6 +20,8 @@ type FinishInput = {
   mode: TurnMode;
   /** The new thread's title when this turn creates it. Defaults to the question. */
   title?: string;
+  /** The canned chat a new thread is a copy of. */
+  cannedId?: string;
   /** For "edit": the user message whose text is replaced and after which everything is dropped. */
   userMessageId?: string;
 };
@@ -51,6 +53,14 @@ export function wipeCitingAnswers(db: DB, documentId: string): void {
       }
     }
   }
+}
+
+/**
+ * Drops the chats that were deleted more than `windowMs` before `at`: they can no longer be restored. The sample chats that
+ * canned answers come from are only ever hidden, so they stay.
+ */
+export function purgeDeletedThreads(db: DB, at: number, windowMs: number): void {
+  db.threads = db.threads.filter((thread) => !thread.deletedAt || CANNED_THREAD_IDS.includes(thread.id) || at - Date.parse(thread.deletedAt) <= windowMs);
 }
 
 function questionRow(db: DB, messageId: string) {
@@ -97,6 +107,7 @@ export function finishTurn(db: DB, input: FinishInput): void {
   } else {
     if (!thread) {
       thread = { id: threadId, title: input.title ?? questionTopic(question), ownerId: session.userId, institutionId: school, updatedAt: now, messages: [] };
+      if (input.cannedId) thread.cannedId = input.cannedId;
       db.threads.unshift(thread);
     }
     const editAt = mode === "edit" ? thread.messages.findIndex((item) => item.id === input.userMessageId && item.role === "user") : -1;
@@ -297,7 +308,7 @@ export async function beginTurn(input: {
       const end = tracker.end(failed ? "error" : "stopped");
       if (end) {
         try {
-          updateDb((db) => finishTurn(db, { session, school, threadId: started.threadId, question, end, mode, title: started.title, userMessageId: input.userMessageId }));
+          updateDb((db) => finishTurn(db, { session, school, threadId: started.threadId, question, end, mode, title: started.title, cannedId: started.cannedId, userMessageId: input.userMessageId }));
         } catch (cause) {
           console.error("Could not save the turn.", cause);
         }

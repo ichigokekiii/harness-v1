@@ -33,7 +33,7 @@ import { useToast } from "@/components/providers";
 import { cn } from "@/lib/cn";
 import type { Role } from "@/lib/domain";
 import { Badge } from "@/components/ui/badge";
-import { inputClass } from "@/components/ui/field";
+import { compactInputClass } from "@/components/ui/field";
 import { RowMenu } from "@/components/ui/row-menu";
 import { groupThreads } from "@/lib/chat-history";
 import { navigation, type NavBadge } from "@/lib/rbac";
@@ -360,8 +360,7 @@ function SidebarBody({
           <RecentList
             label="Chats"
             activePath={pathname}
-            // Date labels show on the chat pages. Elsewhere the list keeps its plain "Chats" heading.
-            now={inChatPath(pathname) ? threads.dataUpdatedAt : undefined}
+            now={threads.dataUpdatedAt}
             actions={chatActions}
             items={threads.data.threads.map((thread) => ({ id: thread.id, title: thread.title, href: `/chat/${thread.id}`, updatedAt: thread.updatedAt, pinned: thread.pinned }))}
           />
@@ -464,7 +463,8 @@ type RecentItem = { id: string; title: string; href: string; updatedAt?: string;
 type ChatActions = {
   rename: (item: RecentItem, title: string) => void;
   pin: (item: RecentItem) => void;
-  remove: (item: RecentItem, open: boolean) => void;
+  /** Resolves once the chat is gone from the list (or the delete failed). */
+  remove: (item: RecentItem, open: boolean) => Promise<void>;
 };
 
 /** Chat row actions: rename, pin or unpin, and delete with a 5 second Undo. Plain functions, so an Undo outlives the row. */
@@ -500,17 +500,15 @@ function useChatActions(): ChatActions {
   return {
     rename: (item, title) => void change(item, { title }, "Renamed the chat."),
     pin: (item) => void change(item, { pinned: !item.pinned }, item.pinned ? `Unpinned ${item.title}.` : `Pinned ${item.title}.`),
-    remove: (item, open) => {
-      void (async () => {
-        try {
-          await call(`/api/harness/threads/${item.id}`, { method: "DELETE" });
-          if (open) router.push("/chat");
-          toast.push(`Deleted ${item.title}.`, { label: "Undo", onClick: () => void restore(item, open) });
-          await client.invalidateQueries({ queryKey: ["threads"] });
-        } catch {
-          toast.push("Couldn't delete that chat. Try again.");
-        }
-      })();
+    remove: async (item, open) => {
+      try {
+        await call(`/api/harness/threads/${item.id}`, { method: "DELETE" });
+        if (open) router.push("/chat");
+        toast.push(`Deleted ${item.title}.`, { label: "Undo", onClick: () => void restore(item, open) });
+        await client.invalidateQueries({ queryKey: ["threads"] });
+      } catch {
+        toast.push("Couldn't delete that chat. Try again.");
+      }
     },
   };
 }
@@ -531,10 +529,20 @@ function RecentList({
   actions?: ChatActions;
 }) {
   const [renaming, setRenaming] = useState<string | null>(null);
+  const box = useRef<HTMLDivElement>(null);
   const dated = items.map((item) => ({ ...item, updatedAt: item.updatedAt ?? "" }));
   const groups = now === undefined ? null : groupThreads(dated, now);
-  // Pinned chats come first even in the plain list.
-  const flat = actions ? [...items.filter((item) => item.pinned), ...items.filter((item) => !item.pinned)] : items;
+  const order = groups ? groups.flatMap((entry) => entry.threads) : items;
+
+  /** Puts focus back on a row link once the list has re-rendered, so a keyboard user is not left on the page body. */
+  function focusRow(href: string | undefined) {
+    if (!href) return;
+    window.setTimeout(() => {
+      for (const link of box.current?.querySelectorAll<HTMLAnchorElement>("a") ?? []) {
+        if (link.getAttribute("href") === href) link.focus();
+      }
+    }, 0);
+  }
 
   const list = (rows: RecentItem[]) => (
     <ul className="flex flex-col gap-px">
@@ -545,11 +553,15 @@ function RecentList({
             <li key={item.id}>
               <RenameRow
                 title={item.title}
-                onSave={(title) => {
+                onSave={(title, refocus) => {
                   setRenaming(null);
                   actions.rename(item, title);
+                  if (refocus) focusRow(item.href);
                 }}
-                onCancel={() => setRenaming(null)}
+                onCancel={(refocus) => {
+                  setRenaming(null);
+                  if (refocus) focusRow(item.href);
+                }}
               />
             </li>
           );
@@ -574,7 +586,16 @@ function RecentList({
                   items={[
                     { label: "Rename", onSelect: () => setRenaming(item.id) },
                     { label: item.pinned ? "Unpin" : "Pin", onSelect: () => actions.pin(item) },
-                    { label: "Delete", tone: "danger", onSelect: () => actions.remove(item, active) },
+                    {
+                      label: "Delete",
+                      tone: "danger",
+                      onSelect: () => {
+                        // Focus moves to the next chat (or the one before it), because this row is about to go.
+                        const at = order.findIndex((other) => other.id === item.id);
+                        const neighbour = order[at + 1] ?? order[at - 1];
+                        void actions.remove(item, active).then(() => focusRow(neighbour?.href));
+                      },
+                    },
                   ]}
                 />
               </span>
@@ -587,26 +608,26 @@ function RecentList({
 
   if (groups) {
     return (
-      <>
+      <div ref={box}>
         {groups.map(({ group, threads }, index) => (
           <section key={group} aria-label={group} className={index > 0 ? "mt-3" : undefined}>
             <h2 className="px-2 pb-1 text-12 font-medium text-muted">{group}</h2>
             {list(threads)}
           </section>
         ))}
-      </>
+      </div>
     );
   }
   return (
-    <>
+    <div ref={box}>
       <h2 className="px-2 pb-1 text-12 font-medium text-muted">{label}</h2>
-      {list(flat)}
-    </>
+      {list(items)}
+    </div>
   );
 }
 
 /** The row turns into a text box. Enter or leaving the box saves, Esc leaves the name as it was. */
-function RenameRow({ title, onSave, onCancel }: { title: string; onSave: (title: string) => void; onCancel: () => void }) {
+function RenameRow({ title, onSave, onCancel }: { title: string; onSave: (title: string, refocus: boolean) => void; onCancel: (refocus: boolean) => void }) {
   const input = useRef<HTMLInputElement>(null);
   const finished = useRef(false);
   const [value, setValue] = useState(title);
@@ -615,31 +636,32 @@ function RenameRow({ title, onSave, onCancel }: { title: string; onSave: (title:
     input.current?.select();
   }, []);
 
-  function finish(save: boolean) {
+  /** `refocus` is true for Enter and Esc. Leaving the box by clicking elsewhere keeps focus where the click went. */
+  function finish(save: boolean, refocus: boolean) {
     if (finished.current) return;
     finished.current = true;
     const next = value.trim();
-    if (save && next && next !== title) onSave(next);
-    else onCancel();
+    if (save && next && next !== title) onSave(next, refocus);
+    else onCancel(refocus);
   }
 
   return (
     <input
       ref={input}
-      className={cn(inputClass.replace("px-3", "px-2"), "h-9")}
+      className={cn(compactInputClass, "h-9")}
       aria-label="Chat name"
       maxLength={80}
       value={value}
       onChange={(event) => setValue(event.target.value)}
-      onBlur={() => finish(true)}
+      onBlur={() => finish(true, false)}
       onKeyDown={(event) => {
         if (event.key === "Enter") {
           event.preventDefault();
-          finish(true);
+          finish(true, true);
         }
         if (event.key === "Escape") {
           event.preventDefault();
-          finish(false);
+          finish(false, true);
         }
       }}
     />

@@ -23,7 +23,7 @@ import { healthNow, healthView, recordCheck, refreshSimulated } from "@/server/h
 import { decideSignup, schoolForEmail, unassignedCount } from "@/server/signups";
 import { addAudit, loadDb, nid, resetDb, saveDb, updateDb, visibleDocs } from "@/server/db";
 import { answererFor } from "@/server/answerer";
-import { beginTurn, drain, ndjsonStream, rateAnswer, streamingThreads, wipeCitingAnswers } from "@/server/turns";
+import { beginTurn, drain, ndjsonStream, purgeDeletedThreads, rateAnswer, streamingThreads, wipeCitingAnswers } from "@/server/turns";
 
 const loginSchema = z.object({
   username: z.string().trim().min(1, "Enter a username."),
@@ -391,8 +391,7 @@ export async function handle(method: string, parts: string[], request: Request) 
       updateDb((next) => {
         const thread = next.threads.find((item) => item.id === parts[1]);
         if (thread) thread.deletedAt = new Date(at).toISOString();
-        // What can no longer be restored is gone for good.
-        next.threads = next.threads.filter((item) => !item.deletedAt || at - Date.parse(item.deletedAt) <= RESTORE_WINDOW_MS);
+        purgeDeletedThreads(next, at, RESTORE_WINDOW_MS);
       });
       return json({ ok: true });
     }

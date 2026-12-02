@@ -6,7 +6,7 @@ export { Card, CardHeader } from "./card";
 export { ConfirmDialog } from "./confirm-dialog";
 export { DataTable } from "./data-table";
 export type { Column } from "./data-table";
-export { Field, inputClass } from "./field";
+export { Field, compactInputClass, inputClass } from "./field";
 export { StatTile } from "./stat-tile";
 export type { Delta } from "./stat-tile";
 export { EmptyState, ErrorState, Skeleton } from "./states";

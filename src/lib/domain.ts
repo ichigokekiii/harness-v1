@@ -108,6 +108,8 @@ export type Thread = {
   pinned?: boolean;
   /** Set when the chat is deleted. The chat is hidden at once and can be restored for a few minutes. */
   deletedAt?: string;
+  /** The canned sample chat this chat answers from (its id). A copy is found by this, never by its title, which the owner can change. */
+  cannedId?: string;
   /** The person renamed the chat, so a changed first question no longer retitles it. */
   titleEdited?: boolean;
 };

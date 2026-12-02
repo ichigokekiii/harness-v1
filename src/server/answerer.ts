@@ -35,6 +35,8 @@ export type AnswerEvent =
       messageId: string;
       /** Set when this turn creates the thread. */
       title?: string;
+      /** Set with `title` when the new thread is a person's copy of a canned chat. */
+      cannedId?: string;
       /** Best guess at how the answer will end, so a stopped or failed partial still has a state. `done` carries the real one. */
       kind?: AnswerKind;
       source?: "sample" | "live";
@@ -59,6 +61,9 @@ export function questionTopic(text: string) {
 }
 
 /** Known threads belong to a school: a question only reaches the sample thread of the asker's own school. */
+/** The seeded sample chats that canned questions are answered from. They are never purged, only hidden. */
+export const CANNED_THREAD_IDS: readonly string[] = ["thread-ecosystems", "thread-conflict", "thread-superseded", "thread-north-attendance"];
+
 function routeQuestion(text: string, institutionId: string) {
   const value = text.toLowerCase();
   if (institutionId === "inst-north") {
@@ -121,7 +126,7 @@ function restrict(message: ChatMessage, allow: (citation: Citation) => boolean):
 
 const answered = (message: ChatMessage) => message.role === "assistant" && (message.status === undefined || message.status === "done");
 
-type Plan = { threadId: string; title?: string; message: ChatMessage };
+type Plan = { threadId: string; title?: string; cannedId?: string; message: ChatMessage };
 
 /** Today's routing, unchanged: per-school canned threads, the asker's own copy and its reuse, decline, and the model-down search copy. */
 function plan(question: string, ctx: AnswerContext): Plan {
@@ -129,13 +134,13 @@ function plan(question: string, ctx: AnswerContext): Plan {
   const down = healthNow(db.healthChecks).model === "down";
   const knownId = routeQuestion(question, school);
   const known = knownId ? db.threads.find((thread) => thread.id === knownId && thread.institutionId === school) : undefined;
-  // A deleted chat is not the asker's own copy any more: asking again starts a new one.
+  // The canned chat answers from its id, so deleting or renaming it changes nothing for anyone else. The asker's own chat
+  // is the canned chat itself when they own it and it is not deleted, else their copy, found by `cannedId` (never by title).
+  // A deleted chat is not the asker's own any more: asking again starts a new one.
   const own = known
-    ? known.ownerId === session.userId
-      ? known.deletedAt
-        ? undefined
-        : known
-      : db.threads.find((thread) => thread.ownerId === session.userId && !thread.deletedAt && thread.title === known.title && thread.institutionId === school)
+    ? known.ownerId === session.userId && !known.deletedAt
+      ? known
+      : db.threads.find((thread) => thread.ownerId === session.userId && !thread.deletedAt && thread.cannedId === known.id && thread.institutionId === school)
     : undefined;
   const visible = new Set(visibleDocs(db, session).map((doc) => doc.id));
 
@@ -159,7 +164,9 @@ function plan(question: string, ctx: AnswerContext): Plan {
 
   const threadId = ctx.threadId ?? own?.id ?? nid("thread");
   const creates = !ctx.threadId && !own;
-  return { threadId, title: creates ? (known?.title ?? questionTopic(question)) : undefined, message };
+  // A copy keeps the sample's name, unless its owner gave the sample a name of their own.
+  const title = creates ? (known && !known.titleEdited ? known.title : questionTopic(question)) : undefined;
+  return { threadId, title, cannedId: creates ? known?.id : undefined, message };
 }
 
 function mockPaceMs() {
@@ -188,8 +195,8 @@ function words(content: string) {
 
 export const mockAnswerer: Answerer = {
   async *answer(question, ctx) {
-    const { threadId, title, message } = plan(question, ctx);
-    yield { type: "start", threadId, messageId: message.id, title, kind: message.kind, source: message.source };
+    const { threadId, title, cannedId, message } = plan(question, ctx);
+    yield { type: "start", threadId, messageId: message.id, title, cannedId, kind: message.kind, source: message.source };
     if (ctx.signal.aborted) return;
     yield { type: "citations", citations: message.citations ?? [] };
     if (ctx.signal.aborted) return;

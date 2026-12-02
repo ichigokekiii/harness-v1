@@ -3,7 +3,7 @@ import { MARKER, copyWithSources, remarkCitations, renumberMarkers, stripMarkers
 import { mockAnswerer, type Answerer, type AnswerContext, type AnswerEvent } from "../src/server/answerer";
 import { groupThreads, matchLine } from "../src/lib/chat-history";
 import { freshDb, loadDb, resetDb } from "../src/server/db";
-import { beginTurn, finishTurn, wipeCitingAnswers } from "../src/server/turns";
+import { beginTurn, finishTurn, purgeDeletedThreads, wipeCitingAnswers } from "../src/server/turns";
 
 // Chat checks. Later Phase 3 tasks append blocks below.
 const check = (label: string, actual: unknown, wanted: unknown) => {
@@ -293,6 +293,57 @@ async function answererChecks() {
   const firstOfTitled = titled.messages[0];
   finishTurn(titleDb, { ...titleBase, question: "Plan my weekend away", end: { status: "done", message: answerOf("msg-t4") }, mode: "edit", userMessageId: firstOfTitled?.id });
   check("a renamed chat keeps its name when the first question is edited", titled.title, "Trip plans");
+
+  // P3.6: canned answers come from the sample chat by its id, so its owner deleting or renaming it changes nothing for others.
+  const asMira = (db: DB): Session => {
+    const user = db.users.find((candidate) => candidate.username === "mira");
+    if (!user) throw new Error("no second teacher");
+    return { ...teacher, userId: user.id, username: "mira", name: user.name };
+  };
+  const askCanned = async (db: DB, who: Session, question: string) => {
+    const events = await collect(mockAnswerer.answer(question, context(db, { session: who })));
+    const opening = events[0];
+    if (opening?.type !== "start") throw new Error("no start");
+    const message = doneOf(events);
+    finishTurn(db, { session: who, school: "inst-sample", threadId: opening.threadId, question, end: { status: "done", message }, mode: "new", title: opening.title, cannedId: opening.cannedId });
+    return { threadId: opening.threadId, message };
+  };
+  const hour = 60 * 60_000;
+
+  // (a) The owner deletes the canned chat and a later delete purges everything past the window. Another teacher still gets the cited answer.
+  const purgeDb = freshDb();
+  const cannedChat = purgeDb.threads.find((thread) => thread.id === "thread-ecosystems");
+  if (!cannedChat) throw new Error("no canned chat");
+  const deletedAt = Date.now() - 2 * hour;
+  cannedChat.deletedAt = new Date(deletedAt).toISOString();
+  purgeDeletedThreads(purgeDb, Date.now(), 5 * 60_000);
+  check("a deleted sample chat is hidden, never purged", purgeDb.threads.some((thread) => thread.id === "thread-ecosystems"), true);
+  purgeDb.threads.push({ id: "thread-own-old", title: "Mine", ownerId: "user-faculty", institutionId: "inst-sample", updatedAt: new Date().toISOString(), messages: [], deletedAt: new Date(deletedAt).toISOString() });
+  purgeDb.threads.push({ id: "thread-own-new", title: "Recent", ownerId: "user-faculty", institutionId: "inst-sample", updatedAt: new Date().toISOString(), messages: [], deletedAt: new Date().toISOString() });
+  purgeDeletedThreads(purgeDb, Date.now(), 5 * 60_000);
+  check("a user's chat deleted past the window is purged, a recent one is kept", [purgeDb.threads.some((thread) => thread.id === "thread-own-old"), purgeDb.threads.some((thread) => thread.id === "thread-own-new")], [false, true]);
+  const afterPurge = await askCanned(purgeDb, asMira(purgeDb), ecosystems);
+  check("another teacher still gets the cited answer after the owner deleted the sample chat", [afterPurge.message.kind, afterPurge.message.citations?.length], ["grounded", 2]);
+  const ownerAgain = await askCanned(purgeDb, teacher, ecosystems);
+  check("the owner asking after deleting gets a new chat, not the hidden one", [ownerAgain.threadId === "thread-ecosystems", ownerAgain.message.kind], [false, "grounded"]);
+  check("and it is found again by the next ask", (await askCanned(purgeDb, teacher, ecosystems)).threadId, ownerAgain.threadId);
+
+  // (b) The owner renames the sample chat. A teacher asking twice still gets one copy, and the copy keeps the question's name.
+  const renameDb = freshDb();
+  const renamed = renameDb.threads.find((thread) => thread.id === "thread-ecosystems");
+  if (!renamed) throw new Error("no canned chat");
+  renamed.title = "My own name";
+  renamed.titleEdited = true;
+  const miraSession = asMira(renameDb);
+  const firstCopy = await askCanned(renameDb, miraSession, ecosystems);
+  const secondCopy = await askCanned(renameDb, miraSession, ecosystems);
+  check("a second ask reuses the first copy", [secondCopy.threadId, secondCopy.message.id], [firstCopy.threadId, firstCopy.message.id]);
+  check("one copy for that teacher, named after the question", renameDb.threads.filter((thread) => thread.ownerId === miraSession.userId).map((thread) => [thread.cannedId, thread.title]), [["thread-ecosystems", ecosystems.slice(0, 64)]]);
+  // Renaming the copy does not break the link either.
+  const mine = renameDb.threads.find((thread) => thread.id === firstCopy.threadId);
+  if (!mine) throw new Error("no copy");
+  mine.title = "Renamed copy";
+  check("a renamed copy is still the teacher's copy", (await askCanned(renameDb, miraSession, ecosystems)).threadId, firstCopy.threadId);
 
   // P3.4: copy text is the answer without markers plus a Sources line.
   check("copy with sources", copyWithSources("A.⟦1⟧ B.⟦2⟧", [{ ...cite, title: "Guide", page: 3 }, { ...cite, title: "Memo", page: 1 }]), "A. B.\n\nSources: Guide, page 3; Memo, page 1");

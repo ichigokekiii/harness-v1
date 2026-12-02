@@ -767,6 +767,23 @@ test.describe("chat", () => {
       await expect(sidebar(page).getByRole("region", { name: "Today" }).getByRole("link")).toHaveText(["Plan the field day schedule"]);
     });
 
+    test("the date groups show on every faculty page, not only in chat", async ({ page }) => {
+      await login(page, "faculty");
+      await api(page, "POST", "threads/ask", { text: "Plan the field day schedule" });
+      for (const path of ["/chat", "/library", "/forms"]) {
+        await page.goto(path);
+        await expect(sidebar(page).getByRole("heading", { level: 2 })).toHaveText(["Today", "Older"]);
+        await expect(sidebar(page).getByRole("region", { name: "Older" }).getByRole("link")).toHaveText(["Grade 7 ecosystems", "Lab hours disagree", "Attendance policy"]);
+      }
+      // The menu works there too.
+      await page.goto("/library");
+      await rowMenu(page, "Attendance policy", "Pin");
+      await expect(sidebar(page).getByRole("heading", { level: 2 })).toHaveText(["Pinned", "Today", "Older"]);
+      // Boards in Space keep their plain list.
+      await page.goto("/space");
+      await expect(sidebar(page).getByRole("heading", { level: 2, name: "Boards" })).toBeVisible();
+    });
+
     test("a chat from 3 days ago sits under Previous 7 days", async ({ page }) => {
       await login(page, "faculty");
       await api(page, "POST", "threads/ask", { text: "Plan the field day schedule" });
@@ -808,6 +825,53 @@ test.describe("chat", () => {
       await sidebar(page).getByRole("textbox", { name: "Chat name" }).fill("Never saved");
       await page.keyboard.press("Escape");
       await expect(sidebar(page).getByRole("link", { name: "Lab hours question", exact: true })).toBeVisible();
+      // Focus comes back to the row after Esc and after Enter.
+      await expect(sidebar(page).getByRole("link", { name: "Lab hours question", exact: true })).toBeFocused();
+      await rowMenu(page, "Lab hours question", "Rename");
+      await sidebar(page).getByRole("textbox", { name: "Chat name" }).fill("Lab hours again");
+      await page.keyboard.press("Enter");
+      await expect(sidebar(page).getByRole("link", { name: "Lab hours again", exact: true })).toBeFocused();
+    });
+
+    test("Esc in the rename box does not stop an answer that is being written", async ({ page }) => {
+      await login(page, "faculty");
+      await page.goto("/chat/thread-ecosystems?pace=80");
+      await page.getByLabel("Message").fill("Tell me more about ecosystems.");
+      await page.getByRole("button", { name: "Send" }).click();
+      await expect(page.getByRole("button", { name: "Stop" })).toBeVisible();
+      await rowMenu(page, "Lab hours disagree", "Rename");
+      await sidebar(page).getByRole("textbox", { name: "Chat name" }).fill("Not saved");
+      await page.keyboard.press("Escape");
+      await expect(sidebar(page).getByRole("link", { name: "Lab hours disagree", exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Stop" })).toBeVisible();
+      await expect(page.getByText("Stopped", { exact: true })).toHaveCount(0);
+    });
+
+    test("deleting a chat moves focus to the next one", async ({ page }) => {
+      await login(page, "faculty");
+      await page.goto("/chat");
+      await rowMenu(page, "Lab hours disagree", "Delete");
+      await expect(sidebar(page).getByRole("link", { name: "Lab hours disagree" })).toHaveCount(0);
+      await expect(sidebar(page).getByRole("link", { name: "Attendance policy", exact: true })).toBeFocused();
+    });
+
+    test("the owner deleting or renaming a sample chat does not change other teachers' answers", async ({ page }) => {
+      await login(page, "faculty");
+      expect((await api(page, "POST", "threads/thread-ecosystems", { title: "Mine now" })).status).toBe(200);
+      expect((await api(page, "DELETE", "threads/thread-ecosystems")).status).toBe(200);
+      // Another delete runs the purge, which leaves the sample chat in place.
+      expect((await api(page, "DELETE", "threads/thread-conflict")).status).toBe(200);
+      await login(page, "mira");
+      type Cited = { thread: { messages: { role: string; kind?: string; citations?: unknown[] }[] } };
+      const first = (await api<{ threadId: string }>(page, "POST", "threads/ask", { text: ecosystems })).data.threadId;
+      const second = (await api<{ threadId: string }>(page, "POST", "threads/ask", { text: ecosystems })).data.threadId;
+      expect(second).toBe(first);
+      const answer = (await api<Cited>(page, "GET", `threads/${first}`)).data.thread.messages.find((message) => message.role === "assistant");
+      expect(answer?.kind).toBe("grounded");
+      expect(answer?.citations?.length).toBeGreaterThan(0);
+      const copies = (await api<{ threads: ThreadRow[] }>(page, "GET", "threads")).data.threads;
+      // One copy, named after the question because the owner gave the sample chat a name of their own.
+      expect(copies.map((thread) => [thread.id, thread.title])).toEqual([[first, ecosystems]]);
     });
 
     test("a deleted chat can be undone for 5 seconds", async ({ page }) => {
