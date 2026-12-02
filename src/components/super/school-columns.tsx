@@ -1,10 +1,31 @@
+"use client";
+
 import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
 import { Sparkline } from "@/components/charts";
 import { Badge, type Column } from "@/components/ui";
 import { flagLabel } from "@/lib/school-status";
 import type { SchoolRow } from "@/server/super-overview";
 
 /* The school columns the Overview and Institutions share, so the two tables cannot disagree. */
+
+/** The table renders a phone card and a table row for every school and hides one with CSS. A chart in the hidden one has no width, so mount it only when it can be seen. */
+function WhenVisible({ children }: { children: React.ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    const element = box.current;
+    if (!element) return;
+    const watch = new ResizeObserver(() => setShown(element.offsetWidth > 0));
+    watch.observe(element);
+    return () => watch.disconnect();
+  }, []);
+  return (
+    <div ref={box} className="min-h-8 min-w-24">
+      {shown ? children : null}
+    </div>
+  );
+}
 
 function seen(at: string | null, now: string) {
   if (!at) return "Never";
@@ -62,7 +83,11 @@ export function schoolColumns({ now, withCity }: { now: string; withCity: boolea
     {
       key: "questions",
       header: "Questions, 8 weeks",
-      cell: (row) => <Sparkline data={row.questionsWeekly} unit="questions" tone="neutral" height={32} label={`${row.name}: questions per week`} />,
+      cell: (row) => (
+        <WhenVisible>
+          <Sparkline data={row.questionsWeekly} unit="questions" tone="neutral" height={32} label={`${row.name}: questions per week`} />
+        </WhenVisible>
+      ),
     },
     {
       key: "status",

@@ -16,8 +16,14 @@ Open http://127.0.0.1:3100/login. Demo password for every role is `123456`.
 | Username | Role | Lands on |
 |----------|------|----------|
 | `faculty` | Teacher | Chat |
-| `admin` | Institution admin | Admin queue |
-| `superadmin` | Super admin | Super overview |
+| `admin` | Institution admin, Sample Academy | Home |
+| `superadmin` | Super admin, all schools | Overview |
+| `mira`, `elena` | Teachers, Sample Academy | Chat |
+| `faculty-north`, `lea-north`, `noel-north` | Teachers, North Demo School | Chat |
+| `admin-north` | Institution admin, North Demo School | Home |
+| `juan`, `maria` (Sample Academy), `rosa-north` (North), `kai` (no school) | Pending sign-ups. They cannot sign in until approved. | |
+
+v2 runs on port 3200: `PORT=3200 pnpm dev`. A sign-up whose email ends in `@sampleacademy.test` or `@northdemo.test` joins that school. Any other email waits for the super admin on Accounts.
 
 ## Deploy on Vercel
 

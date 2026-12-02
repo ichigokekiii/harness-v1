@@ -4,7 +4,6 @@ import type {
   Account,
   Thread,
   AnswerKind,
-  AuditEvent,
   Board,
   ChatMessage,
   DB,
@@ -648,7 +647,7 @@ export async function handle(method: string, parts: string[], request: Request) 
           detail: `${session.name} asked to retire ${doc?.title ?? "a document"}.`,
           documentId: doc?.id,
           openedBy: session.name,
-          institutionId: doc?.institutionId ?? "inst-sample",
+          institutionId: doc?.institutionId ?? school ?? "",
           createdAt: new Date().toISOString(),
         });
       });
