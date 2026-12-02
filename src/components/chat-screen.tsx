@@ -1,19 +1,19 @@
 "use client";
 
-import { ArrowDown, Check, Copy, Warning, X } from "@phosphor-icons/react";
+import { ArrowDown, Warning, X } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion, useReducedMotion } from "motion/react";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { call } from "@/api/client";
+import { AnswerActions, QuestionBubble } from "@/components/chat/answer-actions";
 import { Composer } from "@/components/chat/composer";
 import { ChatMarkdown } from "@/components/chat/markdown";
-import { useAnswerStream, withLiveTurn } from "@/components/chat/use-answer-stream";
+import { LIVE_ASSISTANT_ID, LIVE_USER_ID, useAnswerStream, withLiveTurn } from "@/components/chat/use-answer-stream";
 import { FileCard } from "@/components/file-card";
 import { useToast } from "@/components/providers";
 import { Shell } from "@/components/shell";
 import { Button } from "@/components/ui/button";
 import type { ChatMessage, Health, Thread } from "@/lib/domain";
-import { stripMarkers } from "@/lib/markdown-citations";
 
 type ThreadResponse = { thread: Thread; health: Health };
 type Citation = NonNullable<ChatMessage["citations"]>[number];
@@ -43,6 +43,7 @@ function ChatColumn({ threadId }: { threadId?: string }) {
   });
   const health = useQuery({ queryKey: ["health"], queryFn: () => call<{ health: Health }>("/api/harness/health") });
   const [source, setSource] = useState<Citation | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const stream = useAnswerStream(threadId);
   const live = stream.turn;
   const toast = useToast();
@@ -64,6 +65,25 @@ function ChatColumn({ threadId }: { threadId?: string }) {
   const messages = withLiveTurn(thread.data?.thread.messages ?? [], live);
   const { ref: scrollRef, away, onScroll, follow, jump } = useFollow(threadId, messages, live?.text.length ?? 0, stream.streaming);
 
+  // Another chat on the same screen starts without an open editor.
+  const [editedThread, setEditedThread] = useState(threadId);
+  if (editedThread !== threadId) {
+    setEditedThread(threadId);
+    setEditingId(null);
+  }
+
+  function closeEditor() {
+    setEditingId(null);
+    document.getElementById("composer")?.focus();
+  }
+
+  /** Up arrow in an empty composer: the last question this chat has saved opens for editing. */
+  function editLast() {
+    if (!threadId || stream.busy) return;
+    const lastQuestion = messages.findLast((message) => message.role === "user" && message.id !== LIVE_USER_ID);
+    if (lastQuestion) setEditingId(lastQuestion.id);
+  }
+
   function openSource(citation: Citation) {
     setSource(citation);
     void call("/api/harness/activity/open", { method: "POST", body: { title: citation.title, docId: citation.docId, page: citation.page } });
@@ -80,6 +100,7 @@ function ChatColumn({ threadId }: { threadId?: string }) {
         void stream.send(value);
       }}
       onStop={stream.stop}
+      onEditLast={editLast}
       autoFocus={empty}
     />
   );
@@ -92,6 +113,15 @@ function ChatColumn({ threadId }: { threadId?: string }) {
       ticketDone={ticket.isSuccess}
       ticketPending={ticket.isPending}
       busy={stream.busy}
+      canEdit={Boolean(threadId) && !stream.busy}
+      editingId={editingId}
+      onEdit={setEditingId}
+      onCancelEdit={closeEditor}
+      onSaveEdit={(message, text) => {
+        setEditingId(null);
+        follow();
+        void stream.edit(message, text);
+      }}
       onAgain={(message) => {
         follow();
         void stream.again(message);
@@ -229,6 +259,11 @@ function ThreadBody({
   ticketDone,
   ticketPending,
   busy,
+  canEdit,
+  editingId,
+  onEdit,
+  onCancelEdit,
+  onSaveEdit,
   onAgain,
 }: {
   messages: ChatMessage[];
@@ -237,6 +272,11 @@ function ThreadBody({
   ticketDone: boolean;
   ticketPending: boolean;
   busy: boolean;
+  canEdit: boolean;
+  editingId: string | null;
+  onEdit: (id: string) => void;
+  onCancelEdit: () => void;
+  onSaveEdit: (message: ChatMessage, text: string) => void;
   onAgain: (message: ChatMessage) => void;
 }) {
   // A sent question is shown at once and saved later under another id: seen by its text, it does not animate in twice.
@@ -251,7 +291,7 @@ function ThreadBody({
 
   return (
     <div className="space-y-8 pt-6">
-      {messages.map((message) => {
+      {messages.map((message, index) => {
         // An answer that is still being written appears without the entrance, so it does not blink when its id arrives.
         const isNew = !seen.has(keyOf(message)) && message.status !== "streaming";
         const entrance = reduceMotion
@@ -262,8 +302,16 @@ function ThreadBody({
               transition: { duration: 0.22, ease: [0.16, 1, 0.3, 1] as const },
             };
         return message.role === "user" ? (
-          <motion.article key={message.id} className="flex justify-end" {...entrance}>
-            <p className="max-w-[78%] whitespace-pre-wrap rounded-[22px] bg-bubble px-4 py-2.5 text-15 leading-6">{message.content}</p>
+          <motion.article key={message.id} className="group/question" {...entrance}>
+            <QuestionBubble
+              message={message}
+              canEdit={canEdit && message.id !== LIVE_USER_ID}
+              editing={editingId === message.id}
+              replacesAfter={index < messages.length - 1}
+              onEdit={() => onEdit(message.id)}
+              onCancel={onCancelEdit}
+              onSave={(text) => onSaveEdit(message, text)}
+            />
           </motion.article>
         ) : (
           <motion.div key={message.id} {...entrance}>
@@ -303,18 +351,28 @@ function AssistantTurn({
   ticketDone: boolean;
   ticketPending: boolean;
 }) {
-  const [copied, setCopied] = useState(false);
-  const citations = message.citations ?? [];
-  const status = message.status ?? "done";
+  const earlier = message.earlier ?? [];
+  const total = earlier.length + 1;
+  // A new version (a regenerate settled) shows the latest again.
+  const versionKey = `${message.id}:${message.createdAt}:${total}`;
+  const [picked, setPicked] = useState<{ key: string; index: number } | null>(null);
+  const index = picked?.key === versionKey ? Math.min(picked.index, total - 1) : total - 1;
+  const viewingLatest = index === total - 1;
+  // An earlier version is read-only: its body, sources and state, nothing to act on.
+  const shown = viewingLatest
+    ? { content: message.content, kind: message.kind, citations: message.citations ?? [], status: message.status ?? "done" }
+    : { content: earlier[index]?.content ?? "", kind: earlier[index]?.kind, citations: earlier[index]?.citations ?? [], status: earlier[index]?.status ?? "done" };
+  const citations = shown.citations;
+  const status = shown.status;
   const writing = status === "streaming";
   // A cut-off answer lists only the sources its words already reached.
-  const cards = writing ? [] : status === "done" ? citations : citations.filter((_citation, index) => message.content.includes(`⟦${index + 1}⟧`));
-  const openCitation = (index: number) => {
-    const citation = citations[index - 1];
+  const cards = writing ? [] : status === "done" ? citations : citations.filter((_citation, position) => shown.content.includes(`⟦${position + 1}⟧`));
+  const openCitation = (position: number) => {
+    const citation = citations[position - 1];
     if (citation) onCite(citation);
   };
-  const flag =
-    message.kind === "conflict" ? "Sources disagree" : message.kind === "superseded" ? "This passage is superseded" : null;
+  const flag = shown.kind === "conflict" ? "Sources disagree" : shown.kind === "superseded" ? "This passage is superseded" : null;
+  const saved = message.id !== LIVE_ASSISTANT_ID;
 
   return (
     <article className="group" aria-busy={writing || undefined}>
@@ -324,12 +382,12 @@ function AssistantTurn({
           {flag}
         </p>
       ) : null}
-      {writing && !message.content ? (
+      {writing && !shown.content ? (
         <p className="animate-pulse text-15 text-muted" role="status">
           Searching the library
         </p>
       ) : (
-        <ChatMarkdown content={message.content} citations={citations} onOpen={openCitation} />
+        <ChatMarkdown content={shown.content} citations={citations} onOpen={openCitation} />
       )}
       {citations
         .filter((citation) => citation.status === "superseded" && citation.note)
@@ -355,7 +413,7 @@ function AssistantTurn({
       {status === "stopped" ? (
         <div className="mt-3 flex items-center gap-3">
           <p className="text-13 text-muted">Stopped</p>
-          {latest ? (
+          {latest && viewingLatest ? (
             <Button variant="secondary" size="sm" disabled={busy} onClick={onAgain}>
               Regenerate
             </Button>
@@ -374,31 +432,14 @@ function AssistantTurn({
         </p>
       ) : null}
       {!writing ? (
-        <div className="mt-2 flex items-center gap-1">
-          <button
-            className="inline-flex size-8 items-center justify-center rounded-lg text-muted hover:bg-soft hover:text-ink"
-            type="button"
-            aria-label={copied ? "Copied" : "Copy answer"}
-            title={copied ? "Copied" : "Copy"}
-            onClick={() => {
-              void navigator.clipboard?.writeText(stripMarkers(message.content));
-              setCopied(true);
-              window.setTimeout(() => setCopied(false), 1400);
-            }}
-          >
-            {copied ? <Check size={16} /> : <Copy size={16} />}
-          </button>
-          {message.kind === "decline" || message.kind === "search" ? (
-            <button
-              className="inline-flex h-8 items-center rounded-full border border-line px-3 text-13 hover:bg-soft disabled:text-muted"
-              type="button"
-              disabled={ticketDone || ticketPending}
-              onClick={onTicket}
-            >
-              {ticketDone ? "Reported to the registrar" : "Report missing document"}
-            </button>
-          ) : null}
-        </div>
+        <AnswerActions
+          content={shown.content}
+          citations={citations}
+          version={total > 1 ? { index, total, onChange: (next) => setPicked({ key: versionKey, index: next }) } : null}
+          onRegenerate={latest && viewingLatest && saved && status === "done" ? onAgain : null}
+          regenerateDisabled={busy}
+          report={viewingLatest && (shown.kind === "decline" || shown.kind === "search") ? { onTicket, done: ticketDone, pending: ticketPending } : null}
+        />
       ) : null}
     </article>
   );

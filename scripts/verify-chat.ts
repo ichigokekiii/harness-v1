@@ -1,8 +1,8 @@
 import type { ChatMessage, DB, Session } from "../src/lib/domain";
-import { MARKER, remarkCitations, renumberMarkers, stripMarkers, type MdNode } from "../src/lib/markdown-citations";
+import { MARKER, copyWithSources, remarkCitations, renumberMarkers, stripMarkers, type MdNode } from "../src/lib/markdown-citations";
 import { mockAnswerer, type Answerer, type AnswerContext, type AnswerEvent } from "../src/server/answerer";
 import { freshDb, loadDb, resetDb } from "../src/server/db";
-import { beginTurn, finishTurn } from "../src/server/turns";
+import { beginTurn, finishTurn, wipeCitingAnswers } from "../src/server/turns";
 
 // Chat checks. Later Phase 3 tasks append blocks below.
 const check = (label: string, actual: unknown, wanted: unknown) => {
@@ -197,6 +197,58 @@ async function answererChecks() {
   check("hanging up at the error event saves an error, not a stop", [hungUp?.messages[1]?.status, hungUp?.messages[1]?.content], ["error", "No reliable "]);
   check("and writes no audit row", questionRows(loadDb()).length - rowsAtStart, 0);
   delete process.env.VERCEL;
+
+  // P3.4: regenerate a done answer keeps both bodies, one row per question, and clears the old rating.
+  const regenDb = freshDb();
+  const regenBase = { ...base, threadId: "thread-p34", question: "Plan my weekend trip" };
+  const cite = regenDb.threads.find((thread) => thread.id === "thread-ecosystems")?.messages[1]?.citations?.[0];
+  if (!cite) throw new Error("no seeded citation");
+  const firstBody: ChatMessage = { id: "msg-p34", role: "assistant", kind: "grounded", content: "First body.⟦1⟧", createdAt: "2026-12-01T10:00:00.000Z", citations: [cite], source: "sample", status: "done" };
+  finishTurn(regenDb, { ...regenBase, end: { status: "done", message: firstBody }, mode: "new" });
+  const regenRow = () => questionRows(regenDb).find((event) => event.meta?.kind === "question" && event.meta.messageId === "msg-p34");
+  const asked = questionRows(regenDb).length;
+  const rated = regenRow();
+  if (rated?.meta?.kind === "question") rated.meta = { ...rated.meta, rating: "down", reason: "wrong" };
+  const second: ChatMessage = { ...firstBody, content: "Second body, no source.", citations: [], createdAt: "2026-12-01T10:05:00.000Z" };
+  finishTurn(regenDb, { ...regenBase, end: { status: "done", message: second }, mode: "regenerate" });
+  const regenerated2 = regenDb.threads.find((thread) => thread.id === "thread-p34")?.messages[1];
+  check("regenerating a done answer keeps the first body in earlier", [regenerated2?.earlier?.length, regenerated2?.earlier?.[0]?.content, regenerated2?.content], [1, "First body.⟦1⟧", "Second body, no source."]);
+  check("the thread still holds one question and one answer", regenDb.threads.find((thread) => thread.id === "thread-p34")?.messages.map((message) => message.role), ["user", "assistant"]);
+  check("regenerate leaves the question count unchanged", questionRows(regenDb).length, asked);
+  const afterRegen = regenRow()?.meta;
+  check("the row follows the new body and loses its rating", afterRegen?.kind === "question" ? [afterRegen.answered, afterRegen.rating, afterRegen.reason] : null, [false, undefined, undefined]);
+  finishTurn(regenDb, { ...regenBase, end: { status: "done", message: { ...firstBody, content: "Third body.⟦1⟧", createdAt: "2026-12-01T10:10:00.000Z" } }, mode: "regenerate" });
+  check("a third body makes three versions", regenDb.threads.find((thread) => thread.id === "thread-p34")?.messages[1]?.earlier?.map((version) => version.content), ["First body.⟦1⟧", "Second body, no source."]);
+
+  // P3.4: edit truncates after the edited message and writes a new row; the old rows stay.
+  const editDb = freshDb();
+  const editBase = { ...base, threadId: "thread-p34-edit" };
+  const answerOf = (id: string): ChatMessage => ({ ...firstBody, id, content: `Answer ${id}.⟦1⟧` });
+  finishTurn(editDb, { ...editBase, question: "Plan my weekend trip", end: { status: "done", message: answerOf("msg-e1") }, mode: "new" });
+  finishTurn(editDb, { ...editBase, question: "Plan my week", end: { status: "done", message: answerOf("msg-e2") }, mode: "new" });
+  const firstUser = editDb.threads.find((thread) => thread.id === "thread-p34-edit")?.messages[0];
+  check("two turns before the edit", editDb.threads.find((thread) => thread.id === "thread-p34-edit")?.messages.length, 4);
+  const rowsBeforeEdit = questionRows(editDb).length;
+  finishTurn(editDb, { ...editBase, question: "Plan my day", end: { status: "done", message: answerOf("msg-e3") }, mode: "edit", userMessageId: firstUser?.id });
+  const edited = editDb.threads.find((thread) => thread.id === "thread-p34-edit")?.messages;
+  check("edit keeps the edited question and drops everything after it", [edited?.map((message) => message.role), edited?.[0]?.id === firstUser?.id, edited?.[0]?.content, edited?.[1]?.id], [["user", "assistant"], true, "Plan my day", "msg-e3"]);
+  check("edit adds one new row and keeps the old ones", [questionRows(editDb).length - rowsBeforeEdit, ["msg-e1", "msg-e2", "msg-e3"].map((id) => questionRows(editDb).filter((event) => event.meta?.kind === "question" && event.meta.messageId === id).length)], [1, [1, 1, 1]]);
+
+  // P3.4: copy text is the answer without markers plus a Sources line.
+  check("copy with sources", copyWithSources("A.⟦1⟧ B.⟦2⟧", [{ ...cite, title: "Guide", page: 3 }, { ...cite, title: "Memo", page: 1 }]), "A. B.\n\nSources: Guide, page 3; Memo, page 1");
+  check("copy with no sources is just the text", copyWithSources("No match.", []), "No match.");
+
+  // P3.4: deleting a document wipes every answer that cited it, in an older version too.
+  const sweepDb = freshDb();
+  const eco = sweepDb.threads.find((thread) => thread.id === "thread-ecosystems")?.messages[1];
+  if (!eco) throw new Error("no seeded answer");
+  eco.citations = [{ ...cite, docId: "doc-now" }];
+  eco.earlier = [{ content: "Old body.⟦1⟧", kind: "grounded", citations: [{ ...cite, docId: "doc-old" }], status: "done", createdAt: "2026-12-01T09:00:00.000Z" }];
+  wipeCitingAnswers(sweepDb, "doc-old");
+  check("deleting the page an older version cited removes that version only", [eco.earlier, eco.kind === "decline", eco.citations?.[0]?.docId], [undefined, false, "doc-now"]);
+  eco.earlier = [{ content: "Old body.⟦1⟧", kind: "grounded", citations: [{ ...cite, docId: "doc-old" }], status: "done", createdAt: "2026-12-01T09:00:00.000Z" }];
+  wipeCitingAnswers(sweepDb, "doc-now");
+  check("deleting the page the latest body cited wipes the whole answer", [eco.kind, eco.citations, eco.earlier], ["decline", [], undefined]);
 }
 
 answererChecks().then(

@@ -31,6 +31,28 @@ export function streamingThreads(): Set<string> {
   return inFlight;
 }
 
+/**
+ * Deleting a page wipes every answer that cited it, because the text can quote the page. An answer whose latest body
+ * cited it is replaced whole. An older version that cited it is dropped and the rest of the answer stays.
+ */
+export function wipeCitingAnswers(db: DB, documentId: string): void {
+  const cites = (citations: Citation[] | undefined) => citations?.some((citation) => citation.docId === documentId) ?? false;
+  for (const thread of db.threads) {
+    for (const message of thread.messages) {
+      if (cites(message.citations)) {
+        message.kind = "decline";
+        message.content = "This answer was removed because its source was deleted.";
+        message.citations = [];
+        message.earlier = undefined;
+        message.followUps = undefined;
+      } else if (message.earlier?.some((version) => cites(version.citations))) {
+        const kept = message.earlier.filter((version) => !cites(version.citations));
+        message.earlier = kept.length > 0 ? kept : undefined;
+      }
+    }
+  }
+}
+
 function questionRow(db: DB, messageId: string) {
   return db.audit.find((event) => event.meta?.kind === "question" && event.meta.messageId === messageId);
 }
@@ -194,6 +216,8 @@ export async function beginTurn(input: {
   mode: TurnMode;
   /** For "regenerate": the message being rewritten. */
   messageId?: string;
+  /** For "edit": the user message whose text is replaced. */
+  userMessageId?: string;
   failAfter?: number;
 }): Promise<BeganTurn> {
   const { session, school, question, controller, mode } = input;
@@ -247,7 +271,7 @@ export async function beginTurn(input: {
       const end = tracker.end(failed ? "error" : "stopped");
       if (end) {
         try {
-          updateDb((db) => finishTurn(db, { session, school, threadId: started.threadId, question, end, mode, title: started.title }));
+          updateDb((db) => finishTurn(db, { session, school, threadId: started.threadId, question, end, mode, title: started.title, userMessageId: input.userMessageId }));
         } catch (cause) {
           console.error("Could not save the turn.", cause);
         }

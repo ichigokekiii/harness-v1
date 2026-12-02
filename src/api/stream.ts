@@ -3,7 +3,7 @@ import type { AnswerEvent } from "@/server/answerer";
 export type StreamBody = {
   text?: string;
   threadId?: string;
-  mode?: "new" | "regenerate";
+  mode?: "new" | "regenerate" | "edit";
   messageId?: string;
 };
 

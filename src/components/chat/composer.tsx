@@ -12,6 +12,7 @@ export function Composer({
   onToggleModel,
   onSubmit,
   onStop,
+  onEditLast,
   autoFocus,
 }: {
   /** An answer is being written: the send button becomes Stop, and Esc stops it. */
@@ -22,6 +23,8 @@ export function Composer({
   onToggleModel: () => void;
   onSubmit: (value: string) => void;
   onStop: () => void;
+  /** Up arrow in an empty composer opens the last question for editing. */
+  onEditLast: () => void;
   autoFocus: boolean;
 }) {
   const [text, setText] = useState("");
@@ -93,6 +96,11 @@ export function Composer({
           value={text}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={(event) => {
+            if (event.key === "ArrowUp" && text === "" && !busy && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              onEditLast();
+              return;
+            }
             if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault();
               event.currentTarget.form?.requestSubmit();

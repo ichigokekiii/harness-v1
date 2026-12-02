@@ -68,6 +68,13 @@ export function stripMarkers(content: string): string {
   return content.replace(MARKER, "");
 }
 
+/** What Copy puts on the clipboard: the answer without its markers, then the pages it leans on. No sources, no Sources line. */
+export function copyWithSources(content: string, citations: { title: string; page: number }[]): string {
+  const text = stripMarkers(content);
+  if (citations.length === 0) return text;
+  return `${text}\n\nSources: ${citations.map((citation) => `${citation.title}, page ${citation.page}`).join("; ")}`;
+}
+
 /** Renumber markers after some citations were dropped. `keep[i]` says whether citation i + 1 stays; dropped markers vanish. */
 export function renumberMarkers(content: string, keep: boolean[]): string {
   return content.replace(MARKER, (_marker, digits: string) => {

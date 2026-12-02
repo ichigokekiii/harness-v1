@@ -21,7 +21,7 @@ import { healthNow, healthView, recordCheck, refreshSimulated } from "@/server/h
 import { decideSignup, schoolForEmail, unassignedCount } from "@/server/signups";
 import { addAudit, loadDb, nid, resetDb, saveDb, updateDb, visibleDocs } from "@/server/db";
 import { answererFor } from "@/server/answerer";
-import { beginTurn, drain, ndjsonStream, streamingThreads } from "@/server/turns";
+import { beginTurn, drain, ndjsonStream, streamingThreads, wipeCitingAnswers } from "@/server/turns";
 
 const loginSchema = z.object({
   username: z.string().trim().min(1, "Enter a username."),
@@ -34,11 +34,14 @@ const askSchema = z.object({
   threadId: z.string().min(1).optional(),
 });
 
-/** `regenerate` rewrites the thread's last answer, but only when it was stopped or failed (P3.4 widens it). Edit arrives with P3.4. */
+/**
+ * `regenerate` rewrites the thread's last answer (the old body is kept as an earlier version). `edit` replaces the text of
+ * the user message `messageId`, drops everything after it and answers again.
+ */
 const streamSchema = z.object({
   text: z.string().trim().optional(),
   threadId: z.string().min(1).optional(),
-  mode: z.enum(["new", "regenerate"]).optional(),
+  mode: z.enum(["new", "regenerate", "edit"]).optional(),
   messageId: z.string().min(1).optional(),
 });
 
@@ -358,10 +361,15 @@ export async function handle(method: string, parts: string[], request: Request) 
         // The question is the one saved before the answer, never text from the client.
         const last = thread?.messages.at(-1);
         const asked = thread?.messages.at(-2);
-        if (!thread || !last || last.id !== messageId || last.role !== "assistant" || (last.status !== "stopped" && last.status !== "error") || asked?.role !== "user") {
-          return fail("Only the last answer of a chat can be regenerated, and only when it was stopped or failed.", 409);
+        if (!thread || !last || last.id !== messageId || last.role !== "assistant" || last.status === "streaming" || asked?.role !== "user") {
+          return fail("Only the last answer of a chat can be regenerated.", 409);
         }
         text = asked.content;
+      } else if (mode === "edit") {
+        // The edited text comes from the client, but only a user message of this thread can be replaced.
+        if (!thread || !messageId) return fail("Choose the message to edit.", 400);
+        if (!thread.messages.some((item) => item.id === messageId && item.role === "user")) return fail("Only your own messages can be edited.", 409);
+        if (!text) return fail("Enter a question.", 400);
       } else if (!text) {
         return fail("Enter a question.", 400);
       }
@@ -380,6 +388,7 @@ export async function handle(method: string, parts: string[], request: Request) 
         controller,
         mode,
         messageId: mode === "regenerate" ? messageId : undefined,
+        userMessageId: mode === "edit" ? messageId : undefined,
         failAfter: hooks.failAfter,
       });
       if (!began.ok) return fail(began.error, began.status);
@@ -672,16 +681,7 @@ export async function handle(method: string, parts: string[], request: Request) 
         for (const doc of next.documents) {
           if (doc.supersededBy === target.id) doc.supersededBy = undefined;
         }
-        for (const thread of next.threads) {
-          for (const message of thread.messages) {
-            if (!message.citations?.some((citation) => citation.docId === target.id)) continue;
-            message.kind = "decline";
-            message.content = "This answer was removed because its source was deleted.";
-            message.citations = [];
-            message.earlier = undefined;
-            message.followUps = undefined;
-          }
-        }
+        wipeCitingAnswers(next, target.id);
         addAudit(next, { actor: session.name, action: "document_deleted", detail: `Deleted ${target.title} permanently, with its search entries and cached answers.`, institutionId });
       });
       return json({ ok: true });

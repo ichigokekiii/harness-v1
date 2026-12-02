@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { stripMarkers } from "../src/lib/markdown-citations";
 import { login, reset } from "./helpers";
 
 type StreamEvent = { type: string; threadId?: string; messageId?: string; text?: string; message?: { id?: string; content?: string; status?: string } };
@@ -190,21 +191,54 @@ test.describe("chat", () => {
       expect(rows.filter((event) => event.meta?.messageId === "msg-eco-assistant")).toHaveLength(1);
     });
 
-    test("regenerate is accepted only for a stopped or failed last answer, keeps the message id and one audit row", async ({ page }) => {
+    test("regenerate is accepted only for the last answer of the chat", async ({ page }) => {
       await login(page, "mira");
       const first = await readStream(page, { text: ecosystems }, "?fail=after:5");
       const start = first.events[0]?.event;
       expect(first.events.at(-1)?.event.type).toBe("error");
       const threadId = start?.threadId ?? "";
       const messageId = start?.messageId ?? "";
-      // The thread's last answer is done: no regenerate.
       const done = await readStream(page, { text: "Tell me more about ecosystems.", threadId }, "?pace=0");
       expect(done.events.at(-1)?.event.type).toBe("done");
-      const refused = await readStream(page, { threadId, mode: "regenerate", messageId: done.events[0]?.event.messageId }, "?pace=0");
-      expect(refused.status).toBe(409);
-      // The errored answer is no longer the last one either.
+      // The errored answer is no longer the last one.
       expect((await readStream(page, { threadId, mode: "regenerate", messageId }, "?pace=0")).status).toBe(409);
       expect((await readStream(page, { mode: "regenerate", messageId }, "?pace=0")).status).toBe(409);
+      // The last answer is done and can be regenerated: the old body moves to earlier and the message keeps its id.
+      const lastId = done.events[0]?.event.messageId ?? "";
+      const again = await readStream(page, { threadId, mode: "regenerate", messageId: lastId }, "?pace=0");
+      expect(again.status).toBe(200);
+      expect(again.events.at(-1)?.event).toMatchObject({ type: "done", message: { id: lastId, status: "done" } });
+      const read = await api<{ thread: { messages: { id: string; earlier?: unknown[] }[] } }>(page, "GET", `threads/${threadId}`);
+      expect(read.data.thread.messages).toHaveLength(4);
+      expect(read.data.thread.messages.at(-1)).toMatchObject({ id: lastId });
+      expect(read.data.thread.messages.at(-1)?.earlier).toHaveLength(1);
+      await login(page, "admin");
+      const audit = await api<AuditRead>(page, "GET", "audit");
+      expect(audit.data.events.filter((event) => event.meta?.kind === "question" && event.meta.messageId === lastId)).toHaveLength(1);
+    });
+
+    test("edit needs the id of one of the owner's own questions and some text", async ({ page }) => {
+      await login(page, "mira");
+      const first = await readStream(page, { text: ecosystems }, "?pace=0");
+      const { threadId = "", messageId = "" } = first.events[0]?.event ?? {};
+      const read = await api<ThreadRead>(page, "GET", `threads/${threadId}`);
+      const questionId = read.data.thread.messages[0]?.id ?? "";
+      expect((await readStream(page, { threadId, mode: "edit", text: "Hello?" }, "?pace=0")).status).toBe(400);
+      expect((await readStream(page, { mode: "edit", messageId: questionId, text: "Hello?" }, "?pace=0")).status).toBe(400);
+      expect((await readStream(page, { threadId, mode: "edit", messageId: questionId }, "?pace=0")).status).toBe(400);
+      // An answer is not a question.
+      expect((await readStream(page, { threadId, mode: "edit", messageId, text: "Hello?" }, "?pace=0")).status).toBe(409);
+      expect((await readStream(page, { threadId, mode: "edit", messageId: "msg-nope", text: "Hello?" }, "?pace=0")).status).toBe(409);
+      await login(page, "faculty");
+      expect((await readStream(page, { threadId, mode: "edit", messageId: questionId, text: "Hello?" }, "?pace=0")).status).toBe(404);
+      await login(page, "mira");
+      const edited = await readStream(page, { threadId, mode: "edit", messageId: questionId, text: "What is the attendance policy?" }, "?pace=0");
+      expect(edited.status).toBe(200);
+      expect(edited.events.at(-1)?.event.type).toBe("done");
+      const after = await api<ThreadRead>(page, "GET", `threads/${threadId}`);
+      expect(after.data.thread.messages.map((message) => message.role)).toEqual(["user", "assistant"]);
+      expect(after.data.thread.messages[0]).toMatchObject({ id: questionId, content: "What is the attendance policy?" });
+      expect(after.data.thread.messages[1]?.id).not.toBe(messageId);
     });
 
     test("regenerating a failed answer writes it over the partial and creates the audit row once", async ({ page }) => {
@@ -445,6 +479,153 @@ test.describe("chat", () => {
       await expect(pill).toHaveCount(0);
       await page.getByRole("button", { name: "Stop" }).click();
       await expect(page.getByText("Stopped", { exact: true })).toBeVisible();
+    });
+    /** Sends one more question in the open chat and waits until its answer is saved and the composer is free again. */
+    async function followUp(page: Page, text: string) {
+      await page.getByLabel("Message").fill(text);
+      await page.getByRole("button", { name: "Send" }).click();
+      await expect(page.getByRole("button", { name: "Stop" })).toHaveCount(0, { timeout: 15_000 });
+      await expect(page.getByRole("button", { name: "Regenerate" })).toBeEnabled({ timeout: 15_000 });
+    }
+
+    async function askAndSettle(page: Page, query: string) {
+      await ask(page, query);
+      await page.waitForURL(/\/chat\/thread-/);
+      await expect(page.getByRole("button", { name: "Regenerate" })).toBeEnabled({ timeout: 15_000 });
+      return new URL(page.url()).pathname.split("/").at(-1) ?? "";
+    }
+
+    const questionCount = async (page: Page) => {
+      await login(page, "admin");
+      return (await api<AuditRead>(page, "GET", "audit")).data.events.filter((event) => event.meta?.kind === "question").length;
+    };
+
+    test("Regenerate keeps both versions", async ({ page }) => {
+      const threadId = await askAndSettle(page, "?pace=10");
+      const asked = await questionCount(page);
+      await login(page, "mira");
+      await page.goto(`/chat/${threadId}?pace=10`);
+      await expect(page.getByRole("group", { name: /^Version / })).toHaveCount(0);
+      await page.getByRole("button", { name: "Regenerate" }).click();
+      const pager = page.getByRole("group", { name: "Version 2 of 2" });
+      await expect(pager).toBeVisible({ timeout: 15_000 });
+      await expect(pager).toContainText("2/2");
+      await expect(page.getByRole("table")).toBeVisible();
+      const read = await api<{ thread: { messages: { id: string; earlier?: { content: string }[] }[] } }>(page, "GET", `threads/${threadId}`);
+      expect(read.data.thread.messages).toHaveLength(2);
+      expect(read.data.thread.messages[1]?.earlier).toHaveLength(1);
+      // The older version is reachable, read-only, and the pager walks back and forth.
+      await pager.getByRole("button", { name: "Previous version" }).click();
+      await expect(page.getByRole("group", { name: "Version 1 of 2" })).toContainText("1/2");
+      await expect(page.getByRole("button", { name: "Regenerate" })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: /^Source 1, / })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Previous version" })).toBeDisabled();
+      await page.getByRole("button", { name: "Next version" }).click();
+      await expect(page.getByRole("group", { name: "Version 2 of 2" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Regenerate" })).toBeEnabled();
+      // One row per question: regenerating again changes no count.
+      expect(await questionCount(page)).toBe(asked);
+      // A stopped regenerate is a third, shorter version of the same answer.
+      await login(page, "mira");
+      await page.goto(`/chat/${threadId}?pace=60`);
+      await page.getByRole("button", { name: "Regenerate" }).click();
+      await expect(page.getByText("Grade 7 Ecosystems (sample) says")).toBeVisible();
+      await page.getByRole("button", { name: "Stop" }).click();
+      await expect(page.getByRole("group", { name: "Version 3 of 3" })).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByText("Stopped", { exact: true })).toBeVisible();
+      await expect(page.getByRole("table")).toHaveCount(0);
+      await page.getByRole("button", { name: "Previous version" }).click();
+      await expect(page.getByRole("group", { name: "Version 2 of 3" })).toBeVisible();
+      await expect(page.getByRole("table")).toBeVisible();
+      expect(await questionCount(page)).toBe(asked);
+    });
+
+    test("edit and resend rebuilds the thread after the edit", async ({ page }) => {
+      const threadId = await askAndSettle(page, "?pace=10");
+      await followUp(page, "Tell me more about ecosystems.");
+      const before = await api<ThreadRead>(page, "GET", `threads/${threadId}`);
+      expect(before.data.thread.messages).toHaveLength(4);
+      const oldIds = before.data.thread.messages.map((message) => message.id);
+      const asked = await questionCount(page);
+      await login(page, "mira");
+      await page.goto(`/chat/${threadId}?pace=10`);
+      await page.getByText(ecosystems, { exact: true }).hover();
+      await page.getByRole("button", { name: "Edit message" }).first().click();
+      const editor = page.getByRole("textbox", { name: "Edited question" });
+      await expect(editor).toHaveValue(ecosystems);
+      await expect(page.getByRole("button", { name: "Save" })).toBeDisabled();
+      await editor.fill("What is the attendance policy?");
+      await page.getByRole("button", { name: "Save" }).click();
+      await expect(page.getByText("What is the attendance policy?", { exact: true })).toBeVisible();
+      await expect(page.getByText("Tell me more about ecosystems.")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Regenerate" })).toBeEnabled({ timeout: 15_000 });
+      await expect(page.getByText("Grade 7 Ecosystems (sample) says")).toHaveCount(0);
+      const after = await api<ThreadRead>(page, "GET", `threads/${threadId}`);
+      const messages = after.data.thread.messages;
+      expect(messages.map((message) => message.role)).toEqual(["user", "assistant"]);
+      expect(messages[0]?.id).toBe(oldIds[0]);
+      expect(messages[0]?.content).toBe("What is the attendance policy?");
+      expect(oldIds).not.toContain(messages[1]?.id);
+      // The two old questions keep their rows and the edit adds exactly one.
+      expect(await questionCount(page)).toBe(asked + 1);
+      expect(await questionRows(page, messages[1]?.id ?? "")).toHaveLength(1);
+      for (const id of [oldIds[1], oldIds[3]]) expect(await questionRows(page, id ?? "")).toHaveLength(1);
+    });
+
+    test("Up arrow edits the last question", async ({ page }) => {
+      await askAndSettle(page, "?pace=10");
+      await followUp(page, "Tell me more about ecosystems.");
+      const composer = page.getByLabel("Message");
+      await composer.fill("a draft");
+      await composer.press("ArrowUp");
+      await expect(page.getByRole("textbox", { name: "Edited question" })).toHaveCount(0);
+      await composer.fill("");
+      await composer.press("ArrowUp");
+      const editor = page.getByRole("textbox", { name: "Edited question" });
+      await expect(editor).toHaveValue("Tell me more about ecosystems.");
+      await expect(editor).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(editor).toHaveCount(0);
+      // Only the last answer is dropped by editing the last question.
+      await composer.press("ArrowUp");
+      await page.getByRole("textbox", { name: "Edited question" }).fill("Which decomposers matter most?");
+      await page.keyboard.press("Enter");
+      await expect(page.getByText("Which decomposers matter most?", { exact: true })).toBeVisible();
+      await expect(page.getByText("Tell me more about ecosystems.")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Regenerate" })).toBeEnabled({ timeout: 15_000 });
+      await expect(page.getByText(ecosystems, { exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Edit message" })).toHaveCount(2);
+    });
+
+    test("Stop during an edit keeps the partial and Regenerate finishes it", async ({ page }) => {
+      const threadId = await askAndSettle(page, "?pace=60");
+      await page.getByText(ecosystems, { exact: true }).hover();
+      await page.getByRole("button", { name: "Edit message" }).click();
+      await page.getByRole("textbox", { name: "Edited question" }).fill("What should Grade 7 study about food webs?");
+      await page.getByRole("button", { name: "Save" }).click();
+      await expect(page.getByText("Grade 7 Ecosystems (sample) says")).toBeVisible();
+      await page.getByRole("button", { name: "Stop" }).click();
+      await expect(page.getByText("Stopped", { exact: true })).toBeVisible();
+      await page.getByRole("button", { name: "Regenerate" }).click();
+      await expect(page.getByRole("group", { name: "Version 2 of 2" })).toBeVisible({ timeout: 15_000 });
+      const read = await api<ThreadRead>(page, "GET", `threads/${threadId}`);
+      expect(read.data.thread.messages.map((message) => message.content).at(0)).toBe("What should Grade 7 study about food webs?");
+      expect(read.data.thread.messages).toHaveLength(2);
+    });
+
+    test("copy includes the sources", async ({ page, context }) => {
+      await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+      await login(page, "faculty");
+      const read = await api<{ thread: { messages: { content: string; citations?: { title: string; page: number }[] }[] } }>(page, "GET", "threads/thread-ecosystems");
+      const answer = read.data.thread.messages[1];
+      const expected = `${stripMarkers(answer?.content ?? "")}\n\nSources: ${(answer?.citations ?? []).map((citation) => `${citation.title}, page ${citation.page}`).join("; ")}`;
+      await page.goto("/chat/thread-ecosystems");
+      await page.getByRole("button", { name: "Copy answer" }).click();
+      await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
+      const copied = await page.evaluate(() => navigator.clipboard.readText());
+      expect(copied).toBe(expected);
+      expect(copied).toContain("\n\nSources: Grade 7 Ecosystems (sample), page");
+      expect(copied).not.toContain("⟦");
     });
   });
 });
