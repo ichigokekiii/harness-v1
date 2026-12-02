@@ -89,13 +89,15 @@ export function finishTurn(db: DB, input: FinishInput): void {
   }
 
   if (end.status === "error") return;
+  // One row per message id: asking a known question again is a new question, but the row that already names the message keeps it.
+  const claimed = questionRow(db, message.id) !== undefined;
   addAudit(db, {
     actor: session.name,
     action: "ask",
     actorId: session.userId,
     detail: question.slice(0, 120),
     institutionId: school,
-    meta: { kind: "question", topic: thread?.title ?? questionTopic(question), answered, documentIds, messageId: message.id },
+    meta: { kind: "question", topic: thread?.title ?? questionTopic(question), answered, documentIds, ...(claimed ? {} : { messageId: message.id }) },
   });
 }
 
@@ -214,12 +216,10 @@ export async function beginTurn(input: {
         const next = await iterator.next();
         if (next.done) break;
         tracker.apply(next.value);
+        // Before the yield: a hang-up at that yield must still settle as an error, not a stop.
+        if (next.value.type === "error") failed = true;
         yield next.value;
-        if (next.value.type === "error") {
-          failed = true;
-          return;
-        }
-        if (next.value.type === "done") return;
+        if (next.value.type === "error" || next.value.type === "done") return;
       }
       if (!controller.signal.aborted) {
         failed = true;
@@ -230,6 +230,8 @@ export async function beginTurn(input: {
       yield { type: "error", message: FAILED };
     } finally {
       inFlight.delete(started.threadId);
+      // `done` has already gone to the client by now. If the save below fails it is only logged, so the client can see
+      // done for an unsaved turn. Accepted for the mock store.
       const end = tracker.end(failed ? "error" : "stopped");
       if (end) {
         try {

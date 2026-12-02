@@ -69,9 +69,12 @@ function routeQuestion(text: string, institutionId: string) {
   return null;
 }
 
+const copyCitations = (citations: Citation[] | undefined) => citations?.map((citation) => ({ ...citation }));
+
 function freshMessage(message: ChatMessage): ChatMessage {
   return {
     ...message,
+    citations: copyCitations(message.citations),
     id: nid("msg"),
     createdAt: new Date().toISOString(),
     feedback: undefined,
@@ -191,7 +194,7 @@ export const mockAnswerer: Answerer = {
       yield { type: "delta", text };
       if (ctx.signal.aborted) return;
     }
-    yield { type: "done", message: { ...message, status: "done" } };
+    yield { type: "done", message: { ...message, citations: copyCitations(message.citations), status: "done" } };
   },
 };
 

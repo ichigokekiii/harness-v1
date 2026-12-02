@@ -1,8 +1,8 @@
 import type { ChatMessage, DB, Session } from "../src/lib/domain";
 import { MARKER, remarkCitations, renumberMarkers, stripMarkers, type MdNode } from "../src/lib/markdown-citations";
-import { mockAnswerer, type AnswerContext, type AnswerEvent } from "../src/server/answerer";
-import { freshDb } from "../src/server/db";
-import { finishTurn } from "../src/server/turns";
+import { mockAnswerer, type Answerer, type AnswerContext, type AnswerEvent } from "../src/server/answerer";
+import { freshDb, loadDb, resetDb } from "../src/server/db";
+import { beginTurn, finishTurn } from "../src/server/turns";
 
 // Chat checks. Later Phase 3 tasks append blocks below.
 const check = (label: string, actual: unknown, wanted: unknown) => {
@@ -150,6 +150,53 @@ async function answererChecks() {
   if (repeatStart?.type !== "start") throw new Error("no start");
   finishTurn(repeatDb, { ...base, threadId: repeatStart.threadId, question: ecosystems, end: { status: "done", message: doneOf(repeat) }, mode: "new" });
   check("a repeat ask leaves the thread as it was", [repeatDb.threads.find((thread) => thread.id === "thread-ecosystems")?.messages.length, questionRows(repeatDb).length - questionRows(freshDb()).length], [2, 1]);
+
+  // One audit row per message id: asking the same canned question twice is two questions, but only one row names the message.
+  const twiceDb = freshDb();
+  const questionsBefore = questionRows(twiceDb).length;
+  for (let round = 0; round < 2; round += 1) {
+    const events = await collect(mockAnswerer.answer(ecosystems, context(twiceDb)));
+    const opening = events[0];
+    if (opening?.type !== "start") throw new Error("no start");
+    finishTurn(twiceDb, { ...base, threadId: opening.threadId, question: ecosystems, end: { status: "done", message: doneOf(events) }, mode: "new" });
+  }
+  check("asking twice keeps one answer message", twiceDb.threads.find((thread) => thread.id === "thread-ecosystems")?.messages.length, 2);
+  check("asking twice counts two questions", questionRows(twiceDb).length - questionsBefore, 2);
+  check("exactly one row carries the message id", questionRows(twiceDb).filter((event) => event.meta?.kind === "question" && event.meta.messageId === "msg-eco-assistant").length, 1);
+
+  // A copy never shares citation objects with the thread it came from.
+  const mira = freshDb();
+  const sibling = mira.users.find((user) => user.username === "mira");
+  if (!sibling) throw new Error("no second teacher");
+  const copied = doneOf(await collect(mockAnswerer.answer(ecosystems, context(mira, { session: { ...teacher, userId: sibling.id, username: "mira" } }))));
+  const canned = mira.threads.find((thread) => thread.id === "thread-ecosystems")?.messages[1];
+  check("a copy has its own citations", [copied.citations?.length, copied.citations === canned?.citations, copied.citations?.[0] === canned?.citations?.[0]], [2, false, false]);
+  const own = doneOf(await collect(mockAnswerer.answer(ecosystems, context(mira))));
+  check("a reused answer has its own citations too", [own.citations === canned?.citations, own.citations?.[0] === canned?.citations?.[0]], [false, false]);
+
+  // A hang-up on the very event that reports an error still settles as an error: partial saved, no audit row.
+  process.env.VERCEL = "1"; // keeps this check's store in /tmp
+  resetDb();
+  const failing: Answerer = {
+    async *answer() {
+      yield { type: "start", threadId: "thread-p32-hangup", messageId: "msg-p32-hangup", kind: "decline" };
+      yield { type: "citations", citations: [] };
+      yield { type: "delta", text: "No reliable " };
+      yield { type: "error", message: "boom" };
+    },
+  };
+  const rowsAtStart = questionRows(loadDb()).length;
+  const began = await beginTurn({ answerer: failing, ...base, question: "Plan my weekend trip", context: { db: loadDb(), session: teacher, school: "inst-sample", threadId: null, paceMs: 0 }, controller: new AbortController(), mode: "new" });
+  if (!began.ok) throw new Error("turn did not begin");
+  for (;;) {
+    const next = await began.turn.events.next();
+    if (next.done || next.value.type === "error") break;
+  }
+  await began.turn.events.return(undefined);
+  const hungUp = loadDb().threads.find((thread) => thread.id === "thread-p32-hangup");
+  check("hanging up at the error event saves an error, not a stop", [hungUp?.messages[1]?.status, hungUp?.messages[1]?.content], ["error", "No reliable "]);
+  check("and writes no audit row", questionRows(loadDb()).length - rowsAtStart, 0);
+  delete process.env.VERCEL;
 }
 
 answererChecks().then(

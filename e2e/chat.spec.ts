@@ -177,6 +177,19 @@ test.describe("chat", () => {
       expect(audit.data.events.filter((event) => event.meta?.kind === "question" && event.meta.messageId === outcome.messageId)).toHaveLength(1);
     });
 
+    test("asking a known question twice counts two questions and one row names the message", async ({ page }) => {
+      await login(page, "admin");
+      const before = (await api<AuditRead>(page, "GET", "audit")).data.events.filter((event) => event.meta?.kind === "question").length;
+      await login(page, "faculty");
+      for (let round = 0; round < 2; round += 1) await api(page, "POST", "threads/ask", { text: ecosystems });
+      const thread = await api<ThreadRead>(page, "GET", "threads/thread-ecosystems");
+      expect(thread.data.thread.messages).toHaveLength(2);
+      await login(page, "admin");
+      const rows = (await api<AuditRead>(page, "GET", "audit")).data.events.filter((event) => event.meta?.kind === "question");
+      expect(rows.length - before).toBe(2);
+      expect(rows.filter((event) => event.meta?.messageId === "msg-eco-assistant")).toHaveLength(1);
+    });
+
     test("a follow-up with a threadId continues that thread", async ({ page }) => {
       await login(page, "faculty");
       const ask = await api<{ threadId: string }>(page, "POST", "threads/ask", { text: "What is the attendance policy?", threadId: "thread-ecosystems" });
