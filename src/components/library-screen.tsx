@@ -142,7 +142,10 @@ export function LibraryScreen() {
         {upload.data ? <p className="mb-3 text-sm text-secondary" role="status">{upload.data.message}</p> : null}
         {query.isLoading ? <p role="status">Loading the library</p> : null}
         {query.isError ? <StateMessage title="Library unavailable" body="Try the folder again." onRetry={() => void query.refetch()} /> : null}
-        {!query.isLoading && all.length === 0 ? <StateMessage title="Nothing in this folder" body="Upload a PDF, JPEG, or PNG. A DOCX file can be a slide source." /> : null}
+        {!query.isLoading && all.length === 0 ? <StateMessage
+            title="Nothing in this folder"
+            body={scope === "personal" ? "Upload a PDF, JPEG, or PNG. A DOCX file can be a slide source." : "Approved school documents appear here."}
+          /> : null}
         {all.length > 0 && docs.length === 0 ? <StateMessage title="No documents match" body="Try a different search or type." /> : null}
         <ul aria-label="Documents" data-view={view} className={cn("grid gap-5", view === "grid" ? "sm:grid-cols-2 xl:grid-cols-3" : "grid-cols-1")}>
           {docs.map((doc) => (
@@ -168,14 +171,18 @@ export function LibraryScreen() {
                   </Badge>
                 ))}
                 {doc.status === "superseded" ? (
-                  <Link
-                    className="inline-flex h-5 items-center gap-1 rounded-full bg-soft px-2 text-12 font-medium text-ink underline-offset-2 hover:underline"
-                    href={`/library/${doc.supersededBy ?? doc.id}`}
-                    aria-label={doc.supersededBy ? "Superseded. Open the current version." : "Superseded"}
-                  >
-                    Superseded
-                    {doc.supersededBy ? <ArrowRight size={11} aria-hidden /> : null}
-                  </Link>
+                  doc.supersededBy ? (
+                    <Link
+                      className="inline-flex h-5 items-center gap-1 rounded-full bg-soft px-2 text-12 font-medium text-ink underline-offset-2 hover:underline"
+                      href={`/library/${doc.supersededBy}`}
+                      aria-label="Superseded. Open the current version."
+                    >
+                      Superseded
+                      <ArrowRight size={11} aria-hidden />
+                    </Link>
+                  ) : (
+                    <Badge tone="neutral">Superseded</Badge>
+                  )
                 ) : null}
                 {doc.scope === "personal" && doc.status === "approved" && doc.shareStatus !== "pending" && doc.shareStatus !== "approved" ? (
                   <Button variant="ghost" size="sm" disabled={share.isPending} onClick={() => share.mutate(doc.id)}>

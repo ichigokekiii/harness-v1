@@ -200,6 +200,38 @@ test.describe("document view", () => {
     expect(tickets.data.tickets.filter((ticket) => ticket.kind === "retirement" && ticket.status === "open" && ticket.documentId === "doc-safety")).toHaveLength(1);
   });
 
+  test("a retired document shows a plain Superseded badge, not a link to itself", async ({ page }) => {
+    await login(page, "faculty");
+    await page.goto("/library/doc-safety");
+    await page.getByRole("button", { name: "Request retirement" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Asked your admins to retire Sample Lab Safety." })).toBeVisible();
+
+    await login(page, "admin");
+    const tickets = await api<{ tickets: { id: string; kind: string; status: string; documentId?: string }[] }>(page, "GET", "tickets");
+    const ticket = tickets.data.tickets.find((item) => item.kind === "retirement" && item.status === "open" && item.documentId === "doc-safety");
+    expect(ticket).toBeTruthy();
+    expect((await api(page, "POST", `tickets/${ticket?.id}/resolve`, { action: "approve" })).status).toBe(200);
+
+    await login(page, "faculty");
+    await page.goto("/library");
+    const safety = card(page, "Sample Lab Safety");
+    await expect(safety.getByText("Superseded", { exact: true })).toBeVisible();
+    // The only link in the card is the document itself: the badge does not link anywhere.
+    await expect(safety.getByRole("link")).toHaveCount(1);
+    await expect(safety.getByRole("link", { name: /Superseded/ })).toHaveCount(0);
+  });
+
+  test("an empty Institution tab does not offer an upload, and an empty Personal tab does", async ({ page }) => {
+    await login(page, "faculty");
+    await page.route("**/api/harness/library?scope=*", (route) => route.fulfill({ json: { documents: [] } }));
+    await page.goto("/library");
+    await expect(page.getByText("Nothing in this folder")).toBeVisible();
+    await expect(page.getByText("Approved school documents appear here.")).toBeVisible();
+    await expect(page.getByText(/Upload a PDF/)).toHaveCount(0);
+    await page.goto("/library?tab=personal");
+    await expect(page.getByText("Upload a PDF, JPEG, or PNG.")).toBeVisible();
+  });
+
   test("the server refuses to retire a personal or pending document", async ({ page }) => {
     await login(page, "faculty");
     expect((await api(page, "POST", "library/doc-notes/retire", {})).status).toBe(409);
