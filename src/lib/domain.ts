@@ -104,6 +104,12 @@ export type Thread = {
   messages: ChatMessage[];
   /** Fixture threads reachable by link but left out of the chat list and the command palette. */
   unlisted?: boolean;
+  /** Pinned chats sit first in the chat list, whatever their date. */
+  pinned?: boolean;
+  /** Set when the chat is deleted. The chat is hidden at once and can be restored for a few minutes. */
+  deletedAt?: string;
+  /** The person renamed the chat, so a changed first question no longer retitles it. */
+  titleEdited?: boolean;
 };
 
 export type DocScope = "institution" | "personal";

@@ -22,21 +22,26 @@ import {
   UserPlus,
   Users,
 } from "@phosphor-icons/react";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTheme } from "next-themes";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { call } from "@/api/client";
 import { Mark } from "@/components/mark";
+import { useToast } from "@/components/providers";
 import { cn } from "@/lib/cn";
 import type { Role } from "@/lib/domain";
 import { Badge } from "@/components/ui/badge";
+import { inputClass } from "@/components/ui/field";
+import { RowMenu } from "@/components/ui/row-menu";
+import { groupThreads } from "@/lib/chat-history";
 import { navigation, type NavBadge } from "@/lib/rbac";
 import { applySchoolColors, readSchoolColors, subscribeSchoolColors } from "@/lib/school-colors";
 
 type Me = { userId: string; role: Role; name: string; username: string; institutionId: string | null; institutionName: string };
-type ThreadList = { threads: { id: string; title: string; updatedAt: string; preview: string }[] };
+type ChatSummary = { id: string; title: string; updatedAt: string; preview: string; pinned?: boolean; match?: string | null };
+type ThreadList = { threads: ChatSummary[] };
 type BoardList = { boards: { id: string; title: string }[] };
 
 const icons: Record<string, React.ComponentType<{ size?: number; weight?: "regular" | "fill" }>> = {
@@ -140,7 +145,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
         event.preventDefault();
         setCollapsed(!collapsed);
       }
-      if (key === "n" && me.data?.role === "faculty") {
+      // Command-Shift-O is the new chat shortcut. Command-N stays as an alias (a browser may keep it for a new window).
+      if ((key === "n" || (key === "o" && event.shiftKey)) && me.data?.role === "faculty") {
         event.preventDefault();
         router.push("/chat");
       }
@@ -275,6 +281,7 @@ function SidebarBody({
   const faculty = me.role === "faculty";
   const inSpace = inSpacePath(pathname);
   const threads = useThreads(faculty && !inSpace);
+  const chatActions = useChatActions();
   const boards = useBoards(faculty && inSpace);
   const counts = useCounts(me.role === "institution_admin" || me.role === "super_admin");
   const items = navigation[me.role].filter((item) => !(faculty && (item.label === "Chat" || item.label === "Space")));
@@ -310,7 +317,7 @@ function SidebarBody({
           <Link className={row(false)} href="/chat" title="New chat" aria-current={pathname === "/chat" ? "page" : undefined}>
             <NotePencil size={18} />
             {collapsed ? <span className="sr-only">New chat</span> : <span className="flex-1">New chat</span>}
-            {collapsed ? null : <Kbd>⌘N</Kbd>}
+            {collapsed ? null : <Kbd>⌘⇧O</Kbd>}
           </Link>
         ) : null}
         <button className={cn(row(false), "w-full text-left")} type="button" onClick={onSearch} title="Search">
@@ -350,7 +357,14 @@ function SidebarBody({
 
       <div className="mt-5 min-h-0 flex-1 overflow-y-auto px-2 pb-3">
         {faculty && !collapsed && !inSpace && threads.data?.threads.length ? (
-          <RecentList label="Chats" activePath={pathname} items={threads.data.threads.map((thread) => ({ id: thread.id, title: thread.title, href: `/chat/${thread.id}` }))} />
+          <RecentList
+            label="Chats"
+            activePath={pathname}
+            // Date labels show on the chat pages. Elsewhere the list keeps its plain "Chats" heading.
+            now={inChatPath(pathname) ? threads.dataUpdatedAt : undefined}
+            actions={chatActions}
+            items={threads.data.threads.map((thread) => ({ id: thread.id, title: thread.title, href: `/chat/${thread.id}`, updatedAt: thread.updatedAt, pinned: thread.pinned }))}
+          />
         ) : null}
         {faculty && !collapsed && inSpace && boards.data?.boards.length ? (
           <RecentList label="Boards" activePath={pathname} items={boards.data.boards.map((board) => ({ id: board.id, title: board.title, href: `/space/${board.id}` }))} />
@@ -444,27 +458,191 @@ function ModeIcon({
   );
 }
 
-function RecentList({ label, items, activePath }: { label: string; items: { id: string; title: string; href: string }[]; activePath: string }) {
+type RecentItem = { id: string; title: string; href: string; updatedAt?: string; pinned?: boolean };
+
+/** What the ⋯ menu on a chat row does. Each one saves, says what happened in a toast, and refreshes the list. */
+type ChatActions = {
+  rename: (item: RecentItem, title: string) => void;
+  pin: (item: RecentItem) => void;
+  remove: (item: RecentItem, open: boolean) => void;
+};
+
+/** Chat row actions: rename, pin or unpin, and delete with a 5 second Undo. Plain functions, so an Undo outlives the row. */
+function useChatActions(): ChatActions {
+  const client = useQueryClient();
+  const router = useRouter();
+  const toast = useToast();
+
+  async function refresh(id: string) {
+    await Promise.all([client.invalidateQueries({ queryKey: ["threads"] }), client.invalidateQueries({ queryKey: ["thread", id] })]);
+  }
+  async function change(item: RecentItem, body: { title?: string; pinned?: boolean }, done: string) {
+    try {
+      await call(`/api/harness/threads/${item.id}`, { method: "POST", body });
+      toast.push(done);
+      await refresh(item.id);
+    } catch (error) {
+      toast.push(error instanceof Error && error.message !== "Request failed." ? error.message : "Couldn't save that. Try again.");
+    }
+  }
+  async function restore(item: RecentItem, open: boolean) {
+    try {
+      await call(`/api/harness/threads/${item.id}/restore`, { method: "POST", body: {} });
+      toast.push(`Restored ${item.title}.`);
+      await refresh(item.id);
+      // Deleting the chat you were reading sent you to /chat, so Undo takes you back to it.
+      if (open && window.location.pathname === "/chat") router.push(item.href);
+    } catch {
+      toast.push("Couldn't restore that chat.");
+    }
+  }
+
+  return {
+    rename: (item, title) => void change(item, { title }, "Renamed the chat."),
+    pin: (item) => void change(item, { pinned: !item.pinned }, item.pinned ? `Unpinned ${item.title}.` : `Pinned ${item.title}.`),
+    remove: (item, open) => {
+      void (async () => {
+        try {
+          await call(`/api/harness/threads/${item.id}`, { method: "DELETE" });
+          if (open) router.push("/chat");
+          toast.push(`Deleted ${item.title}.`, { label: "Undo", onClick: () => void restore(item, open) });
+          await client.invalidateQueries({ queryKey: ["threads"] });
+        } catch {
+          toast.push("Couldn't delete that chat. Try again.");
+        }
+      })();
+    },
+  };
+}
+
+function RecentList({
+  label,
+  items,
+  activePath,
+  now,
+  actions,
+}: {
+  label: string;
+  items: RecentItem[];
+  activePath: string;
+  /** With `now` the list is grouped under date labels (a time from the query, never read while rendering). */
+  now?: number;
+  /** With `actions` each row gets a ⋯ menu. */
+  actions?: ChatActions;
+}) {
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const dated = items.map((item) => ({ ...item, updatedAt: item.updatedAt ?? "" }));
+  const groups = now === undefined ? null : groupThreads(dated, now);
+  // Pinned chats come first even in the plain list.
+  const flat = actions ? [...items.filter((item) => item.pinned), ...items.filter((item) => !item.pinned)] : items;
+
+  const list = (rows: RecentItem[]) => (
+    <ul className="flex flex-col gap-px">
+      {rows.map((item) => {
+        const active = activePath === item.href;
+        if (renaming === item.id && actions) {
+          return (
+            <li key={item.id}>
+              <RenameRow
+                title={item.title}
+                onSave={(title) => {
+                  setRenaming(null);
+                  actions.rename(item, title);
+                }}
+                onCancel={() => setRenaming(null)}
+              />
+            </li>
+          );
+        }
+        return (
+          <li key={item.id} className="group/row relative">
+            <Link
+              className={cn(
+                "flex h-9 items-center truncate rounded-lg px-2 text-14 transition-colors duration-150",
+                actions && "pr-8",
+                active ? "bg-soft text-ink" : "text-ink/85 hover:bg-soft/70",
+              )}
+              href={item.href}
+              aria-current={active ? "page" : undefined}
+            >
+              {item.title}
+            </Link>
+            {actions ? (
+              <span className="absolute right-0.5 top-0.5 opacity-0 focus-within:opacity-100 group-hover/row:opacity-100 pointer-coarse:opacity-100">
+                <RowMenu
+                  label={`Actions for ${item.title}`}
+                  items={[
+                    { label: "Rename", onSelect: () => setRenaming(item.id) },
+                    { label: item.pinned ? "Unpin" : "Pin", onSelect: () => actions.pin(item) },
+                    { label: "Delete", tone: "danger", onSelect: () => actions.remove(item, active) },
+                  ]}
+                />
+              </span>
+            ) : null}
+          </li>
+        );
+      })}
+    </ul>
+  );
+
+  if (groups) {
+    return (
+      <>
+        {groups.map(({ group, threads }, index) => (
+          <section key={group} aria-label={group} className={index > 0 ? "mt-3" : undefined}>
+            <h2 className="px-2 pb-1 text-12 font-medium text-muted">{group}</h2>
+            {list(threads)}
+          </section>
+        ))}
+      </>
+    );
+  }
   return (
     <>
       <h2 className="px-2 pb-1 text-12 font-medium text-muted">{label}</h2>
-      <ul className="flex flex-col gap-px">
-        {items.map((item) => {
-          const active = activePath === item.href;
-          return (
-            <li key={item.id}>
-              <Link
-                className={cn("flex h-9 items-center truncate rounded-lg px-2 text-14 transition-colors duration-150", active ? "bg-soft text-ink" : "text-ink/85 hover:bg-soft/70")}
-                href={item.href}
-                aria-current={active ? "page" : undefined}
-              >
-                {item.title}
-              </Link>
-            </li>
-          );
-        })}
-      </ul>
+      {list(flat)}
     </>
+  );
+}
+
+/** The row turns into a text box. Enter or leaving the box saves, Esc leaves the name as it was. */
+function RenameRow({ title, onSave, onCancel }: { title: string; onSave: (title: string) => void; onCancel: () => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const finished = useRef(false);
+  const [value, setValue] = useState(title);
+  useEffect(() => {
+    input.current?.focus();
+    input.current?.select();
+  }, []);
+
+  function finish(save: boolean) {
+    if (finished.current) return;
+    finished.current = true;
+    const next = value.trim();
+    if (save && next && next !== title) onSave(next);
+    else onCancel();
+  }
+
+  return (
+    <input
+      ref={input}
+      className={cn(inputClass.replace("px-3", "px-2"), "h-9")}
+      aria-label="Chat name"
+      maxLength={80}
+      value={value}
+      onChange={(event) => setValue(event.target.value)}
+      onBlur={() => finish(true)}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          finish(true);
+        }
+        if (event.key === "Escape") {
+          event.preventDefault();
+          finish(false);
+        }
+      }}
+    />
   );
 }
 
@@ -569,12 +747,35 @@ function Palette({ role, onClose }: { role: Role; onClose: () => void }) {
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
   const router = useRouter();
-  const threads = useThreads(role === "faculty");
+  const faculty = role === "faculty";
+  const threads = useThreads(faculty);
+  // Chats are searched on the server by what was said in them. The box waits a moment after typing so one word is one request.
+  const [searched, setSearched] = useState("");
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSearched(query.trim()), 150);
+    return () => window.clearTimeout(timer);
+  }, [query]);
+  const found = useQuery({
+    queryKey: ["threads", "search", searched],
+    enabled: faculty && searched !== "",
+    placeholderData: keepPreviousData,
+    queryFn: () => call<ThreadList>(`/api/harness/threads?q=${encodeURIComponent(searched)}`),
+  });
   const items = useMemo(() => {
-    const pages = [...navigation[role], { href: "/settings", label: "Settings" }].map((item) => ({ ...item, group: "Go to" }));
-    const chats = (threads.data?.threads ?? []).map((thread) => ({ href: `/chat/${thread.id}`, label: thread.title, group: "Chats" }));
-    return [...pages, ...chats].filter((item) => item.label.toLowerCase().includes(query.toLowerCase()));
-  }, [query, role, threads.data?.threads]);
+    const needle = query.trim().toLowerCase();
+    const pages = [...navigation[role], { href: "/settings", label: "Settings" }]
+      .map((item) => ({ ...item, group: "Go to", match: null as string | null }))
+      .filter((item) => item.label.toLowerCase().includes(needle));
+    const everyChat = threads.data?.threads ?? [];
+    // Until the search answers, titles still filter at once.
+    const chats = (needle ? (found.data?.threads ?? everyChat.filter((thread) => thread.title.toLowerCase().includes(needle))) : everyChat).map((thread) => ({
+      href: `/chat/${thread.id}`,
+      label: thread.title,
+      group: "Chats",
+      match: thread.match ?? null,
+    }));
+    return [...pages, ...chats];
+  }, [query, role, threads.data?.threads, found.data?.threads]);
   const selected = Math.min(cursor, Math.max(items.length - 1, 0));
 
   return (
@@ -621,12 +822,13 @@ function Palette({ role, onClose }: { role: Role; onClose: () => void }) {
                 <p className="px-2.5 pb-1 pt-2 text-12 font-medium text-muted">{item.group}</p>
               ) : null}
               <Link
-                className={cn("flex h-9 items-center rounded-lg px-2.5 text-14", index === selected ? "bg-soft" : "hover:bg-soft/70")}
+                className={cn("flex min-h-9 flex-col justify-center rounded-lg px-2.5 py-1 text-14", index === selected ? "bg-soft" : "hover:bg-soft/70")}
                 href={item.href}
                 onMouseEnter={() => setCursor(index)}
                 onClick={onClose}
               >
                 <span className="truncate">{item.label}</span>
+                {item.match ? <span className="truncate text-12 text-muted">{item.match}</span> : null}
               </Link>
             </li>
           ))}

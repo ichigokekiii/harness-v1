@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import type { ChatMessage, FeedbackReason, Health, Thread } from "@/lib/domain";
 
 type ThreadResponse = { thread: Thread; health: Health };
+const NOT_FOUND = "Thread not found.";
 type Citation = NonNullable<ChatMessage["citations"]>[number];
 
 export function ChatHome() {
@@ -40,6 +41,8 @@ function ChatColumn({ threadId }: { threadId?: string }) {
     queryKey: ["thread", threadId],
     enabled: Boolean(threadId),
     queryFn: () => call<ThreadResponse>(`/api/harness/threads/${threadId}`),
+    // A chat that is gone (deleted) is not worth retrying.
+    retry: (failures, error) => failures < 3 && error.message !== NOT_FOUND,
   });
   const health = useQuery({ queryKey: ["health"], queryFn: () => call<{ health: Health }>("/api/harness/health") });
   const [source, setSource] = useState<Citation | null>(null);
@@ -181,7 +184,9 @@ function ChatColumn({ threadId }: { threadId?: string }) {
               <div ref={scrollRef} className="h-full overflow-y-auto" onScroll={onScroll}>
                 <div className="mx-auto w-full max-w-[768px] px-4 pb-10 pt-4 md:px-6">
                   {!threadId ? body : thread.isLoading ? <ThreadSkeleton /> : thread.isError ? (
-                    <p className="py-10 text-center text-14 text-danger">This chat could not load. Refresh to try again.</p>
+                    <p className="py-10 text-center text-14 text-danger">
+                      {thread.error.message === NOT_FOUND ? "This chat does not exist. It may have been deleted." : "This chat could not load. Refresh to try again."}
+                    </p>
                   ) : (
                     body
                   )}

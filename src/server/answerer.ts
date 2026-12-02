@@ -129,10 +129,13 @@ function plan(question: string, ctx: AnswerContext): Plan {
   const down = healthNow(db.healthChecks).model === "down";
   const knownId = routeQuestion(question, school);
   const known = knownId ? db.threads.find((thread) => thread.id === knownId && thread.institutionId === school) : undefined;
+  // A deleted chat is not the asker's own copy any more: asking again starts a new one.
   const own = known
     ? known.ownerId === session.userId
-      ? known
-      : db.threads.find((thread) => thread.ownerId === session.userId && thread.title === known.title && thread.institutionId === school)
+      ? known.deletedAt
+        ? undefined
+        : known
+      : db.threads.find((thread) => thread.ownerId === session.userId && !thread.deletedAt && thread.title === known.title && thread.institutionId === school)
     : undefined;
   const visible = new Set(visibleDocs(db, session).map((doc) => doc.id));
 

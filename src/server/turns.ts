@@ -104,6 +104,8 @@ export function finishTurn(db: DB, input: FinishInput): void {
       const edited = thread.messages[editAt];
       thread.messages = [...thread.messages.slice(0, editAt), { ...edited, content: question }, message];
       thread.updatedAt = now;
+      // The chat is named after its first question, unless the person gave it a name of their own.
+      if (editAt === 0 && !thread.titleEdited) thread.title = questionTopic(question);
     } else if (!thread.messages.some((item) => item.id === message.id)) {
       thread.messages.push({ id: nid("msg"), role: "user", content: question, createdAt: now }, message);
       thread.updatedAt = now;

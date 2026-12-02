@@ -15,6 +15,7 @@ import type {
 import { publicAccount, roleWords } from "@/lib/domain";
 import { canBulkApprove, isWaiting, rejectReasons } from "@/lib/queue";
 import { adminCounts, buildAdminHome, homeRanges, type HomeRange } from "@/server/admin-home";
+import { matchLine } from "@/lib/chat-history";
 import { stripMarkers } from "@/lib/markdown-citations";
 import { readSessionToken, tokenFromCookieHeader } from "@/lib/session";
 import { buildSchoolRows, buildSuperOverview } from "@/server/super-overview";
@@ -45,6 +46,16 @@ const streamSchema = z.object({
   mode: z.enum(["new", "regenerate", "edit"]).optional(),
   messageId: z.string().min(1).optional(),
 });
+
+const threadEditSchema = z
+  .object({
+    title: z.string().trim().min(1, "Enter a name for the chat.").max(80, "Use 80 characters or fewer.").optional(),
+    pinned: z.boolean().optional(),
+  })
+  .refine((body) => body.title !== undefined || body.pinned !== undefined, { message: "Nothing to change." });
+
+/** A deleted chat can be brought back for this long. The Undo toast offers it for 5 seconds. */
+const RESTORE_WINDOW_MS = 5 * 60_000;
 
 const feedbackSchema = z
   .object({
@@ -341,16 +352,60 @@ export async function handle(method: string, parts: string[], request: Request) 
     if (denied) return denied;
     if (!session) return fail("Sign in again.", 401);
     if (method === "GET" && parts.length === 1) {
-      return json({
-        threads: db.threads
-          .filter((thread) => thread.ownerId === session.userId && !thread.unlisted)
-          .map(({ messages, ...thread }) => ({ ...thread, preview: stripMarkers(messages.at(-1)?.content ?? "") })),
-      });
+      const query = (new URL(request.url).searchParams.get("q") ?? "").trim();
+      const mine = db.threads.filter((thread) => thread.ownerId === session.userId && !thread.unlisted && !thread.deletedAt);
+      if (query) {
+        // A chat matches by its title or by anything said in it. `match` is the line that holds the text, when a message does.
+        const needle = query.toLowerCase();
+        const found = mine
+          .map((thread) => ({ thread, match: matchLine(thread, query) }))
+          .filter(({ thread, match }) => match !== null || thread.title.toLowerCase().includes(needle))
+          .sort((a, b) => Date.parse(b.thread.updatedAt) - Date.parse(a.thread.updatedAt));
+        return json({ threads: found.map(({ thread: { messages, ...thread }, match }) => ({ ...thread, preview: stripMarkers(messages.at(-1)?.content ?? ""), match })) });
+      }
+      return json({ threads: mine.map(({ messages, ...thread }) => ({ ...thread, preview: stripMarkers(messages.at(-1)?.content ?? "") })) });
     }
     if (method === "GET" && parts[1]) {
-      const thread = db.threads.find((item) => item.id === parts[1] && item.ownerId === session.userId);
+      const thread = db.threads.find((item) => item.id === parts[1] && item.ownerId === session.userId && !item.deletedAt);
       if (!thread) return fail("Thread not found.", 404);
       return json({ thread, health: healthNow(db.healthChecks) });
+    }
+    if (method === "POST" && parts.length === 2 && parts[1] !== "ask" && parts[1] !== "stream") {
+      const body = threadEditSchema.safeParse(await request.json().catch(() => ({})));
+      if (!body.success) return fail(body.error.issues[0]?.message ?? "Nothing to change.", 400);
+      if (!db.threads.some((item) => item.id === parts[1] && item.ownerId === session.userId && !item.deletedAt)) return fail("Thread not found.", 404);
+      updateDb((next) => {
+        const thread = next.threads.find((item) => item.id === parts[1]);
+        if (!thread) return;
+        if (body.data.title !== undefined) {
+          thread.title = body.data.title;
+          thread.titleEdited = true;
+        }
+        if (body.data.pinned !== undefined) thread.pinned = body.data.pinned ? true : undefined;
+      });
+      return json({ ok: true });
+    }
+    if (method === "DELETE" && parts.length === 2) {
+      if (!db.threads.some((item) => item.id === parts[1] && item.ownerId === session.userId && !item.deletedAt)) return fail("Thread not found.", 404);
+      const at = Date.now();
+      updateDb((next) => {
+        const thread = next.threads.find((item) => item.id === parts[1]);
+        if (thread) thread.deletedAt = new Date(at).toISOString();
+        // What can no longer be restored is gone for good.
+        next.threads = next.threads.filter((item) => !item.deletedAt || at - Date.parse(item.deletedAt) <= RESTORE_WINDOW_MS);
+      });
+      return json({ ok: true });
+    }
+    if (method === "POST" && parts[2] === "restore" && parts.length === 3) {
+      const thread = db.threads.find((item) => item.id === parts[1] && item.ownerId === session.userId);
+      if (!thread) return fail("Thread not found.", 404);
+      if (!thread.deletedAt) return json({ ok: true });
+      if (Date.now() - Date.parse(thread.deletedAt) > RESTORE_WINDOW_MS) return fail("This chat can no longer be restored.", 404);
+      updateDb((next) => {
+        const restored = next.threads.find((item) => item.id === parts[1]);
+        if (restored) restored.deletedAt = undefined;
+      });
+      return json({ ok: true });
     }
     if (method === "POST" && (parts[1] === "ask" || parts[1] === "stream")) {
       const streaming = parts[1] === "stream";
@@ -363,7 +418,7 @@ export async function handle(method: string, parts: string[], request: Request) 
       let text = body.data.text ?? "";
       // A new thread is not saved until its answer ends, so a thread that is being written counts as found.
       if (threadId && streamingThreads().has(threadId)) return fail("An answer is still being written.", 409);
-      const thread = threadId ? db.threads.find((item) => item.id === threadId && item.ownerId === session.userId) : undefined;
+      const thread = threadId ? db.threads.find((item) => item.id === threadId && item.ownerId === session.userId && !item.deletedAt) : undefined;
       if (threadId && !thread) return fail("Thread not found.", 404);
       if (mode === "regenerate") {
         // The question is the one saved before the answer, never text from the client.
@@ -411,7 +466,7 @@ export async function handle(method: string, parts: string[], request: Request) 
     if (method === "POST" && parts[2] === "messages" && parts[3] && parts[4] === "feedback" && parts.length === 5) {
       const body = feedbackSchema.safeParse(await request.json().catch(() => ({})));
       if (!body.success) return fail(body.error.issues[0]?.message ?? "Choose a rating.", 400);
-      const thread = db.threads.find((item) => item.id === parts[1] && item.ownerId === session.userId);
+      const thread = db.threads.find((item) => item.id === parts[1] && item.ownerId === session.userId && !item.deletedAt);
       const message = thread?.messages.find((item) => item.id === parts[3] && item.role === "assistant");
       if (!thread || !message) return fail("Answer not found.", 404);
       if (message.status && message.status !== "done") return fail("Only a finished answer can be rated.", 409);
@@ -422,7 +477,7 @@ export async function handle(method: string, parts: string[], request: Request) 
       return json({ ok: true });
     }
     if (method === "POST" && parts[2] === "ticket") {
-      if (!db.threads.some((item) => item.id === parts[1] && item.ownerId === session.userId)) return fail("Thread not found.", 404);
+      if (!db.threads.some((item) => item.id === parts[1] && item.ownerId === session.userId && !item.deletedAt)) return fail("Thread not found.", 404);
       updateDb((next) => {
         const thread = next.threads.find((item) => item.id === parts[1]);
         next.tickets.unshift({

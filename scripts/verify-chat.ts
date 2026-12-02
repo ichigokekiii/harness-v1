@@ -1,6 +1,7 @@
 import type { ChatMessage, DB, Session } from "../src/lib/domain";
 import { MARKER, copyWithSources, remarkCitations, renumberMarkers, stripMarkers, type MdNode } from "../src/lib/markdown-citations";
 import { mockAnswerer, type Answerer, type AnswerContext, type AnswerEvent } from "../src/server/answerer";
+import { groupThreads, matchLine } from "../src/lib/chat-history";
 import { freshDb, loadDb, resetDb } from "../src/server/db";
 import { beginTurn, finishTurn, wipeCitingAnswers } from "../src/server/turns";
 
@@ -39,6 +40,48 @@ remarkCitations({ count: 0 })(none);
 check("no markers, no cite nodes", cites(none).length, 0);
 
 check("renumber drops a removed source and shifts the rest", renumberMarkers("A.⟦1⟧ B.⟦2⟧ C.⟦3⟧ D.⟦9⟧", [true, false, true]), "A.⟦1⟧ B. C.⟦2⟧ D.⟦9⟧");
+
+// P3.6 history groups: calendar days in this machine's time zone, empty groups left out.
+const at = (days: number, hour: number, minute = 0) => new Date(2026, 11, 3 - days, hour, minute).toISOString();
+const noon = new Date(2026, 11, 3, 12, 0).getTime();
+const groupOf = (updatedAt: string, pinned?: boolean) => groupThreads([{ updatedAt, pinned }], noon)[0]?.group;
+check("an hour ago is Today", groupOf(at(0, 11)), "Today");
+check("this morning is Today even when it is more than 24h ago in clock terms", groupOf(at(0, 0, 1)), "Today");
+check("yesterday 23:59 is Yesterday", groupOf(at(1, 23, 59)), "Yesterday");
+check("exactly 3 days ago is Previous 7 days", groupOf(at(3, 12)), "Previous 7 days");
+check("2 days ago starts Previous 7 days", groupOf(at(2, 8)), "Previous 7 days");
+check("7 days ago ends Previous 7 days", groupOf(at(7, 12)), "Previous 7 days");
+check("8 days ago is Previous 30 days", groupOf(at(8, 12)), "Previous 30 days");
+check("30 days ago ends Previous 30 days", groupOf(at(30, 12)), "Previous 30 days");
+check("31 days ago is Older", groupOf(at(31, 12)), "Older");
+check("a pinned old chat is Pinned", groupOf(at(90, 12), true), "Pinned");
+check("a time in the future is Today", groupOf(at(-1, 12)), "Today");
+check("a bad date is Older", groupOf("not a date"), "Older");
+
+const mixed6 = [
+  { id: "old", updatedAt: at(40, 9) },
+  { id: "pin-old", updatedAt: at(50, 9), pinned: true },
+  { id: "today-early", updatedAt: at(0, 8) },
+  { id: "yest", updatedAt: at(1, 20) },
+  { id: "today-late", updatedAt: at(0, 11) },
+  { id: "pin-new", updatedAt: at(5, 9), pinned: true },
+];
+check(
+  "groups come in order, pinned first, newest first, empty groups omitted",
+  groupThreads(mixed6, noon).map((entry) => [entry.group, entry.threads.map((thread) => thread.id)]),
+  [["Pinned", ["pin-new", "pin-old"]], ["Today", ["today-late", "today-early"]], ["Yesterday", ["yest"]], ["Older", ["old"]]],
+);
+check("no chats, no groups", groupThreads([], noon), []);
+
+// P3.6 search line: the first message line that holds the text, markers removed, at most 120 characters.
+const chat = (...lines: string[]) => ({ messages: lines.map((content, index) => ({ id: `m${index}`, role: "user" as const, content, createdAt: at(0, 9) })) });
+check("matchLine finds the first line with the text", matchLine(chat("Hello there", "Plan the Quiz on Friday\nSecond line"), "quiz"), "Plan the Quiz on Friday");
+check("matchLine ignores citation markers", matchLine(chat("Food webs.⟦1⟧ Decomposers recycle.⟦2⟧"), "recycle"), "Food webs. Decomposers recycle.");
+check("matchLine is null when nothing matches", matchLine(chat("Hello"), "zebra"), null);
+check("matchLine is null for an empty query", matchLine(chat("Hello"), "  "), null);
+const long = `${"a".repeat(150)} needle ${"b".repeat(150)}`;
+const clipped = matchLine(chat(long), "needle") ?? "";
+check("matchLine keeps the match inside 120 characters", [clipped.length <= 120, clipped.includes("needle")], [true, true]);
 
 // P3.2 answerer
 const teacher: Session = { userId: "user-faculty", role: "faculty", name: "Demo Teacher", username: "faculty", provider: "credentials", exp: 0 };
@@ -233,6 +276,23 @@ async function answererChecks() {
   const edited = editDb.threads.find((thread) => thread.id === "thread-p34-edit")?.messages;
   check("edit keeps the edited question and drops everything after it", [edited?.map((message) => message.role), edited?.[0]?.id === firstUser?.id, edited?.[0]?.content, edited?.[1]?.id], [["user", "assistant"], true, "Plan my day", "msg-e3"]);
   check("edit adds one new row and keeps the old ones", [questionRows(editDb).length - rowsBeforeEdit, ["msg-e1", "msg-e2", "msg-e3"].map((id) => questionRows(editDb).filter((event) => event.meta?.kind === "question" && event.meta.messageId === id).length)], [1, [1, 1, 1]]);
+
+  // P3.6: editing the first question retitles the chat unless the user renamed it; editing a later one leaves the title.
+  check("the first edit retitled the chat", editDb.threads.find((thread) => thread.id === "thread-p34-edit")?.title, "Plan my day");
+  const titleDb = freshDb();
+  const titleBase = { ...base, threadId: "thread-p36" };
+  finishTurn(titleDb, { ...titleBase, question: "Plan my weekend trip", end: { status: "done", message: answerOf("msg-t1") }, mode: "new" });
+  finishTurn(titleDb, { ...titleBase, question: "And the week after", end: { status: "done", message: answerOf("msg-t2") }, mode: "new" });
+  const titled = titleDb.threads.find((thread) => thread.id === "thread-p36");
+  const laterUser = titled?.messages[2];
+  if (!titled) throw new Error("no thread");
+  finishTurn(titleDb, { ...titleBase, question: "And the month after", end: { status: "done", message: answerOf("msg-t3") }, mode: "edit", userMessageId: laterUser?.id });
+  check("editing a later question keeps the title", titled.title, "Plan my weekend trip");
+  titled.titleEdited = true;
+  titled.title = "Trip plans";
+  const firstOfTitled = titled.messages[0];
+  finishTurn(titleDb, { ...titleBase, question: "Plan my weekend away", end: { status: "done", message: answerOf("msg-t4") }, mode: "edit", userMessageId: firstOfTitled?.id });
+  check("a renamed chat keeps its name when the first question is edited", titled.title, "Trip plans");
 
   // P3.4: copy text is the answer without markers plus a Sources line.
   check("copy with sources", copyWithSources("A.⟦1⟧ B.⟦2⟧", [{ ...cite, title: "Guide", page: 3 }, { ...cite, title: "Memo", page: 1 }]), "A. B.\n\nSources: Guide, page 3; Memo, page 1");

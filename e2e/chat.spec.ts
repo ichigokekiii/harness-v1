@@ -745,4 +745,175 @@ test.describe("chat", () => {
       expect(home.reasons).toEqual(before.reasons);
     });
   });
+  test.describe("History", () => {
+    type ThreadRow = { id: string; title: string; pinned?: boolean; match?: string | null };
+
+    const sidebar = (page: Page) => page.locator("aside").first();
+    const rowMenu = async (page: Page, title: string, item: string) => {
+      await sidebar(page).getByRole("link", { name: title, exact: true }).hover();
+      await sidebar(page).getByRole("button", { name: `Actions for ${title}` }).click();
+      await page.getByRole("menuitem", { name: item, exact: true }).click();
+    };
+
+    test("the chat list is grouped under date labels, oldest sample chats under Older", async ({ page }) => {
+      await login(page, "faculty");
+      await page.goto("/chat");
+      await expect(sidebar(page).getByRole("heading", { level: 2 })).toHaveText(["Older"]);
+      await expect(sidebar(page).getByRole("region", { name: "Older" }).getByRole("link")).toHaveText(["Grade 7 ecosystems", "Lab hours disagree", "Attendance policy"]);
+      // A chat asked today lands under Today, above the older ones.
+      await api(page, "POST", "threads/ask", { text: "Plan the field day schedule" });
+      await page.reload();
+      await expect(sidebar(page).getByRole("heading", { level: 2 })).toHaveText(["Today", "Older"]);
+      await expect(sidebar(page).getByRole("region", { name: "Today" }).getByRole("link")).toHaveText(["Plan the field day schedule"]);
+    });
+
+    test("a chat from 3 days ago sits under Previous 7 days", async ({ page }) => {
+      await login(page, "faculty");
+      await api(page, "POST", "threads/ask", { text: "Plan the field day schedule" });
+      // The page's clock runs 3 days ahead, so the chat asked just now is 3 calendar days old there.
+      await page.clock.setFixedTime(new Date(Date.now() + 3 * 86_400_000));
+      await page.goto("/chat");
+      await expect(sidebar(page).getByRole("heading", { level: 2 })).toHaveText(["Previous 7 days", "Older"]);
+      await expect(sidebar(page).getByRole("region", { name: "Previous 7 days" }).getByRole("link")).toHaveText(["Plan the field day schedule"]);
+    });
+
+    test("pinning moves a chat under Pinned and unpinning puts it back", async ({ page }) => {
+      await login(page, "faculty");
+      await page.goto("/chat");
+      await rowMenu(page, "Attendance policy", "Pin");
+      await expect(page.getByRole("status")).toContainText("Pinned Attendance policy.");
+      await expect(sidebar(page).getByRole("heading", { level: 2 })).toHaveText(["Pinned", "Older"]);
+      await expect(sidebar(page).getByRole("region", { name: "Pinned" }).getByRole("link")).toHaveText(["Attendance policy"]);
+      await rowMenu(page, "Attendance policy", "Unpin");
+      await expect(sidebar(page).getByRole("heading", { level: 2 })).toHaveText(["Older"]);
+    });
+
+    test("rename persists after a reload", async ({ page }) => {
+      await login(page, "faculty");
+      await page.goto("/chat/thread-conflict");
+      await rowMenu(page, "Lab hours disagree", "Rename");
+      const name = sidebar(page).getByRole("textbox", { name: "Chat name" });
+      await expect(name).toBeFocused();
+      await name.fill("Lab hours question");
+      await name.press("Enter");
+      await expect(page.getByRole("status")).toContainText("Renamed the chat.");
+      await expect(sidebar(page).getByRole("link", { name: "Lab hours question", exact: true })).toBeVisible();
+      await page.reload();
+      await expect(sidebar(page).getByRole("link", { name: "Lab hours question", exact: true })).toBeVisible();
+      await expect(sidebar(page).getByRole("link", { name: "Lab hours disagree" })).toHaveCount(0);
+      // The chat's own header shows the new name too.
+      await expect(page.getByText("Lab hours question").first()).toBeVisible();
+      // Esc leaves a name as it was.
+      await rowMenu(page, "Lab hours question", "Rename");
+      await sidebar(page).getByRole("textbox", { name: "Chat name" }).fill("Never saved");
+      await page.keyboard.press("Escape");
+      await expect(sidebar(page).getByRole("link", { name: "Lab hours question", exact: true })).toBeVisible();
+    });
+
+    test("a deleted chat can be undone for 5 seconds", async ({ page }) => {
+      await login(page, "faculty");
+      await page.goto("/chat");
+      await rowMenu(page, "Attendance policy", "Pin");
+      await expect(sidebar(page).getByRole("region", { name: "Pinned" })).toBeVisible();
+      await rowMenu(page, "Attendance policy", "Delete");
+      const toast = page.getByRole("status");
+      await expect(toast).toContainText("Deleted Attendance policy.");
+      await expect(sidebar(page).getByRole("link", { name: "Attendance policy" })).toHaveCount(0);
+      await toast.getByRole("button", { name: "Undo" }).click();
+      // Back, and still pinned.
+      await expect(sidebar(page).getByRole("region", { name: "Pinned" }).getByRole("link")).toHaveText(["Attendance policy"]);
+      // No Undo after the 5 seconds: the toast is gone, the chat stays deleted.
+      await rowMenu(page, "Attendance policy", "Delete");
+      await expect(toast.getByRole("button", { name: "Undo" })).toBeVisible();
+      await expect(toast.getByRole("button", { name: "Undo" })).toBeHidden({ timeout: 8000 });
+      await page.reload();
+      await expect(sidebar(page).getByRole("link", { name: "Attendance policy" })).toHaveCount(0);
+    });
+
+    test("deleting the open chat returns to /chat", async ({ page }) => {
+      await login(page, "faculty");
+      await page.goto("/chat/thread-superseded");
+      await rowMenu(page, "Attendance policy", "Delete");
+      await expect(page).toHaveURL(/\/chat$/);
+      await expect(sidebar(page).getByRole("link", { name: "Attendance policy" })).toHaveCount(0);
+      // Its address is gone: the server answers 404, and the page says so.
+      expect((await api(page, "GET", "threads/thread-superseded")).status).toBe(404);
+      expect((await api(page, "POST", "threads/thread-superseded", { pinned: true })).status).toBe(404);
+      expect((await api(page, "POST", "threads/ask", { text: "More on attendance", threadId: "thread-superseded" })).status).toBe(404);
+      await page.goto("/chat/thread-superseded");
+      await expect(page.getByText("This chat does not exist. It may have been deleted.")).toBeVisible({ timeout: 3000 });
+    });
+
+    test("Undo on the open chat that was deleted brings it back and opens it", async ({ page }) => {
+      await login(page, "faculty");
+      await page.goto("/chat/thread-conflict");
+      await rowMenu(page, "Lab hours disagree", "Delete");
+      await expect(page).toHaveURL(/\/chat$/);
+      await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
+      await expect(page).toHaveURL(/\/chat\/thread-conflict$/);
+      await expect(sidebar(page).getByRole("link", { name: "Lab hours disagree" })).toBeVisible();
+      expect((await api(page, "GET", "threads/thread-conflict")).status).toBe(200);
+    });
+
+    test("history API: rename, pin, delete, restore and search", async ({ page }) => {
+      await login(page, "faculty");
+      expect((await api(page, "POST", "threads/thread-conflict", {})).status).toBe(400);
+      expect((await api(page, "POST", "threads/thread-conflict", { title: "x".repeat(81) })).status).toBe(400);
+      expect((await api(page, "POST", "threads/thread-conflict", { title: "   " })).status).toBe(400);
+      expect((await api(page, "POST", "threads/thread-nope", { pinned: true })).status).toBe(404);
+      expect((await api(page, "POST", "threads/thread-conflict", { title: "  Lab times  ", pinned: true })).status).toBe(200);
+      const list = (await api<{ threads: ThreadRow[] }>(page, "GET", "threads")).data.threads;
+      expect(list.find((thread) => thread.id === "thread-conflict")).toMatchObject({ title: "Lab times", pinned: true });
+      // Another person cannot touch it.
+      await login(page, "mira");
+      expect((await api(page, "POST", "threads/thread-conflict", { pinned: false })).status).toBe(404);
+      expect((await api(page, "DELETE", "threads/thread-conflict")).status).toBe(404);
+      await login(page, "faculty");
+      expect((await api(page, "DELETE", "threads/thread-conflict")).status).toBe(200);
+      expect((await api(page, "GET", "threads/thread-conflict")).status).toBe(404);
+      expect((await api<{ threads: ThreadRow[] }>(page, "GET", "threads")).data.threads.some((thread) => thread.id === "thread-conflict")).toBe(false);
+      expect((await api<{ threads: ThreadRow[] }>(page, "GET", "threads?q=lab")).data.threads.some((thread) => thread.id === "thread-conflict")).toBe(false);
+      expect((await api(page, "POST", "threads/thread-conflict/restore", {})).status).toBe(200);
+      expect((await api(page, "GET", "threads/thread-conflict")).status).toBe(200);
+      expect((await api<{ threads: ThreadRow[] }>(page, "GET", "threads")).data.threads.find((thread) => thread.id === "thread-conflict")).toMatchObject({ title: "Lab times", pinned: true });
+      // Search by what was said, with the line that holds it. Chats left out of the list stay out of the search.
+      const hit = (await api<{ threads: ThreadRow[] }>(page, "GET", "threads?q=wash%20hands")).data.threads;
+      expect(hit.map((thread) => thread.id)).toEqual(["thread-ecosystems"]);
+      expect(hit[0]?.match).toContain("wash hands");
+      expect((hit[0]?.match ?? "").length).toBeLessThanOrEqual(120);
+      expect((await api<{ threads: ThreadRow[] }>(page, "GET", "threads?q=markdown")).data.threads).toEqual([]);
+    });
+
+    test("search chats shows the matching line", async ({ page }) => {
+      await login(page, "faculty");
+      await page.goto("/chat");
+      await expect(sidebar(page).getByRole("link", { name: "New chat" })).toBeVisible();
+      await page.keyboard.press("ControlOrMeta+K");
+      const palette = page.getByRole("dialog", { name: "Command palette" });
+      await palette.getByRole("textbox").fill("energy moves");
+      const row = palette.getByRole("link", { name: /Grade 7 ecosystems/ });
+      await expect(row).toBeVisible();
+      await expect(row).toContainText("a food web shows how energy moves");
+      expect(((await row.textContent()) ?? "").length).toBeLessThanOrEqual("Grade 7 ecosystems".length + 120);
+      await expect(palette.getByRole("link", { name: /Lab hours disagree/ })).toHaveCount(0);
+      await row.click();
+      await expect(page).toHaveURL(/\/chat\/thread-ecosystems$/);
+      // A title still finds its chat without a line.
+      await page.keyboard.press("ControlOrMeta+K");
+      await page.getByRole("dialog", { name: "Command palette" }).getByRole("textbox").fill("attendance pol");
+      await expect(page.getByRole("dialog", { name: "Command palette" }).getByRole("link", { name: "Attendance policy" })).toBeVisible();
+    });
+
+    test("Command-Shift-O opens a new chat and Command-N still does", async ({ page }) => {
+      await login(page, "faculty");
+      await page.goto("/chat/thread-ecosystems");
+      await expect(sidebar(page).getByRole("link", { name: "New chat" })).toBeVisible();
+      await page.keyboard.press("ControlOrMeta+Shift+O");
+      await expect(page).toHaveURL(/\/chat$/);
+      await page.goto("/chat/thread-conflict");
+      await expect(sidebar(page).getByRole("link", { name: "New chat" })).toBeVisible();
+      await page.keyboard.press("ControlOrMeta+N");
+      await expect(page).toHaveURL(/\/chat$/);
+    });
+  });
 });
