@@ -87,7 +87,19 @@ export function questionTopic(text: string) {
 
 /** Known threads belong to a school: a question only reaches the sample thread of the asker's own school. */
 /** The seeded sample chats that canned questions are answered from. They are never purged, only hidden. */
-export const CANNED_THREAD_IDS: readonly string[] = ["thread-ecosystems", "thread-conflict", "thread-superseded", "thread-north-attendance"];
+export const CANNED_THREAD_IDS: readonly string[] = ["thread-ecosystems", "thread-conflict", "thread-superseded", "thread-safety", "thread-north-attendance"];
+
+/**
+ * The question each canned chat answers, in the order the chat home offers them. Kept here, not read back from the chat,
+ * so an owner who edits the chat's first question cannot change what the home offers. `routeQuestion` sends each to its chat.
+ */
+export const CANNED_QUESTIONS: Readonly<Record<string, string>> = {
+  "thread-ecosystems": "What should Grade 7 study about ecosystems?",
+  "thread-conflict": "When do lab hours end?",
+  "thread-superseded": "What is the attendance policy?",
+  "thread-safety": "What are the lab safety rules?",
+  "thread-north-attendance": "What is the attendance policy?",
+};
 
 function routeQuestion(text: string, institutionId: string) {
   const value = text.toLowerCase();
@@ -99,6 +111,7 @@ function routeQuestion(text: string, institutionId: string) {
     return "thread-ecosystems";
   }
   if (value.includes("lab hour") || value.includes("disagree")) return "thread-conflict";
+  if (value.includes("lab safety") || value.includes("wash hands")) return "thread-safety";
   // The attendance thread answers from the current 2025 memo and names the 2024 memo only as history.
   if (value.includes("attendance") || value.includes("absence") || value.includes("superseded")) return "thread-superseded";
   return null;

@@ -759,7 +759,7 @@ test.describe("chat", () => {
       await login(page, "faculty");
       await page.goto("/chat");
       await expect(sidebar(page).getByRole("heading", { level: 2 })).toHaveText(["Older"]);
-      await expect(sidebar(page).getByRole("region", { name: "Older" }).getByRole("link")).toHaveText(["Grade 7 ecosystems", "Lab hours disagree", "Attendance policy"]);
+      await expect(sidebar(page).getByRole("region", { name: "Older" }).getByRole("link")).toHaveText(["Grade 7 ecosystems", "Lab hours disagree", "Attendance policy", "Lab safety rules"]);
       // A chat asked today lands under Today, above the older ones.
       await api(page, "POST", "threads/ask", { text: "Plan the field day schedule" });
       await page.reload();
@@ -773,7 +773,7 @@ test.describe("chat", () => {
       for (const path of ["/chat", "/library", "/forms"]) {
         await page.goto(path);
         await expect(sidebar(page).getByRole("heading", { level: 2 })).toHaveText(["Today", "Older"]);
-        await expect(sidebar(page).getByRole("region", { name: "Older" }).getByRole("link")).toHaveText(["Grade 7 ecosystems", "Lab hours disagree", "Attendance policy"]);
+        await expect(sidebar(page).getByRole("region", { name: "Older" }).getByRole("link")).toHaveText(["Grade 7 ecosystems", "Lab hours disagree", "Attendance policy", "Lab safety rules"]);
       }
       // The menu works there too.
       await page.goto("/library");
@@ -942,7 +942,7 @@ test.describe("chat", () => {
       expect((await api<{ threads: ThreadRow[] }>(page, "GET", "threads")).data.threads.find((thread) => thread.id === "thread-conflict")).toMatchObject({ title: "Lab times", pinned: true });
       // Search by what was said, with the line that holds it. Chats left out of the list stay out of the search.
       const hit = (await api<{ threads: ThreadRow[] }>(page, "GET", "threads?q=wash%20hands")).data.threads;
-      expect(hit.map((thread) => thread.id)).toEqual(["thread-ecosystems"]);
+      expect(hit.map((thread) => thread.id)).toEqual(["thread-ecosystems", "thread-safety"]);
       expect(hit[0]?.match).toContain("wash hands");
       expect((hit[0]?.match ?? "").length).toBeLessThanOrEqual(120);
       expect((await api<{ threads: ThreadRow[] }>(page, "GET", "threads?q=markdown")).data.threads).toEqual([]);

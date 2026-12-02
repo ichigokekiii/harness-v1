@@ -7,7 +7,7 @@ test.beforeEach(async ({ page }) => {
 
 test("a citation opens the highlighted page", async ({ page }) => {
   await login(page, "faculty");
-  await page.getByRole("link", { name: "Grade 7 ecosystems" }).click();
+  await page.getByRole("link", { name: "Grade 7 ecosystems", exact: true }).click();
   await expect(page).toHaveURL(/thread-ecosystems/);
   await page.getByRole("button", { name: /Source 1/ }).click();
   await expect(page.getByRole("heading", { name: "Sources" })).toBeVisible();

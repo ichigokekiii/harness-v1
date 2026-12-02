@@ -243,3 +243,137 @@ test.describe("PR 6: second school", () => {
     expect(sampleAfter.data.answered.current.total).toBe(sampleBefore.data.answered.current.total);
   });
 });
+
+/* PR 7: chat home starters and "New in your library". PR 10: paper copy. */
+type ChatHome = { starters: string[]; newest: { id: string; title: string; approvedAt: string }[] };
+const sampleStarters = ["What should Grade 7 study about ecosystems?", "When do lab hours end?", "What is the attendance policy?", "What are the lab safety rules?"];
+const dateOf = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+
+test.describe("PR 7", () => {
+  test("a new faculty account sees four chips and each gets a cited answer", async ({ page }) => {
+    // Mira is a second Sample Academy teacher: she owns none of the canned chats, so each answer is her own copy.
+    await login(page, "mira");
+    await page.goto("/chat");
+    const chips = page.getByRole("group", { name: "Starter questions" }).getByRole("button");
+    await expect(chips).toHaveText(sampleStarters);
+    for (const question of sampleStarters) {
+      await page.goto("/chat");
+      await page.getByRole("group", { name: "Starter questions" }).getByRole("button", { name: question, exact: true }).click();
+      await page.waitForURL(/\/chat\/thread-/);
+      await expect(page.getByRole("button", { name: /^Source 1/ }).first()).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByText(question, { exact: true }).first()).toBeVisible();
+    }
+    const mine = await api<{ threads: { id: string; cannedId?: string }[] }>(page, "GET", "threads");
+    expect(mine.data.threads.map((thread) => thread.cannedId).sort()).toEqual(["thread-conflict", "thread-ecosystems", "thread-safety", "thread-superseded"]);
+  });
+
+  test("the library strip lists approved documents only", async ({ page }) => {
+    // A page the admin approves now is the newest approval; a personal upload still waiting for review is not listed.
+    await login(page, "admin");
+    const approved = await page.evaluate(async () => {
+      const item = (await (await fetch("/api/harness/queue/queue-waiver")).json()).item;
+      const response = await fetch("/api/harness/queue/queue-waiver/review", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "approve", ocrText: item.ocrText, metadata: item.metadata }),
+      });
+      return response.status;
+    });
+    expect(approved).toBe(200);
+
+    await login(page, "mira");
+    const upload = await api<{ documentId: string; status: string }>(page, "POST", "library/upload", { name: "pending-notes.pdf", mime: "application/pdf" });
+    expect(upload.data.status).toBe("pending");
+    const home = await api<ChatHome>(page, "GET", "chat/home");
+    expect(home.status).toBe(200);
+    expect(home.data.starters).toEqual(sampleStarters);
+    expect(home.data.newest).toHaveLength(3);
+    expect(home.data.newest.map((doc) => doc.id)).not.toContain(upload.data.documentId);
+    expect(home.data.newest.map((doc) => doc.title)).not.toContain("pending-notes");
+    expect(home.data.newest[0]?.title).toBe("Field trip waiver (sample)");
+    const times = home.data.newest.map((doc) => Date.parse(doc.approvedAt));
+    expect(times).toEqual([...times].sort((a, b) => b - a));
+    const library = await api<{ documents: { id: string; scope: string; status: string; approvedAt?: string }[] }>(page, "GET", "library");
+    const approvedIds = library.data.documents.filter((doc) => doc.scope === "institution" && doc.status === "approved").map((doc) => doc.id);
+    expect(home.data.newest.every((doc) => approvedIds.includes(doc.id))).toBe(true);
+    const newestApproval = Math.max(...library.data.documents.filter((doc) => doc.scope === "institution" && doc.status === "approved").map((doc) => Date.parse(doc.approvedAt ?? "")));
+    expect(times[0]).toBe(newestApproval);
+
+    await page.goto("/chat");
+    const strip = page.getByRole("region", { name: "New in your library" });
+    await expect(strip.getByRole("heading", { name: "New in your library" })).toBeVisible();
+    const links = strip.getByRole("link");
+    await expect(links).toHaveCount(3);
+    for (const [index, doc] of home.data.newest.entries()) {
+      await expect(links.nth(index)).toContainText(doc.title);
+      await expect(links.nth(index)).toContainText(dateOf(doc.approvedAt));
+      // Until the document view ships, the link goes to the library, which exists.
+      await expect(links.nth(index)).toHaveAttribute("href", "/library");
+    }
+    await expect(strip).not.toContainText("pending-notes");
+    await links.first().click();
+    await expect(page).toHaveURL(/\/library$/);
+    await expect(page.getByRole("heading", { name: "Library" }).first()).toBeVisible();
+  });
+
+  test("North shows one chip and only its own documents", async ({ page }) => {
+    await login(page, "faculty-north");
+    await page.goto("/chat");
+    const chips = page.getByRole("group", { name: "Starter questions" }).getByRole("button");
+    await expect(chips).toHaveText(["What is the attendance policy?"]);
+    const strip = page.getByRole("region", { name: "New in your library" });
+    await expect(strip.getByRole("link")).toHaveCount(2);
+    await expect(strip).not.toContainText("Sample Lab Safety");
+    const home = await api<ChatHome>(page, "GET", "chat/home");
+    expect(home.data.newest.map((doc) => doc.id).sort()).toEqual(["doc-north-attendance", "doc-north-trips"]);
+  });
+
+  test("an admin cannot read the chat home", async ({ page }) => {
+    await login(page, "admin");
+    expect((await api(page, "GET", "chat/home")).status).toBe(403);
+  });
+});
+
+test.describe("PR 10", () => {
+  type BoardRead = { board: { shapes: { kind: string; parentId?: string }[]; log: { kind: string; label?: string; text?: string }[] } };
+  const frames = (board: BoardRead["board"]) => board.shapes.filter((shape) => shape.kind === "frame" && !shape.parentId).length;
+
+  test("a thread ends with the approved documents line", async ({ page }) => {
+    await login(page, "faculty");
+    await page.goto("/chat/thread-ecosystems");
+    await expect(page.getByText("Answers stay inside approved documents.", { exact: true })).toBeVisible();
+  });
+
+  test("the Space log counts the frames on the board and asks for a teacher review", async ({ page }) => {
+    await login(page, "faculty");
+    const read = await api<BoardRead>(page, "GET", "boards/board-ecosystems");
+    const count = frames(read.data.board);
+    expect(count).toBe(10);
+    await page.goto("/space/board-ecosystems");
+    const log = page.getByRole("list").filter({ hasText: "Draft-AI" });
+    await expect(log.getByText(`Drafted ${count} frames`, { exact: true })).toBeVisible();
+    await expect(log.getByText("Draft-AI, teacher review required.", { exact: true })).toBeVisible();
+    await expect(page.getByText("teacher edit required")).toHaveCount(0);
+    // No source is attached to the board and the draft reads no file, so the log does not claim a read.
+    await expect(log.getByText(/^Read \d+ sources?$/)).toHaveCount(0);
+
+    // A new board's log is built from its own single frame.
+    const made = await api<{ boardId: string }>(page, "POST", "boards", { title: "Counting board", prompt: "A short lesson." });
+    const fresh = await api<BoardRead>(page, "GET", `boards/${made.data.boardId}`);
+    const labels = fresh.data.board.log.map((entry) => entry.label ?? entry.text);
+    expect(frames(fresh.data.board)).toBe(1);
+    expect(labels).toContain("Drafted 1 frame");
+    expect(labels).toContain("Draft-AI, teacher review required.");
+    expect(labels.some((label) => /teacher edit required/.test(label ?? ""))).toBe(false);
+  });
+
+  test("the agent's sample draft says a teacher review is required", async ({ page }) => {
+    await login(page, "faculty");
+    await page.goto("/space/board-ecosystems");
+    await page.getByLabel("Agent prompt").fill("One more slide about senses");
+    await page.getByRole("button", { name: "Draft section" }).click();
+    await expect(page.getByText("Sample draft. No file was read. Teacher review required.", { exact: true })).toBeVisible();
+    await expect(page.getByText("Drafted 1 frame", { exact: true })).toBeVisible();
+    await expect(page.getByText("Teacher edit required")).toHaveCount(0);
+  });
+});

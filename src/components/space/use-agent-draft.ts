@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { snapshot, useSpace } from "@/components/space-store";
 import type { AgentEntry } from "@/lib/domain";
+import { draftedLabel, frameCount } from "@/lib/space-log";
 
 /**
  * The Space agent is still a stub: it adds a sample frame or tags the selection as a sample revision.
@@ -18,12 +19,15 @@ export function useAgentDraft() {
     const before = snapshot(board);
     const id = () => `log-${crypto.randomUUID().slice(0, 8)}`;
     const entries: AgentEntry[] = [...board.log, { id: id(), kind: "user", text: prompt || "Revise this section", at: new Date().toISOString() }];
-    for (const label of ["Draft section", "Check gaps"]) entries.push({ id: id(), kind: "step", label, state: "done" });
-    entries.push({ id: id(), kind: "note", text: "Sample draft. No file was read. Teacher edit required." });
+    const finish = (steps: string[]) => {
+      for (const label of steps) entries.push({ id: id(), kind: "step", label, state: "done" });
+      entries.push({ id: id(), kind: "note", text: "Sample draft. No file was read. Teacher review required." });
+      updateBoard({ log: entries });
+    };
     if (revise && selected) {
       const target = selected.kind === "frame" ? board.shapes.find((item) => item.parentId === selected.id && item.kind === "text") ?? selected : selected;
       patch(target.id, { text: `${target.text} (Sample revision, check before use.)` });
-      updateBoard({ log: entries });
+      finish(["Draft section", "Check gaps"]);
     } else {
       addShape({
         id: `shape-${crypto.randomUUID().slice(0, 8)}`,
@@ -43,7 +47,9 @@ export function useAgentDraft() {
         stroke: "#e6e4de",
         slide: true,
       });
-      updateBoard({ log: entries });
+      // The log names the frames this draft put on the board, counted from the board itself.
+      const added = frameCount(useSpace.getState().board?.shapes ?? []) - frameCount(board.shapes);
+      finish([draftedLabel(added), "Check gaps"]);
     }
     remember(before);
     setPrompt("");

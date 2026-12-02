@@ -17,12 +17,14 @@ import { canBulkApprove, isWaiting, rejectReasons } from "@/lib/queue";
 import { adminCounts, buildAdminHome, homeRanges, type HomeRange } from "@/server/admin-home";
 import { matchLine } from "@/lib/chat-history";
 import { stripMarkers } from "@/lib/markdown-citations";
+import { REVIEW_NOTE, draftedLabel, frameCount } from "@/lib/space-log";
 import { readSessionToken, tokenFromCookieHeader } from "@/lib/session";
 import { buildSchoolRows, buildSuperOverview } from "@/server/super-overview";
 import { healthNow, healthView, recordCheck, refreshSimulated } from "@/server/health";
 import { decideSignup, schoolForEmail, unassignedCount } from "@/server/signups";
 import { addAudit, loadDb, nid, resetDb, saveDb, updateDb, visibleDocs } from "@/server/db";
 import { answererFor } from "@/server/answerer";
+import { buildChatHome } from "@/server/chat-home";
 import { beginTurn, drain, ndjsonStream, purgeDeletedThreads, rateAnswer, streamingThreads, wipeCitingAnswers } from "@/server/turns";
 
 const loginSchema = z.object({
@@ -351,6 +353,12 @@ export async function handle(method: string, parts: string[], request: Request) 
 
   if (method === "GET" && parts[0] === "meta") {
     return json({ mode: process.env.NEXT_PUBLIC_HARNESS_API === "fastapi" ? "fastapi" : "mock" });
+  }
+
+  if (method === "GET" && parts[0] === "chat" && parts[1] === "home" && parts.length === 2) {
+    const denied = deny(session, ["faculty"]);
+    if (denied) return denied;
+    return json(buildChatHome(db, school ?? ""));
   }
 
   if (parts[0] === "threads") {
@@ -1055,6 +1063,26 @@ export async function handle(method: string, parts: string[], request: Request) 
       if (!body.success) return fail("Add a prompt.", 400);
       const id = nid("board");
       updateDb((next) => {
+        const shapes: Shape[] = [
+          {
+            id: nid("shape"),
+            kind: "frame",
+            x: 96,
+            y: 96,
+            w: 640,
+            h: 360,
+            text: body.data.title,
+            fill: "#ffffff",
+            color: "#1a1a18",
+            fontSize: 28,
+            fontWeight: 600,
+            align: "left",
+            opacity: 1,
+            radius: 12,
+            stroke: "#e6e4de",
+            slide: true,
+          },
+        ];
         const board: Board = {
           id,
           title: body.data.title,
@@ -1066,29 +1094,10 @@ export async function handle(method: string, parts: string[], request: Request) 
           log: [
             { id: nid("log"), kind: "user", text: body.data.prompt, at: new Date().toISOString() },
             { id: nid("log"), kind: "step", label: "Load sample frames", state: "done" },
-            { id: nid("log"), kind: "step", label: "Draft section", state: "done" },
-            { id: nid("log"), kind: "note", text: "Draft-AI, teacher edit required." },
+            { id: nid("log"), kind: "step", label: draftedLabel(frameCount(shapes)), state: "done" },
+            { id: nid("log"), kind: "note", text: REVIEW_NOTE },
           ],
-          shapes: [
-            {
-              id: nid("shape"),
-              kind: "frame",
-              x: 96,
-              y: 96,
-              w: 640,
-              h: 360,
-              text: body.data.title,
-              fill: "#ffffff",
-              color: "#1a1a18",
-              fontSize: 28,
-              fontWeight: 600,
-              align: "left",
-              opacity: 1,
-              radius: 12,
-              stroke: "#e6e4de",
-              slide: true,
-            },
-          ],
+          shapes,
         };
         next.boards.unshift(board);
       });

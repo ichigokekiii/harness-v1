@@ -1,5 +1,6 @@
 import type { AuditEvent, DB, EvalAttempt, EvalTask, Shape } from "@/lib/domain";
 import { sampleAdminAudit, samplePeople, sampleQueue, sampleTickets } from "@/server/sample-admin";
+import { frameCount, draftedLabel, REVIEW_NOTE } from "@/lib/space-log";
 import { sampleChecks } from "@/server/health";
 import { northSchool, northUsage } from "@/server/sample-north";
 import { sampleUsage } from "@/server/sample-usage";
@@ -61,7 +62,7 @@ const attempts: EvalAttempt[] = tasks.map((task) => ({
 }));
 
 /** Bump when the seed changes so a stale local store resets on load. */
-export const SEED_VERSION = 6;
+export const SEED_VERSION = 7;
 
 /** `at` is the moment the sample store is made; admin queue ages and usage weeks count back from it. */
 export function createSeed(at: Date = new Date()): DB {
@@ -393,6 +394,41 @@ export function createSeed(at: Date = new Date()): DB {
         ],
       },
       {
+        id: "thread-safety",
+        title: "Lab safety rules",
+        ownerId: "user-faculty",
+        institutionId: "inst-sample",
+        updatedAt: now,
+        messages: [
+          {
+            id: "msg-safety-user",
+            role: "user",
+            content: "What are the lab safety rules?",
+            createdAt: now,
+          },
+          {
+            id: "msg-safety-assistant",
+            role: "assistant",
+            kind: "grounded",
+            createdAt: now,
+            source: "sample",
+            content: "Sample Lab Safety says students wash hands before and after a live specimen lab.⟦1⟧",
+            citations: [
+              {
+                id: "cite-safety-rules",
+                docId: "doc-safety",
+                title: "Sample Lab Safety",
+                page: 1,
+                snippet: "Wash hands before and after a live specimen lab.",
+                highlightTop: 46,
+                highlightHeight: 14,
+                status: "current",
+              },
+            ],
+          },
+        ],
+      },
+      {
         // Fixture for the markdown safety specs. Reachable by link, left out of the chat list.
         id: "thread-markdown-test",
         title: "Markdown test (sample)",
@@ -452,7 +488,7 @@ export function createSeed(at: Date = new Date()): DB {
           { id: "log-1", kind: "user", text: "A grade 7 writing lesson on showing instead of telling.", at: now },
           { id: "log-2", kind: "step", label: "Load sample frames", state: "done" },
           { id: "log-3", kind: "step", label: "Draft section", state: "done" },
-          { id: "log-6", kind: "note", text: "Draft-AI, teacher edit required." },
+          { id: "log-6", kind: "note", text: REVIEW_NOTE },
         ],
         shapes: [
           frame({ id: "shape-title", text: "Show, don't tell\nA grade 7 writing lesson", x: 80, y: 80, fill: "#26251e", color: "#f7f7f4", image: "/lesson/lesson-notebook.jpg" }),
@@ -503,6 +539,10 @@ export function createSeed(at: Date = new Date()): DB {
   if (registrar) registrar.lastSignInAt = new Date(clock - 90 * 60_000).toISOString();
   for (const doc of db.documents) {
     if (doc.status === "approved" && doc.scope === "institution") doc.approvedAt = doc.updatedAt;
+  }
+  // The log says what the board holds: its draft step names the board's own frame count.
+  for (const board of db.boards) {
+    for (const entry of board.log) if (entry.kind === "step" && entry.label === "Draft section") entry.label = draftedLabel(frameCount(board.shapes));
   }
   const old = db.documents.find((doc) => doc.id === "doc-attendance-old");
   if (old) old.supersededBy = "doc-attendance-new";

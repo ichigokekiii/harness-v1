@@ -7,6 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { call } from "@/api/client";
 import { AnswerActions, QuestionBubble } from "@/components/chat/answer-actions";
 import { Composer } from "@/components/chat/composer";
+import { HomeExtras } from "@/components/chat/home-extras";
 import { ChatMarkdown } from "@/components/chat/markdown";
 import { LIVE_ASSISTANT_ID, LIVE_USER_ID, useAnswerStream, withLiveTurn } from "@/components/chat/use-answer-stream";
 import { FileCard } from "@/components/file-card";
@@ -178,6 +179,13 @@ function ChatColumn({ threadId }: { threadId?: string }) {
               <h1 className="mb-7 text-balance text-center text-2xl font-semibold tracking-[-0.02em]">What are we teaching today?</h1>
               {modelDown ? <OfflineNote onRestore={() => offline.mutate("up")} /> : null}
               {composer}
+              <HomeExtras
+                disabled={stream.busy}
+                onAsk={(question) => {
+                  follow();
+                  void stream.send(question);
+                }}
+              />
             </div>
           </div>
         ) : (
@@ -193,6 +201,7 @@ function ChatColumn({ threadId }: { threadId?: string }) {
                   ) : (
                     body
                   )}
+                  {messages.length > 0 ? <p className="pt-10 text-center text-12 text-muted">Answers stay inside approved documents.</p> : null}
                 </div>
               </div>
               {away ? (
