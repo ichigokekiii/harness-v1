@@ -1,6 +1,6 @@
 import { type Draft, nestParts, selectPrimary, selectUnsaved, selectUnsynced, selectionRoots, useSpace } from "../src/components/space-store";
 import { enqueue } from "../src/components/space/save-queue";
-import { MAX_ZOOM, MIN_ZOOM, normalizeDeg } from "../src/components/space/space-utils";
+import { FIT_PADDING, MAX_ZOOM, MIN_ZOOM, normalizeDeg } from "../src/components/space/space-utils";
 import type { Board, Shape } from "../src/lib/domain";
 import { boundsOf, displayLayout, fitCamera, marqueeHits, resolveTarget, scopeOf, toLocal, toWorld, visibleShapes, worldBounds, worldDeltaToLocal, worldOf } from "../src/lib/space-geometry";
 import { fitAllGroups, fitGroupBounds, isHidden, isLocked } from "../src/lib/space-ops";
@@ -479,7 +479,7 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   }
 
   // fitCamera. The seed board is 7120 wide. In an 870 stage with 24 padding the room is 870 - 48 = 822,
-  // so the zoom is 822 / 7120 = 0.11545. It must not be clamped to 0.25 when the bounds are widened.
+  // so the zoom is 822 / 7120 = 0.11545. The 0.25 minimum of the old clamp would have changed it; the 0.05 minimum does not.
   // Centering: stage center 435 = x + 3560 z, so x = 435 - 411 = 24. Height 400 * z = 46.18, so y = 300 - 23.09.
   {
     const seed = { x: 0, y: 0, w: 7120, h: 400 };
@@ -487,7 +487,8 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
     near("fitCamera seed board zoom", [cam.z], [822 / 7120]);
     check("fitCamera seed board zoom is about 0.12", Math.abs(cam.z - 0.12) < 0.01, true);
     near("fitCamera centers the bounds", [cam.x, cam.y], [24, 300 - 200 * (822 / 7120)]);
-    near("fitCamera with the current bounds clamps to the minimum", [fitCamera(seed, { w: 870, h: 600 }, 24).z], [MIN_ZOOM]);
+    near("fitCamera of the seed board is no longer clamped by the default minimum", [fitCamera(seed, { w: 870, h: 600 }, 24).z], [822 / 7120]);
+    near("fitCamera clamps a huge rectangle to the minimum", [fitCamera({ x: 0, y: 0, w: 100000, h: 400 }, { w: 870, h: 600 }, 24).z], [MIN_ZOOM]);
     near("fitCamera clamps a tiny rectangle to the maximum", [fitCamera({ x: 0, y: 0, w: 10, h: 10 }, { w: 870, h: 600 }, 24).z], [MAX_ZOOM]);
     near("fitCamera allows a wider maximum", [fitCamera({ x: 0, y: 0, w: 10, h: 10 }, { w: 870, h: 600 }, 24, 0.05, 4).z], [4]);
     const tall = fitCamera({ x: 100, y: 200, w: 400, h: 1000 }, { w: 800, h: 600 }, 50);
@@ -670,4 +671,79 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
     check("a throwing save does not stop the next one", order, ["failed", "second"]);
     console.log("space ok");
   });
+}
+
+// P4.5 camera
+{
+  const near = (label: string, actual: number[], wanted: number[]) => {
+    if (actual.length !== wanted.length || actual.some((value, index) => !(Math.abs(value - wanted[index]) <= 1e-6))) {
+      console.error(`${label}: expected ${JSON.stringify(wanted)}, got ${JSON.stringify(actual)}`);
+      process.exit(1);
+    }
+  };
+  check("the zoom clamp is 5% to 400%", [MIN_ZOOM, MAX_ZOOM], [0.05, 4]);
+  check("fitCamera clamps to the new limits by default", [fitCamera({ x: 0, y: 0, w: 1e6, h: 1e6 }, { w: 800, h: 600 }, 0).z, fitCamera({ x: 0, y: 0, w: 1, h: 1 }, { w: 800, h: 600 }, 0).z], [0.05, 4]);
+
+  // The seed layout: ten Slides frames, 7120 wide. Fit all of a Freeform copy and of the Slides strip.
+  const frames = Array.from({ length: 10 }, (_, index) => shape(`f${index}`, { kind: "frame", x: index * 700, y: index % 2 ? 500 : 0, w: 640, h: 360 }));
+  const store = useSpace;
+  const view = { w: 1000, h: 700 };
+  const covers = (label: string, cam: { x: number; y: number; z: number }, box: { x: number; y: number; w: number; h: number }) => {
+    const left = box.x * cam.z + cam.x;
+    const top = box.y * cam.z + cam.y;
+    const right = (box.x + box.w) * cam.z + cam.x;
+    const bottom = (box.y + box.h) * cam.z + cam.y;
+    check(`${label} keeps the bounds inside the viewport`, [left >= FIT_PADDING - 1e-6, top >= FIT_PADDING - 1e-6, right <= view.w - FIT_PADDING + 1e-6, bottom <= view.h - FIT_PADDING + 1e-6], [true, true, true, true]);
+  };
+
+  store.getState().load(boardOf(frames));
+  store.getState().setViewport(view);
+  store.getState().fitAll();
+  const all = store.getState().camera;
+  covers("fitAll on the seed layout", all, { x: 0, y: 0, w: 6940, h: 860 });
+  near("fitAll zoom is the tighter side", [all.z], [(view.w - FIT_PADDING * 2) / 6940]);
+  near("fitAll centers the bounds", [(3470 * all.z + all.x), (430 * all.z + all.y)], [view.w / 2, view.h / 2]);
+
+  store.getState().load(boardOf(frames, "slides"));
+  store.getState().setViewport(view);
+  store.getState().fitAll();
+  covers("fitAll in Slides (the strip)", store.getState().camera, { x: 40, y: 40, w: 9 * 700 + 640, h: 360 });
+
+  store.getState().load(boardOf([shape("a"), shape("b", { x: 400, y: 300 })]));
+  store.getState().setViewport(view);
+  store.getState().select([]);
+  store.getState().setCamera({ x: 7, y: 9, z: 0.5 });
+  store.getState().fitSelection();
+  check("fitSelection with nothing selected leaves the camera", store.getState().camera, { x: 7, y: 9, z: 0.5 });
+  store.getState().select(["b"]);
+  store.getState().fitSelection();
+  covers("fitSelection", store.getState().camera, { x: 400, y: 300, w: 100, h: 60 });
+  near("fitSelection centers the shape", [450 * store.getState().camera.z + store.getState().camera.x, 330 * store.getState().camera.z + store.getState().camera.y], [view.w / 2, view.h / 2]);
+
+  // zoomBy keeps the world point under the pointer fixed, and zoomTo(100) is a zoom of exactly 1.
+  store.getState().setCamera({ x: 120, y: -40, z: 0.8 });
+  const at = { x: 300, y: 200 };
+  const world = { x: (at.x - 120) / 0.8, y: (at.y + 40) / 0.8 };
+  store.getState().zoomBy(1.25, at);
+  const zoomed = store.getState().camera;
+  near("zoomBy zooms by the factor", [zoomed.z], [1]);
+  near("zoomBy keeps the point under the pointer fixed", [world.x * zoomed.z + zoomed.x, world.y * zoomed.z + zoomed.y], [at.x, at.y]);
+  store.getState().zoomBy(1.25);
+  const centered = store.getState().camera;
+  near("zoomBy with no point keeps the viewport center fixed", [(view.w / 2 - zoomed.x) / zoomed.z * centered.z + centered.x, (view.h / 2 - zoomed.y) / zoomed.z * centered.z + centered.y], [view.w / 2, view.h / 2]);
+  store.getState().zoomTo(100);
+  check("zoomTo(100) is zoom 1", store.getState().camera.z, 1);
+  for (let step = 0; step < 40; step += 1) store.getState().zoomBy(1.25);
+  check("zoomBy stops at the maximum", store.getState().camera.z, MAX_ZOOM);
+  for (let step = 0; step < 80; step += 1) store.getState().zoomBy(1 / 1.25);
+  check("zoomBy stops at the minimum", store.getState().camera.z, MIN_ZOOM);
+
+  // The camera is not content: no dirty state, no history, no board.
+  store.getState().load(boardOf([shape("a")]));
+  store.getState().setViewport(view);
+  store.getState().zoomBy(1.25);
+  store.getState().fitAll();
+  store.getState().setCamera({ x: 1, y: 2, z: 3 });
+  check("the camera never makes the board dirty or adds history", [selectUnsynced(store.getState()), selectUnsaved(store.getState()), store.getState().past.length], [false, false, 0]);
+  check("the camera is not part of the board", "camera" in (store.getState().board ?? {}), false);
 }

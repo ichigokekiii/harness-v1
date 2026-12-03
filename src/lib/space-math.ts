@@ -4,8 +4,23 @@ import type { Shape } from "@/lib/domain";
 
 export type Camera = { x: number; y: number; z: number };
 
-export const MIN_ZOOM = 0.25;
-export const MAX_ZOOM = 2;
+/** Zoom runs from 5% to 400%, so the 7120 px seed board fits and a small shape can fill the view. */
+export const MIN_ZOOM = 0.05;
+export const MAX_ZOOM = 4;
+/** Screen pixels left around the content by fit all and fit selection. */
+export const FIT_PADDING = 64;
+/** One zoom step of the buttons and keys. */
+export const ZOOM_STEP = 1.25;
+
+export function clampZoom(z: number) {
+  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z));
+}
+
+/** Zoom to `z` while keeping the point (ox, oy), in stage pixels, fixed on screen. */
+export function zoomAround(cam: Camera, ox: number, oy: number, z: number): Camera {
+  const ratio = z / cam.z;
+  return { z, x: ox - (ox - cam.x) * ratio, y: oy - (oy - cam.y) * ratio };
+}
 
 /** A rotation in degrees, wrapped to 0 up to 360 and rounded to a tenth. Anything that is not a number is 0. */
 export function normalizeDeg(value: number) {

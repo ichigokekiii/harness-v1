@@ -214,3 +214,22 @@ export function fitCamera(bounds: Rect, viewport: { w: number; h: number }, padd
   const z = empty ? 1 : Math.min(maxZoom, Math.max(minZoom, fit));
   return { z, x: viewport.w / 2 - (bounds.x + bounds.w / 2) * z, y: viewport.h / 2 - (bounds.y + bounds.h / 2) * z };
 }
+
+/** What the canvas draws: in Slides the top-level frames sit in their strip and the parts inside them follow; in Freeform the shapes as they are. Hidden shapes are dropped. */
+function drawnShapes(shapes: Shape[], mode: Board["mode"]): Shape[] {
+  const laid = new Map(displayLayout(shapes, mode).map((shape) => [shape.id, shape]));
+  const placed = mode === "slides" ? shapes.map((shape) => laid.get(shape.id) ?? shape) : shapes;
+  return visibleShapes(placed);
+}
+
+/** The box around everything the canvas draws, for fit all. In Slides it is the strip of frames. Null when nothing is drawn. */
+export function fitAllBounds(shapes: Shape[], mode: Board["mode"]): Rect | null {
+  const drawn = drawnShapes(shapes, mode).filter((shape) => mode !== "slides" || !shape.parentId);
+  return boundsOf(drawn.map((shape) => shape.id), worldOf(drawn));
+}
+
+/** The box around the selected shapes as drawn, for fit selection. Ids that are not drawn are skipped; null when none is. */
+export function fitSelectionBounds(shapes: Shape[], mode: Board["mode"], ids: string[]): Rect | null {
+  const drawn = drawnShapes(shapes, mode);
+  return boundsOf(ids, worldOf(drawn));
+}

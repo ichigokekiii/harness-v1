@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { useSpace } from "@/components/space-store";
 import { ShapeView } from "@/components/space/space-shape";
 import { CanvasToolbar, ZoomControls } from "@/components/space/space-toolbar";
-import { type Camera, clampZoom, newShape, zoomAround } from "@/components/space/space-utils";
+import { newShape } from "@/components/space/space-utils";
 import { cn } from "@/lib/cn";
 import { displayLayout } from "@/lib/space-geometry";
 
@@ -13,20 +13,20 @@ export function SpaceCanvas({ phone, hidden }: { phone: boolean; hidden: boolean
   const tool = useSpace((state) => state.tool);
   const setTool = useSpace((state) => state.setTool);
   const addShape = useSpace((state) => state.addShape);
-  const [cam, setCam] = useState<Camera>({ x: 48, y: 48, z: 1 });
+  const cam = useSpace((state) => state.camera);
+  const setCamera = useSpace((state) => state.setCamera);
   const stageRef = useRef<HTMLElement>(null);
-  const camRef = useRef(cam);
-  useEffect(() => {
-    camRef.current = cam;
-  }, [cam]);
 
   // Fit the board's content into view once, on the first real layout.
   useEffect(() => {
     const stage = stageRef.current;
     if (!stage) return;
     let fitted = false;
+    // The camera lives in the store, so a new board starts from the default again before it is fitted.
+    setCamera({ x: 48, y: 48, z: 1 });
     const observer = new ResizeObserver(([entry]) => {
       const { width, height } = entry.contentRect;
+      if (width > 0) useSpace.getState().setViewport({ w: width, h: height });
       if (fitted || width === 0) return;
       fitted = true;
       const current = useSpace.getState().board;
@@ -38,11 +38,11 @@ export function SpaceCanvas({ phone, hidden }: { phone: boolean; hidden: boolean
       const maxX = Math.max(...shapes.map((shape) => shape.x + shape.w));
       const maxY = Math.max(...shapes.map((shape) => shape.y + shape.h));
       const z = Math.min(1, Math.max(0.4, Math.min((width - 96) / (maxX - minX), (height - 180) / (maxY - minY))));
-      setCam({ x: (width - (maxX - minX) * z) / 2 - minX * z, y: Math.max(56, (height - 80 - (maxY - minY) * z) / 2) - minY * z, z });
+      setCamera({ x: (width - (maxX - minX) * z) / 2 - minX * z, y: Math.max(56, (height - 80 - (maxY - minY) * z) / 2) - minY * z, z });
     });
     observer.observe(stage);
     return () => observer.disconnect();
-  }, []);
+  }, [setCamera]);
 
   // Wheel pans; ctrl+wheel (and trackpad pinch) zooms about the pointer.
   useEffect(() => {
@@ -50,28 +50,15 @@ export function SpaceCanvas({ phone, hidden }: { phone: boolean; hidden: boolean
     if (!stage) return;
     function onWheel(event: WheelEvent) {
       event.preventDefault();
-      const current = camRef.current;
-      const next = event.ctrlKey
-        ? (() => {
-            const rect = stage!.getBoundingClientRect();
-            return zoomAround(current, event.clientX - rect.left, event.clientY - rect.top, clampZoom(current.z * Math.exp(-event.deltaY * 0.01)));
-          })()
-        : { ...current, x: current.x - event.deltaX, y: current.y - event.deltaY };
-      camRef.current = next;
-      setCam(next);
+      const { camera, zoomBy, setCamera: pan } = useSpace.getState();
+      if (event.ctrlKey) {
+        const rect = stage!.getBoundingClientRect();
+        zoomBy(Math.exp(-event.deltaY * 0.01), { x: event.clientX - rect.left, y: event.clientY - rect.top });
+      } else pan({ ...camera, x: camera.x - event.deltaX, y: camera.y - event.deltaY });
     }
     stage.addEventListener("wheel", onWheel, { passive: false });
     return () => stage.removeEventListener("wheel", onWheel);
   }, []);
-
-  function zoomBy(delta: number) {
-    const rect = stageRef.current?.getBoundingClientRect();
-    const current = camRef.current;
-    const z = clampZoom(Math.round((current.z + delta) * 10) / 10);
-    const next = rect ? zoomAround(current, rect.width / 2, rect.height / 2, z) : { ...current, z };
-    camRef.current = next;
-    setCam(next);
-  }
 
   function toBoard(event: { clientX: number; clientY: number; currentTarget: Element }) {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -95,7 +82,7 @@ export function SpaceCanvas({ phone, hidden }: { phone: boolean; hidden: boolean
           }
           const start = { x: event.clientX, y: event.clientY, cx: cam.x, cy: cam.y };
           function move(ev: PointerEvent) {
-            setCam((current) => ({ ...current, x: start.cx + ev.clientX - start.x, y: start.cy + ev.clientY - start.y }));
+            setCamera({ ...useSpace.getState().camera, x: start.cx + ev.clientX - start.x, y: start.cy + ev.clientY - start.y });
           }
           function up() {
             window.removeEventListener("pointermove", move);
@@ -118,7 +105,7 @@ export function SpaceCanvas({ phone, hidden }: { phone: boolean; hidden: boolean
           ))}
         </div>
       </div>
-      <ZoomControls zoom={cam.z} onZoomBy={zoomBy} />
+      <ZoomControls />
       <CanvasToolbar />
     </section>
   );

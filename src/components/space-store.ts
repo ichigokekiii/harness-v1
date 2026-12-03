@@ -1,9 +1,9 @@
 "use client";
 
 import { create } from "zustand";
-import { normalizeDeg, rotationOf } from "@/lib/space-math";
+import { type Camera, clampZoom, FIT_PADDING, normalizeDeg, rotationOf, zoomAround } from "@/lib/space-math";
 import type { Board, BoardContent, Shape, Tool } from "@/lib/domain";
-import { scopeOf, selectableChildren } from "@/lib/space-geometry";
+import { fitAllBounds, fitCamera, fitSelectionBounds, scopeOf, selectableChildren } from "@/lib/space-geometry";
 import { fitAllGroups, lockHolders } from "@/lib/space-ops";
 
 /** What history, save and discard work on: the board without its identity. */
@@ -113,8 +113,22 @@ type SpaceState = {
   /** [] is nothing; order is selection order, and the first id is the primary. */
   selectedIds: string[];
   tool: Tool;
+  /** Where the canvas is looking: pan (x, y in stage pixels) and zoom. Not content: never saved, never in history. */
+  camera: Camera;
+  /** The canvas stage size in pixels, kept by the canvas. Fit and keyboard zoom need it. */
+  viewport: { w: number; h: number };
   load: (board: Board) => void;
   setTool: (tool: Tool) => void;
+  setCamera: (camera: Camera) => void;
+  setViewport: (viewport: { w: number; h: number }) => void;
+  /** Shows everything the canvas draws (Slides: its strip of frames). */
+  fitAll: () => void;
+  /** Shows the selected shapes. Does nothing when none is drawn. */
+  fitSelection: () => void;
+  /** Zoom to this percentage about the center of the stage. */
+  zoomTo: (percent: number) => void;
+  /** Multiplies the zoom, keeping the stage point `around` (the center by default) fixed on screen. */
+  zoomBy: (factor: number, around?: { x: number; y: number }) => void;
   select: (ids: string[]) => void;
   toggleSelect: (id: string) => void;
   selectAll: () => void;
@@ -159,6 +173,14 @@ export function shouldLoad(state: SpaceState, incoming: Board) {
   return keyOf(normalizeContent(incoming)) !== keyOf(state.synced);
 }
 
+/** The state with the zoom set to `z` (clamped) about `around`, or the stage center. The same state when the zoom does not change. */
+function zoomedTo(state: SpaceState, z: number, around?: { x: number; y: number }): SpaceState | Pick<SpaceState, "camera"> {
+  const next = clampZoom(z);
+  if (next === state.camera.z) return state;
+  const at = around ?? { x: state.viewport.w / 2, y: state.viewport.h / 2 };
+  return { camera: zoomAround(state.camera, at.x, at.y, next) };
+}
+
 export const useSpace = create<SpaceState>((set, get) => ({
   board: null,
   past: [],
@@ -170,6 +192,8 @@ export const useSpace = create<SpaceState>((set, get) => ({
   gesturing: false,
   selectedIds: [],
   tool: "select",
+  camera: { x: 48, y: 48, z: 1 },
+  viewport: { w: 0, h: 0 },
   load: (incoming) => {
     const content = normalizeContent(incoming);
     const saved = incoming.saved ? normalizeContent(incoming.saved) : content;
@@ -189,6 +213,20 @@ export const useSpace = create<SpaceState>((set, get) => ({
     }));
   },
   setTool: (tool) => set({ tool }),
+  setCamera: (camera) => set({ camera }),
+  setViewport: (viewport) => set((state) => (state.viewport.w === viewport.w && state.viewport.h === viewport.h ? state : { viewport })),
+  fitAll: () =>
+    set((state) => {
+      const bounds = state.board ? fitAllBounds(state.board.shapes, state.board.mode) : null;
+      return bounds && state.viewport.w > 0 ? { camera: fitCamera(bounds, state.viewport, FIT_PADDING) } : state;
+    }),
+  fitSelection: () =>
+    set((state) => {
+      const bounds = state.board ? fitSelectionBounds(state.board.shapes, state.board.mode, state.selectedIds) : null;
+      return bounds && state.viewport.w > 0 ? { camera: fitCamera(bounds, state.viewport, FIT_PADDING) } : state;
+    }),
+  zoomTo: (percent) => set((state) => zoomedTo(state, percent / 100)),
+  zoomBy: (factor, around) => set((state) => zoomedTo(state, state.camera.z * factor, around)),
   select: (ids) => set((state) => ({ selectedIds: existing(state.board?.shapes ?? [], ids), openKey: null })),
   toggleSelect: (id) =>
     set((state) => {

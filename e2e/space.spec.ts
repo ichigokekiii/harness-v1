@@ -901,3 +901,116 @@ test.describe("Review fixes", () => {
     ).toBe(200);
   });
 });
+
+test.describe("Camera", () => {
+  // Spread far enough that the board does not fit at its first zoom, so a fit has to change it.
+  const spread: Partial<Shape>[] = [
+    { x: 0, y: 0, w: 300, h: 200, text: "Top left" },
+    { x: 3000, y: 100, w: 300, h: 200, text: "Far right" },
+    { x: 1500, y: 1800, w: 300, h: 200, text: "Far below" },
+  ];
+
+  async function open(page: Page) {
+    await login(page, "faculty");
+    const boardId = await seedBoard(page, spread);
+    await page.goto(`/space/${boardId}`);
+    await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
+    const canvas = page.getByRole("region", { name: "Canvas" });
+    await expect(canvas.locator('[data-shape-id="seed-1"]')).toBeVisible();
+    return canvas;
+  }
+  const zoomLabel = (canvas: ReturnType<Page["getByRole"]>) => canvas.getByRole("button", { name: /^Reset zoom from/ });
+  const percent = async (canvas: ReturnType<Page["getByRole"]>) => Number.parseInt((await zoomLabel(canvas).innerText()).replace("%", ""), 10);
+
+  test("Shift+1 fits every object", async ({ page }) => {
+    const canvas = await open(page);
+    await page.keyboard.press("Shift+1");
+    const stage = await canvas.boundingBox();
+    if (!stage) throw new Error("No canvas box");
+    for (const id of ["seed-1", "seed-2", "seed-3"]) {
+      const box = await shapeBoxById(page, id);
+      expect(box.x).toBeGreaterThanOrEqual(stage.x);
+      expect(box.y).toBeGreaterThanOrEqual(stage.y);
+      expect(box.x + box.width).toBeLessThanOrEqual(stage.x + stage.width);
+      expect(box.y + box.height).toBeLessThanOrEqual(stage.y + stage.height);
+    }
+    // The bounds are 3300 by 2000 and the stage is far smaller, so the fit zoomed out.
+    expect(await percent(canvas)).toBeLessThan(40);
+  });
+
+  test("Shift+2 fits the selection", async ({ page }) => {
+    const canvas = await open(page);
+    await page.keyboard.press("Shift+1");
+    const wide = await shapeBoxById(page, "seed-2");
+    await canvas.locator('[data-shape-id="seed-2"]').click();
+    await page.keyboard.press("Shift+2");
+    const stage = await canvas.boundingBox();
+    if (!stage) throw new Error("No canvas box");
+    const box = await shapeBoxById(page, "seed-2");
+    expect(box.width).toBeGreaterThan(wide.width * 2);
+    expect(box.x).toBeGreaterThanOrEqual(stage.x);
+    expect(box.x + box.width).toBeLessThanOrEqual(stage.x + stage.width);
+    expect(Math.abs(box.x + box.width / 2 - (stage.x + stage.width / 2))).toBeLessThan(2);
+    expect(Math.abs(box.y + box.height / 2 - (stage.y + stage.height / 2))).toBeLessThan(2);
+    // With nothing selected it does nothing.
+    await page.keyboard.press("Escape");
+    const label = await zoomLabel(canvas).innerText();
+    await page.keyboard.press("Shift+2");
+    await expect(zoomLabel(canvas)).toHaveText(label);
+  });
+
+  test("Cmd+0 sets 100%", async ({ page }) => {
+    const canvas = await open(page);
+    await page.keyboard.press("Shift+1");
+    await expect(zoomLabel(canvas)).not.toHaveText("100%");
+    await page.keyboard.press("ControlOrMeta+0");
+    await expect(zoomLabel(canvas)).toHaveText("100%");
+  });
+
+  test("Cmd plus and Cmd minus zoom and the browser default is prevented", async ({ page }) => {
+    const canvas = await open(page);
+    await page.keyboard.press("ControlOrMeta+0");
+    await page.keyboard.press("ControlOrMeta+=");
+    await expect(zoomLabel(canvas)).toHaveText("125%");
+    await page.keyboard.press("ControlOrMeta+Shift+=");
+    await expect(zoomLabel(canvas)).toHaveText("156%");
+    await page.keyboard.press("ControlOrMeta+-");
+    await expect(zoomLabel(canvas)).toHaveText("125%");
+    const prevented = await page.evaluate(() => {
+      const send = (init: KeyboardEventInit) => !document.body.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, metaKey: true, ctrlKey: true, ...init }));
+      return [send({ key: "=", code: "Equal" }), send({ key: "+", code: "Equal", shiftKey: true }), send({ key: "-", code: "Minus" }), send({ key: "0", code: "Digit0" })];
+    });
+    expect(prevented).toEqual([true, true, true, true]);
+    // The browser default is the page zoom: the page itself did not scale.
+    expect(await page.evaluate(() => window.visualViewport?.scale ?? 1)).toBe(1);
+  });
+
+  test("zoom stops at 5% and 400%", async ({ page }) => {
+    const canvas = await open(page);
+    for (let step = 0; step < 30; step += 1) await page.keyboard.press("ControlOrMeta+-");
+    await expect(zoomLabel(canvas)).toHaveText("5%");
+    for (let step = 0; step < 40; step += 1) await page.keyboard.press("ControlOrMeta+=");
+    await expect(zoomLabel(canvas)).toHaveText("400%");
+  });
+
+  test("the keys do nothing while typing in a field", async ({ page }) => {
+    const canvas = await open(page);
+    await page.keyboard.press("ControlOrMeta+0");
+    await page.getByRole("textbox", { name: "Board title" }).focus();
+    await page.keyboard.press("ControlOrMeta+=");
+    await page.keyboard.press("Shift+1");
+    await expect(zoomLabel(canvas)).toHaveText("100%");
+  });
+
+  test("the zoom buttons use the same camera", async ({ page }) => {
+    const canvas = await open(page);
+    await page.keyboard.press("ControlOrMeta+0");
+    await canvas.getByRole("button", { name: "Zoom in" }).click();
+    await expect(zoomLabel(canvas)).toHaveText("125%");
+    await canvas.getByRole("button", { name: "Zoom out" }).click();
+    await canvas.getByRole("button", { name: "Zoom out" }).click();
+    await expect(zoomLabel(canvas)).toHaveText("80%");
+    await zoomLabel(canvas).click();
+    await expect(zoomLabel(canvas)).toHaveText("100%");
+  });
+});

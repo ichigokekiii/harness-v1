@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import { selectionRoots, useSpace } from "@/components/space-store";
 import { lockedIds } from "@/lib/space-ops";
+import { ZOOM_STEP } from "@/lib/space-math";
 
 const arrows = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
 
@@ -10,7 +11,21 @@ function isTyping(target: EventTarget | null) {
   return target instanceof HTMLElement && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable);
 }
 
-/** Undo/redo, Save, Delete/Backspace, select all, Escape to deselect, arrows to nudge (Shift for 10px). Never fires while typing or on a phone (view-only). */
+/** Camera keys. Digits go by `event.code` (a digit under Shift types another character): the chord's meaning, or null when it is not a camera key. */
+function cameraKey(event: KeyboardEvent, mod: boolean): "fit-all" | "fit-selection" | "zoom-100" | "zoom-in" | "zoom-out" | null {
+  if (event.altKey) return null;
+  if (!mod) {
+    if (!event.shiftKey) return null;
+    if (event.code === "Digit1") return "fit-all";
+    return event.code === "Digit2" ? "fit-selection" : null;
+  }
+  if (event.code === "Digit0" || event.code === "Numpad0") return event.shiftKey ? null : "zoom-100";
+  // Cmd+= and Cmd++ (which is Shift+= on most keyboards) both zoom in. The typed character covers layouts that put them elsewhere.
+  if (event.code === "Equal" || event.code === "NumpadAdd" || event.key === "=" || event.key === "+") return "zoom-in";
+  return event.code === "Minus" || event.code === "NumpadSubtract" || event.key === "-" ? "zoom-out" : null;
+}
+
+/** Undo/redo, Save, camera (fit and zoom), Delete/Backspace, select all, Escape to deselect, arrows to nudge (Shift for 10px). Never fires while typing or on a phone (view-only). */
 export function useSpaceKeys({ phone, onSave }: { phone: boolean; onSave: () => void }) {
   const save = useRef(onSave);
   useEffect(() => {
@@ -39,6 +54,16 @@ export function useSpaceKeys({ phone, onSave }: { phone: boolean; onSave: () => 
         return;
       }
       if (typing || !board) return;
+      const camera = cameraKey(event, mod);
+      if (camera) {
+        event.preventDefault();
+        const { fitAll, fitSelection, zoomTo, zoomBy } = useSpace.getState();
+        if (camera === "fit-all") fitAll();
+        else if (camera === "fit-selection") fitSelection();
+        else if (camera === "zoom-100") zoomTo(100);
+        else zoomBy(camera === "zoom-in" ? ZOOM_STEP : 1 / ZOOM_STEP);
+        return;
+      }
       if (mod && !event.altKey && !event.shiftKey && (key === "a" || event.code === "KeyA")) {
         event.preventDefault();
         selectAll();

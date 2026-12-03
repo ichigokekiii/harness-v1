@@ -1,7 +1,6 @@
 import type { Shape, Tool } from "@/lib/domain";
-import { type Camera, MAX_ZOOM, MIN_ZOOM } from "@/lib/space-math";
 
-export { type Camera, MAX_ZOOM, MIN_ZOOM, normalizeDeg, rotateVec, rotationOf } from "@/lib/space-math";
+export { type Camera, clampZoom, FIT_PADDING, MAX_ZOOM, MIN_ZOOM, normalizeDeg, rotateVec, rotationOf, ZOOM_STEP, zoomAround } from "@/lib/space-math";
 
 export const tools: { id: Tool; label: string }[] = [
   { id: "select", label: "Select" },
@@ -14,16 +13,6 @@ export const tools: { id: Tool; label: string }[] = [
 
 export const MIN_W = 48;
 export const MIN_H = 32;
-
-export function clampZoom(z: number) {
-  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z));
-}
-
-/** Zoom to `z` while keeping the point (ox, oy), in stage pixels, fixed on screen. */
-export function zoomAround(cam: Camera, ox: number, oy: number, z: number): Camera {
-  const ratio = z / cam.z;
-  return { z, x: ox - (ox - cam.x) * ratio, y: oy - (oy - cam.y) * ratio };
-}
 
 export function newShape(kind: Shape["kind"], x: number, y: number, text = "New frame"): Shape {
   return {
