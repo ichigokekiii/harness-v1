@@ -177,7 +177,9 @@ console.log("fixtures ok");
     if (current.hits !== wanted.hits || current.total !== wanted.total) fail(`${label}: expected ${JSON.stringify(wanted)}, got ${JSON.stringify({ hits: current.hits, total: current.total })}`);
   };
   count("unrated", before.current);
-  if (!rateAnswer(db5, "thread-feedback-check", "msg-feedback-check", { rating: "down", reason: "outdated" })) fail("rateAnswer found no answer.");
+  const first = rateAnswer(db5, "thread-feedback-check", "msg-feedback-check", { rating: "down", reason: "outdated" });
+  if (!first) fail("rateAnswer found no answer.");
+  if (first?.counted !== true) fail("An answer with an audit row must report that its rating is counted.");
   count("down", { hits: before.current.hits, total: before.current.total + 1 });
   if (rated(7).latest[0]?.reason !== "outdated") fail("The newest not-helpful row should carry the reason.");
   rateAnswer(db5, "thread-feedback-check", "msg-feedback-check", { rating: "up" });
@@ -187,6 +189,11 @@ console.log("fixtures ok");
   rateAnswer(db5, "thread-feedback-check", "msg-feedback-check", { rating: null });
   count("cleared", before.current);
   if (rateAnswer(db5, "thread-feedback-check", "msg-nope", { rating: "up" })) fail("An unknown message must not be rated.");
+  // A seeded answer has no audit row: the thumb is saved on the message, and the admin Home does not count it.
+  db5.threads.find((thread) => thread.id === "thread-feedback-check")?.messages.push({ id: "msg-feedback-seeded", role: "assistant", content: "Seeded.", createdAt: at, kind: "grounded", status: "done" });
+  const seeded = rateAnswer(db5, "thread-feedback-check", "msg-feedback-seeded", { rating: "down", reason: "wrong" });
+  if (seeded?.counted !== false) fail("A rating on an answer with no audit row must report that it is not counted.");
+  count("an uncounted rating leaves the Home alone", before.current);
   console.log("feedback fixtures ok");
 }
 

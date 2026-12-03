@@ -161,12 +161,12 @@ export type Rating = { rating: "up" | "down"; reason?: FeedbackReason } | { rati
 /**
  * Sets (or with `rating: null` clears) the thumb on one answer. Call it inside one `updateDb`. The message holds it, and so
  * does the question's audit row (the one that carries the message id), so the admin Home counts one rating per answer.
- * An answer with no row of its own (a seeded one, a repeat ask) keeps the rating on the message only. Returns false when the
- * thread has no assistant message with that id.
+ * An answer with no row of its own (a seeded one, a repeat ask) keeps the rating on the message only, and `counted` is false.
+ * Returns null when the thread has no assistant message with that id.
  */
-export function rateAnswer(db: DB, threadId: string, messageId: string, input: Rating): boolean {
+export function rateAnswer(db: DB, threadId: string, messageId: string, input: Rating): { counted: boolean } | null {
   const message = db.threads.find((item) => item.id === threadId)?.messages.find((item) => item.id === messageId && item.role === "assistant");
-  if (!message) return false;
+  if (!message) return null;
   // A reason only goes with a thumbs down, so switching to up clears it.
   const rating = input.rating ?? undefined;
   const reason = input.rating === "down" ? input.reason : undefined;
@@ -176,8 +176,9 @@ export function rateAnswer(db: DB, threadId: string, messageId: string, input: R
   if (row?.meta?.kind === "question") {
     const { kind, topic, answered, documentIds, messageId: rowMessageId, outOfScope } = row.meta;
     row.meta = { kind, topic, answered, documentIds, messageId: rowMessageId, ...(outOfScope ? { outOfScope } : {}), ...(rating ? { rating } : {}), ...(reason ? { reason } : {}) };
+    return { counted: true };
   }
-  return true;
+  return { counted: false };
 }
 
 /** Folds the events of one turn, so a stopped or failed stream can still be saved as the partial answer it was. */

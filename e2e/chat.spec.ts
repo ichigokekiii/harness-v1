@@ -682,6 +682,18 @@ test.describe("chat", () => {
       await expect(newest.getByText("Outdated", { exact: true })).toBeVisible();
     });
 
+    test("rating a seeded answer says thanks without claiming the admins see it", async ({ page }) => {
+      const before = await adminHome(page);
+      await login(page, "faculty");
+      await page.goto("/chat/thread-ecosystems");
+      await page.getByRole("button", { name: "Good answer" }).click();
+      await expect(page.getByRole("status").filter({ hasText: /^Thanks\.$/ })).toBeVisible();
+      await expect(page.getByText("Thanks. Your school's admins see this.")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Good answer" })).toHaveAttribute("aria-pressed", "true");
+      const after = await adminHome(page);
+      expect(after.current.total).toBe(before.current.total);
+    });
+
     test("switching from down to up counts once", async ({ page }) => {
       const before = await adminHome(page);
       const threadId = await askAsMira(page);

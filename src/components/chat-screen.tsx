@@ -61,7 +61,7 @@ function ChatColumn({ threadId }: { threadId?: string }) {
   });
   const rate = useMutation({
     mutationFn: (input: { messageId: string; rating: "up" | "down" | null; reason?: FeedbackReason }) =>
-      call(`/api/harness/threads/${threadId}/messages/${input.messageId}/feedback`, { method: "POST", body: { rating: input.rating, reason: input.reason } }),
+      call<{ ok: true; counted: boolean }>(`/api/harness/threads/${threadId}/messages/${input.messageId}/feedback`, { method: "POST", body: { rating: input.rating, reason: input.reason } }),
     // The thumb answers the click at once; a failed save puts the old one back.
     onMutate: async (input) => {
       await client.cancelQueries({ queryKey: ["thread", threadId] });
@@ -81,7 +81,7 @@ function ChatColumn({ threadId }: { threadId?: string }) {
       );
       return { previous };
     },
-    onSuccess: (_data, input) => toast.push(input.rating ? "Thanks. Your school's admins see this." : "Rating removed."),
+    onSuccess: (data, input) => toast.push(!input.rating ? "Rating removed." : data.counted ? "Thanks. Your school's admins see this." : "Thanks."),
     onError: (_error, _input, context) => {
       if (context?.previous) client.setQueryData(["thread", threadId], context.previous);
       toast.push("Couldn't save your rating. Try again.");

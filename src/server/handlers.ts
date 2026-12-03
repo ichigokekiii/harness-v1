@@ -497,10 +497,11 @@ export async function handle(method: string, parts: string[], request: Request) 
       if (!thread || !message) return fail("Answer not found.", 404);
       if (message.status && message.status !== "done") return fail("Only a finished answer can be rated.", 409);
       const { rating, reason } = body.data;
+      let counted = false;
       updateDb((next) => {
-        rateAnswer(next, thread.id, message.id, rating === null ? { rating } : { rating, reason });
+        counted = rateAnswer(next, thread.id, message.id, rating === null ? { rating } : { rating, reason })?.counted ?? false;
       });
-      return json({ ok: true });
+      return json({ ok: true, counted });
     }
     if (method === "POST" && parts[2] === "ticket") {
       const reported = db.threads.find((item) => item.id === parts[1] && item.ownerId === session.userId && !item.deletedAt);
