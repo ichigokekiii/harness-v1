@@ -3,7 +3,7 @@
 import { create } from "zustand";
 import { type Camera, clampZoom, FIT_PADDING, normalizeDeg, rotationOf, zoomAround } from "@/lib/space-math";
 import type { Board, BoardContent, Shape, Tool } from "@/lib/domain";
-import { fitAllBounds, fitCamera, fitSelectionBounds, scopeOf, selectableChildren } from "@/lib/space-geometry";
+import { type SnapLine, fitAllBounds, fitCamera, fitSelectionBounds, scopeOf, selectableChildren } from "@/lib/space-geometry";
 import { type Arrange, fitAllGroups, groupShapes, isHidden, lockHolders, moveSiblings, selectionRoots, toggleHidden, toggleLocked, ungroupShapes } from "@/lib/space-ops";
 import { newShapeId } from "@/components/space/space-utils";
 
@@ -113,6 +113,8 @@ type SpaceState = {
   epoch: number;
   /** A pointer gesture is changing the board live with `patch`. Autosave waits, and the content counts as changed. */
   gesturing: boolean;
+  /** The guides a move or resize is snapping to right now. Only while a pointer drags; never content, never in history. */
+  guides: SnapLine[];
   /** [] is nothing; order is selection order, and the first id is the primary. */
   selectedIds: string[];
   tool: Tool;
@@ -130,6 +132,8 @@ type SpaceState = {
   viewport: { w: number; h: number };
   load: (board: Board) => void;
   setTool: (tool: Tool) => void;
+  /** Replaces the guides drawn over the canvas. An empty list clears them. */
+  setGuides: (guides: SnapLine[]) => void;
   openContextMenu: (menu: ContextMenuState) => void;
   closeContextMenu: () => void;
   setPanelTab: (tab: PanelTab) => void;
@@ -219,6 +223,7 @@ export const useSpace = create<SpaceState>((set, get) => ({
   openKey: null,
   epoch: 0,
   gesturing: false,
+  guides: [],
   selectedIds: [],
   tool: "select",
   contextMenu: null,
@@ -242,11 +247,13 @@ export const useSpace = create<SpaceState>((set, get) => ({
       synced: content,
       openKey: null,
       gesturing: false,
+      guides: [],
       contextMenu: null,
       selectedIds: content.shapes[0] ? [content.shapes[0].id] : [],
     }));
   },
   setTool: (tool) => set({ tool }),
+  setGuides: (guides) => set((state) => (state.guides.length === 0 && guides.length === 0 ? state : { guides })),
   openContextMenu: (contextMenu) => set({ contextMenu }),
   closeContextMenu: () => set((state) => (state.contextMenu === null ? state : { contextMenu: null })),
   setPanelTab: (panelTab) => set({ panelTab }),

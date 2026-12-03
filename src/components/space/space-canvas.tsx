@@ -5,6 +5,7 @@ import { useToast } from "@/components/providers";
 import { useSpace } from "@/components/space-store";
 import { focusToReturn } from "@/components/space/space-commands";
 import { SpaceContextMenu } from "@/components/space/space-context-menu";
+import { SpaceGuides } from "@/components/space/space-guides";
 import { ShapeView } from "@/components/space/space-shape";
 import { CanvasToolbar, ZoomControls } from "@/components/space/space-toolbar";
 import { DRAW_FREEFORM_NOTE, FREEFORM_ONLY_NOTE, MAX_STROKE_POINTS, STROKE_STEP, STROKE_WIDTH, newShape } from "@/components/space/space-utils";
@@ -301,6 +302,7 @@ export function SpaceCanvas({ phone, hidden, onGenerate, onRevise }: { phone: bo
         </div>
       </div>
       {marquee ? <div className="pointer-events-none absolute border border-ink bg-ink/5" style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }} data-marquee aria-hidden="true" /> : null}
+      <SpaceGuides />
       <ZoomControls phone={phone} />
       <CanvasToolbar phone={phone} onGenerate={onGenerate} />
       <SpaceContextMenu onRevise={onRevise} />

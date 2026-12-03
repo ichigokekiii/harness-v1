@@ -4,7 +4,7 @@ import { formatKeys, shortcutFor, shortcuts } from "../src/components/space/spac
 import { FIT_PADDING, MAX_ZOOM, MIN_ZOOM, normalizeDeg } from "../src/components/space/space-utils";
 import { runShortcut } from "../src/components/space/use-space-keys";
 import type { Board, Shape } from "../src/lib/domain";
-import { boundsOf, displayLayout, fitCamera, marqueeHits, resolveTarget, scopeOf, toLocal, toWorld, visibleShapes, worldBounds, worldDeltaToLocal, worldOf } from "../src/lib/space-geometry";
+import { boundsOf, displayLayout, fitCamera, marqueeHits, resolveTarget, scopeOf, snapMove, snapResize, snapTargets, toLocal, toWorld, visibleShapes, worldBounds, worldDeltaToLocal, worldOf } from "../src/lib/space-geometry";
 import { cloneSubtrees, fitAllGroups, fitGroupBounds, groupShapes, isHidden, isLocked, moveSibling, moveSiblings, simplifyStroke, strokeExtent, strokeToShape, toggleHidden, toggleLocked, ungroupShapes } from "../src/lib/space-ops";
 import { copySelection, cutSelection, duplicateSelection, pasteClipboard, useSpaceClipboard } from "../src/components/space-clipboard";
 
@@ -1270,4 +1270,71 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   check("Cmd+Shift+L locks through the key table", [run({ key: "L", code: "KeyL", shiftKey: true }), isLocked(store.getState().board?.shapes ?? [], "B")], [["lock", true], true]);
   check("Cmd+Shift+H hides through the key table", [run({ key: "H", code: "KeyH", shiftKey: true }), isHidden(store.getState().board?.shapes ?? [], "B"), store.getState().selectedIds], [["hide", true], true, []]);
   check("the chord with nothing selected is still taken", run({ key: "L", code: "KeyL", shiftKey: true }), ["lock", true]);
+}
+
+// P4.13 snap
+{
+  const box = (x: number, y: number, w = 100, h = 60) => ({ x, y, w, h });
+  const other = box(300, 0);
+  const r3 = (value: number) => Math.round(value * 1000) / 1000;
+  const rect3 = (rect: { x: number; y: number; w: number; h: number } | undefined) => rect && { x: r3(rect.x), y: r3(rect.y), w: r3(rect.w), h: r3(rect.h) };
+  // The threshold: 3.9 snaps and 4.1 does not, and at zoom 0.5 the same 4 screen pixels are 8 world pixels.
+  const near = (gap: number, threshold: number) => snapMove(box(300 - 100 - gap, 200), [other], threshold);
+  check("3.9 px away snaps at zoom 1", [r3(near(3.9, 4).dx), near(3.9, 4).guides.length > 0], [3.9, true]);
+  check("4.1 px away does not snap at zoom 1", near(4.1, 4), { dx: 0, dy: 0, guides: [] });
+  check("at zoom 0.5 a world distance of 7.9 snaps and 8.1 does not", [r3(near(7.9, 4 / 0.5).dx), near(8.1, 4 / 0.5).dx], [7.9, 0]);
+  check("exactly the threshold snaps", r3(near(4, 4).dx), 4);
+  // Edges and centers: left, center and right each match left, center and right.
+  check("a left edge snaps to a right edge", snapMove(box(403, 200), [other], 4).dx, -3);
+  check("a center snaps to a center", snapMove(box(323, 200, 60, 60), [box(300, 0, 100, 60)], 4).dx, -3);
+  check("a middle snaps to a middle within the threshold", snapMove(box(0, 17, 100, 60), [box(300, 0, 100, 100)], 4).dy, 3);
+  check("a bottom edge snaps to a top edge", snapMove(box(0, 143, 100, 60), [box(300, 200, 100, 60)], 4).dy, -3);
+  // Nearest wins; the rest of the candidates are ignored.
+  check("the nearest candidate wins", snapMove(box(99, 500), [box(103, 0, 40, 40), box(101, 0, 40, 40)], 4).dx, 2);
+  check("a candidate beyond the threshold is ignored", snapMove(box(99, 500), [box(110, 0, 10, 10)], 4).dx, 0);
+  // Tie rule: two candidates the same distance away on opposite sides: the nearer box (smaller gap) wins; then the first.
+  check("a tie goes to the candidate with the smaller gap", snapMove(box(100, 200), [box(103, 0, 40, 40), box(97, 120, 40, 40)], 4).dx, -3);
+  check("a tie with equal gaps goes to the first", snapMove(box(100, 200), [box(97, 100, 40, 40), box(103, 100, 40, 40)], 4).dx, -3);
+  check("an exact fit beats a nearby candidate and still shows its guide", [snapMove(box(100, 200), [box(102, 0, 40, 40), box(100, 0, 40, 40)], 4).dx, snapMove(box(100, 200), [box(102, 0, 40, 40), box(100, 0, 40, 40)], 4).guides.length], [0, 1]);
+  // Guides: the span covers both boxes, the line sits on the candidate, and the gap is the empty distance on the other axis.
+  const moved = snapMove(box(303, 200, 100, 60), [box(300, 0, 100, 60)], 4);
+  check("the guide is a vertical line at the candidate", moved.guides.filter((line) => line.axis === "x").map((line) => line.at), [300]);
+  check("the guide spans both boxes", moved.guides.filter((line) => line.axis === "x").map((line) => [line.from, line.to]), [[0, 260]]);
+  check("the gap is the empty distance between the boxes", moved.guides.filter((line) => line.axis === "x").map((line) => line.gap), [140]);
+  check("boxes that overlap on the other axis have no gap", snapMove(box(303, 30, 100, 60), [box(300, 0, 100, 60)], 4).guides.filter((line) => line.axis === "x").map((line) => line.gap), [null]);
+  check("boxes that touch have a gap of 0", snapMove(box(303, 60, 100, 60), [box(300, 0, 100, 60)], 4).guides.filter((line) => line.axis === "x").map((line) => line.gap), [0]);
+  const both = snapMove(box(302, 62, 100, 60), [box(300, 0, 100, 60)], 4);
+  check("both axes snap together", [r3(both.dx), r3(both.dy), both.guides.map((line) => line.axis)], [-2, -2, ["x", "y"]]);
+  check("the horizontal guide spans both boxes along x", both.guides.filter((line) => line.axis === "y").map((line) => [line.at, line.from, line.to]), [[60, 300, 400]]);
+  check("no candidates gives zero deltas and no guides", snapMove(box(5, 5), [], 4), { dx: 0, dy: 0, guides: [] });
+  // Resize: only the dragged edges snap, and the fixed one stays.
+  const grown = snapResize(box(0, 200, 297, 60), { right: true }, [other], 4);
+  check("the dragged right edge snaps and the left stays", rect3(grown.rect), box(0, 200, 300, 60));
+  check("the resize guide lies on the candidate", grown.guides.map((line) => [line.axis, line.at]), [["x", 300]]);
+  const fixed = snapResize(box(97, 200, 103, 60), { left: true }, [box(100, 0, 40, 40)], 4);
+  check("a fixed edge near a candidate does not snap", snapResize(box(0, 200, 297, 60), { left: true }, [box(300, 0, 40, 40)], 4).rect, box(0, 200, 297, 60));
+  check("the dragged left edge snaps and the right stays", [fixed.rect.x + fixed.rect.w, fixed.rect.x], [200, 100]);
+  check("a dragged top edge snaps to a candidate's middle", snapResize(box(0, 28, 100, 100), { top: true }, [box(300, 0, 40, 60)], 4).rect, box(0, 30, 100, 98));
+  check("a dragged bottom edge snaps", snapResize(box(0, 0, 100, 58), { bottom: true }, [box(300, 0, 40, 60)], 4).rect, box(0, 0, 100, 60));
+  check("a corner snaps both of its edges", snapResize(box(0, 0, 98, 59), { right: true, bottom: true }, [box(100, 0, 40, 60)], 4).rect, box(0, 0, 100, 60));
+  check("no candidates leaves the resize alone", snapResize(box(0, 0, 98, 59), { right: true, bottom: true }, [], 4), { rect: box(0, 0, 98, 59), guides: [] });
+
+  // The scope: siblings and the parent's box, never the moving selection, hidden shapes or a rotated parent.
+  const scoped = [
+    shape("P", { kind: "frame", x: 0, y: 0, w: 400, h: 300 }),
+    shape("A", { parentId: "P", x: 10, y: 10 }),
+    shape("B", { parentId: "P", x: 200, y: 10 }),
+    shape("H", { parentId: "P", x: 250, y: 100, hidden: true }),
+    shape("L", { parentId: "P", x: 250, y: 200, locked: true }),
+    shape("Z", { x: 500, y: 0 }),
+  ];
+  const target = snapTargets(scoped, ["A"]);
+  check("the candidates are the siblings that are drawn plus the parent", target?.others.map((rect) => [rect.x, rect.y, rect.w, rect.h]), [[0, 0, 400, 300], [200, 10, 100, 60], [250, 200, 100, 60]]);
+  check("the moving box is the selection's world bounds", rect3(target?.moving), box(10, 10));
+  check("two movers snap as one box", rect3(snapTargets(scoped, ["A", "B"])?.moving), box(10, 10, 290, 60));
+  check("the children of the moving shape are not candidates", snapTargets([...scoped, shape("C", { parentId: "A", x: 5, y: 5 })], ["A"])?.others.length, 3);
+  check("a shape inside a rotated parent does not snap", snapTargets([shape("R", { kind: "frame", w: 400, h: 300, rotation: 10 }), shape("K", { parentId: "R" })], ["K"]), null);
+  check("a rotated mover still snaps by its world bounds", rect3(snapTargets([shape("T", { rotation: 90, w: 100, h: 40 }), shape("U", { x: 300 })], ["T"])?.moving), box(30, -30, 40, 100));
+  check("the top level has no parent box", snapTargets([shape("A"), shape("B", { x: 300 })], ["A"])?.others, [box(300, 0)]);
+  check("an unknown id has no target", snapTargets([shape("A")], ["nope"]), null);
 }

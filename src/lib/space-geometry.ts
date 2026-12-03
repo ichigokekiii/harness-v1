@@ -233,3 +233,138 @@ export function fitSelectionBounds(shapes: Shape[], mode: Board["mode"], ids: st
   const drawn = drawnShapes(shapes, mode);
   return boundsOf(ids, worldOf(drawn));
 }
+
+/** One guide: a line on `axis` at `at` (a vertical line is axis "x"), running `from` to `to` along the other axis. `gap` is the empty distance between the two boxes along that other axis, or null when they overlap there. */
+export type SnapLine = { axis: "x" | "y"; at: number; from: number; to: number; gap: number | null };
+
+const EPSILON = 1e-6;
+const unrotated = (deg: number) => Math.abs(deg) < EPSILON || Math.abs(deg - 360) < EPSILON;
+
+/** left, center, right (or top, middle, bottom) of a box on one axis. */
+function featuresOf(rect: Rect, axis: "x" | "y"): number[] {
+  const start = axis === "x" ? rect.x : rect.y;
+  const size = axis === "x" ? rect.w : rect.h;
+  return [start, start + size / 2, start + size];
+}
+
+/** The empty distance between two boxes along `axis`; null when they overlap there. Touching is 0. */
+function gapAlong(a: Rect, b: Rect, axis: "x" | "y"): number | null {
+  const [aStart, aSize, bStart, bSize] = axis === "x" ? [a.x, a.w, b.x, b.w] : [a.y, a.h, b.y, b.h];
+  const gap = Math.max(bStart - (aStart + aSize), aStart - (bStart + bSize));
+  return gap < 0 ? null : gap;
+}
+
+/** The line that joins `moving` and `other` on `axis` at `at`: its span covers both boxes along the other axis. */
+function lineOf(axis: "x" | "y", at: number, moving: Rect, other: Rect): SnapLine {
+  const across = axis === "x" ? "y" : "x";
+  const start = (rect: Rect) => (across === "x" ? rect.x : rect.y);
+  const size = (rect: Rect) => (across === "x" ? rect.w : rect.h);
+  return {
+    axis,
+    at,
+    from: Math.min(start(moving), start(other)),
+    to: Math.max(start(moving) + size(moving), start(other) + size(other)),
+    gap: gapAlong(moving, other, across),
+  };
+}
+
+type Match = { delta: number; other: Rect; at: number; gap: number | null };
+
+/**
+ * The nearest match on one axis between `own` positions (the moving box's features, or just its dragged edges) and every candidate's features.
+ * Ties on distance go to the candidate with the smaller gap, then to the first one listed. Edges are tried before centers.
+ */
+function nearest(own: number[], moving: Rect, others: Rect[], axis: "x" | "y", threshold: number): Match | null {
+  const across = axis === "x" ? "y" : "x";
+  let best: Match | null = null;
+  for (const other of others) {
+    const gap = gapAlong(moving, other, across);
+    for (const mine of own) {
+      for (const theirs of featuresOf(other, axis)) {
+        const delta = theirs - mine;
+        if (Math.abs(delta) > threshold + EPSILON) continue;
+        const nearer = !best || Math.abs(delta) < Math.abs(best.delta) - EPSILON;
+        const tie = best && Math.abs(Math.abs(delta) - Math.abs(best.delta)) <= EPSILON && (gap ?? Infinity) < (best.gap ?? Infinity);
+        if (nearer || tie) best = { delta, other, at: theirs, gap };
+      }
+    }
+  }
+  return best;
+}
+
+/**
+ * How far to shift `moving` so an edge or center lines up with one of `others`, per axis, when one is within `threshold`.
+ * Each axis takes the nearest match. The guides are drawn against the shifted box.
+ */
+export function snapMove(moving: Rect, others: Rect[], threshold: number): { dx: number; dy: number; guides: SnapLine[] } {
+  const x = nearest(featuresOf(moving, "x"), moving, others, "x", threshold);
+  const y = nearest(featuresOf(moving, "y"), moving, others, "y", threshold);
+  const dx = x?.delta ?? 0;
+  const dy = y?.delta ?? 0;
+  const placed = { ...moving, x: moving.x + dx, y: moving.y + dy };
+  const guides: SnapLine[] = [];
+  if (x) guides.push(lineOf("x", x.at, placed, x.other));
+  if (y) guides.push(lineOf("y", y.at, placed, y.other));
+  return { dx, dy, guides };
+}
+
+/** `snapMove` for a resize: only the dragged edges move, each to the nearest candidate line (edges and centers). The other edges stay. */
+export function snapResize(
+  moving: Rect,
+  edges: { left?: boolean; right?: boolean; top?: boolean; bottom?: boolean },
+  others: Rect[],
+  threshold: number,
+): { rect: Rect; guides: SnapLine[] } {
+  let { x, y, w, h } = moving;
+  const left = edges.left ? nearest([moving.x], moving, others, "x", threshold) : null;
+  const right = edges.right ? nearest([moving.x + moving.w], moving, others, "x", threshold) : null;
+  const top = edges.top ? nearest([moving.y], moving, others, "y", threshold) : null;
+  const bottom = edges.bottom ? nearest([moving.y + moving.h], moving, others, "y", threshold) : null;
+  if (left) {
+    x = moving.x + left.delta;
+    w = moving.w - left.delta;
+  }
+  if (right) w = moving.w + right.delta;
+  if (top) {
+    y = moving.y + top.delta;
+    h = moving.h - top.delta;
+  }
+  if (bottom) h = moving.h + bottom.delta;
+  const rect = { x, y, w, h };
+  const guides: SnapLine[] = [];
+  for (const [hit, axis] of [[left ?? right, "x"], [top ?? bottom, "y"]] as const) {
+    if (hit) guides.push(lineOf(axis, hit.at, rect, hit.other));
+  }
+  return { rect, guides };
+}
+
+/**
+ * What a moved selection snaps to: its world bounds and the boxes it can line up with, which are the drawn siblings in its scope and
+ * the parent's box. The moving shapes themselves, and everything hidden, are left out. Null when nothing can snap: unknown ids, or a
+ * parent that is rotated (a rotated parent's box is not a straight line to align to).
+ */
+export function snapTargets(shapes: Shape[], movingIds: string[]): { moving: Rect; others: Rect[] } | null {
+  const byId = indexOf(shapes);
+  const world = worldOf(shapes);
+  const movers = movingIds.map((id) => byId.get(id)).filter((shape): shape is Shape => Boolean(shape));
+  const moving = boundsOf(movers.map((shape) => shape.id), world);
+  if (!moving) return null;
+  const parents = new Set(movers.map((shape) => parentOf(byId, shape)?.id ?? null));
+  for (const parentId of parents) {
+    const parentWorld = parentId ? world.get(parentId) : undefined;
+    if (parentWorld && !unrotated(parentWorld.rot)) return null;
+  }
+  // Mixed parents share only the top level.
+  const scope = parents.size === 1 ? [...parents][0] : null;
+  const skip = new Set(movers.map((shape) => shape.id));
+  const hidden = flaggedIds(shapes, "hidden");
+  const others: Rect[] = [];
+  const scopeWorld = scope ? world.get(scope) : undefined;
+  if (scope && scopeWorld) others.push(worldBounds(scopeWorld));
+  for (const shape of shapes) {
+    if (skip.has(shape.id) || hidden.has(shape.id) || (parentOf(byId, shape)?.id ?? null) !== scope) continue;
+    const entry = world.get(shape.id);
+    if (entry) others.push(worldBounds(entry));
+  }
+  return { moving, others };
+}

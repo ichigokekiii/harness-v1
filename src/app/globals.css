@@ -43,6 +43,8 @@
   --chart-9: #aa4499;
   --chart-1-ink: #ffffff;
   --chart-label: #14120b;
+  /* Smart guides while a shape is dragged. A graphic, not text: 3:1 against the canvas and white shapes. */
+  --space-guide: #d6246e;
 }
 
 .dark {
@@ -84,6 +86,7 @@
   --chart-9: #cd7fc2;
   --chart-1-ink: #14120b;
   --chart-label: #14120b;
+  --space-guide: #ff6fa5;
 }
 
 html[data-school="inst-sample"] {
@@ -135,6 +138,7 @@ html.dark[data-school="inst-north"] {
   --color-focus: var(--focus);
   --color-bubble: var(--bg-bubble);
   --color-success: var(--success);
+  --color-guide: var(--space-guide);
   --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);
   --color-chart-3: var(--chart-3);

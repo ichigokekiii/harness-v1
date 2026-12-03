@@ -6,7 +6,7 @@ import { MIN_H, MIN_W, STROKE_WIDTH, rotateVec } from "@/components/space/space-
 import { trackPointer } from "@/components/space/use-pointer-drag";
 import { cn } from "@/lib/cn";
 import type { Shape } from "@/lib/domain";
-import { resolveTarget, scopeOf, worldDeltaToLocal } from "@/lib/space-geometry";
+import { resolveTarget, scopeOf, snapMove, snapResize, snapTargets, worldDeltaToLocal } from "@/lib/space-geometry";
 import { isLocked, strokeExtent } from "@/lib/space-ops";
 
 const corners = ["nw", "ne", "sw", "se"] as const;
@@ -20,22 +20,49 @@ const cornerSign: Record<Corner, { x: -1 | 1; y: -1 | 1 }> = {
   se: { x: 1, y: 1 },
 };
 
+/** Snap distance in screen pixels. Divided by the zoom it is the distance in board pixels, so it always feels the same. */
+const SNAP_PX = 4;
+
 /**
  * A pointer gesture that changes the board live with `onMove`. The first move starts it (autosave waits),
  * pointer-up records one undo step from `before`, and pointer-cancel puts `before` back.
  * `onRelease` runs after a real pointer-up, once the step is recorded. The pointer handling (lost releases, board switches) is `trackPointer`'s.
+ * `onMove` also learns whether snapping is off: Cmd or Ctrl is read from the pointer, and from the keys too, so pressing or letting go
+ * mid-drag runs `onMove` again at the last pointer position. Whatever ends the gesture clears the guides.
  */
-function trackGesture(before: Draft, onMove: (event: PointerEvent) => void, onRelease?: (event: PointerEvent) => void) {
+function trackGesture(before: Draft, onMove: (event: PointerEvent, skipSnap: boolean) => void, onRelease?: (event: PointerEvent) => void) {
+  let last: PointerEvent | null = null;
+  let skip = false;
+  const onKey = (event: KeyboardEvent) => {
+    const next = event.metaKey || event.ctrlKey;
+    if (next === skip) return;
+    skip = next;
+    if (last) onMove(last, skip);
+  };
+  const stop = () => {
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("keyup", onKey, true);
+    useSpace.getState().setGuides([]);
+  };
+  window.addEventListener("keydown", onKey, true);
+  window.addEventListener("keyup", onKey, true);
   trackPointer({
     onStart: () => useSpace.getState().beginGesture(),
-    onMove,
+    onMove: (event) => {
+      last = event;
+      skip = event.metaKey || event.ctrlKey;
+      onMove(event, skip);
+    },
     onEnd: ({ moved, released, event }) => {
+      stop();
       if (moved) useSpace.getState().endGesture(before);
       if (released && event) onRelease?.(event);
     },
     onCancel: ({ moved }) => {
+      stop();
       if (moved) useSpace.getState().abortGesture(before);
     },
+    onLost: stop,
   });
 }
 
@@ -93,13 +120,28 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0, lockedAbo
     const anchor = rotateVec((-sign.x * start.w) / 2, (-sign.y * start.h) / 2, rotation);
     const anchorX = start.sx + start.w / 2 + anchor.x;
     const anchorY = start.sy + start.h / 2 + anchor.y;
-    trackGesture(before, (ev) => {
+    // Only Freeform snaps, and only a box that is straight: a rotated shape, or one in a rotated parent, has no edge to line up.
+    const snap = board.mode === "slides" || rotation !== 0 ? null : snapTargets(board.shapes, [shape.id]);
+    const world = snap ? { x: snap.moving.x - start.sx, y: snap.moving.y - start.sy } : { x: 0, y: 0 };
+    const edges = { left: sign.x < 0, right: sign.x > 0, top: sign.y < 0, bottom: sign.y > 0 };
+    trackGesture(before, (ev, skipSnap) => {
       const parent = toParent(ev.clientX - start.x, ev.clientY - start.y);
       const local = rotateVec(parent.x, parent.y, -rotation);
       const w = Math.max(MIN_W, start.w + sign.x * local.x);
       const h = Math.max(MIN_H, start.h + sign.y * local.y);
       const offset = rotateVec((-sign.x * w) / 2, (-sign.y * h) / 2, rotation);
-      patch(shape.id, { x: anchorX - offset.x - w / 2, y: anchorY - offset.y - h / 2, w, h });
+      const next = { x: anchorX - offset.x - w / 2, y: anchorY - offset.y - h / 2, w, h };
+      if (snap && !skipSnap) {
+        const hit = snapResize({ ...next, x: next.x + world.x, y: next.y + world.y }, edges, snap.others, SNAP_PX / scale);
+        // A snap never takes the box below its smallest size.
+        if (hit.rect.w >= MIN_W && hit.rect.h >= MIN_H) {
+          useSpace.getState().setGuides(hit.guides);
+          patch(shape.id, { x: hit.rect.x - world.x, y: hit.rect.y - world.y, w: hit.rect.w, h: hit.rect.h });
+          return;
+        }
+      }
+      useSpace.getState().setGuides([]);
+      patch(shape.id, next);
     });
   }
 
@@ -197,11 +239,19 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0, lockedAbo
           });
         const before = snapshot(board);
         const origin = { x: event.clientX, y: event.clientY };
+        // Only Freeform snaps. The selection snaps as one box, and the snapped delta is what every mover gets.
+        const snap = board.mode === "slides" ? null : snapTargets(board.shapes, movers.map((mover) => mover.id));
         trackGesture(
           before,
-          (ev) => {
-            const dx = (ev.clientX - origin.x) / scale;
-            const dy = (ev.clientY - origin.y) / scale;
+          (ev, skipSnap) => {
+            let dx = (ev.clientX - origin.x) / scale;
+            let dy = (ev.clientY - origin.y) / scale;
+            if (snap && !skipSnap) {
+              const hit = snapMove({ ...snap.moving, x: snap.moving.x + dx, y: snap.moving.y + dy }, snap.others, SNAP_PX / scale);
+              dx += hit.dx;
+              dy += hit.dy;
+              useSpace.getState().setGuides(hit.guides);
+            } else useSpace.getState().setGuides([]);
             patchMany(
               new Map(
                 movers.map((mover) => {

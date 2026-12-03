@@ -2466,3 +2466,193 @@ test.describe("Context menu", () => {
     await expect(menuOf(page)).toHaveCount(0);
   });
 });
+
+test.describe("Guides and snapping", () => {
+  // A sits left and above B, with no edge or center in common, so only the drags below line them up.
+  const pair: Partial<Shape>[] = [
+    { x: 80, y: 80, w: 120, h: 80, text: "Card A" },
+    { x: 360, y: 240, w: 200, h: 100, text: "Card B" },
+  ];
+  type Box = { x: number; y: number; width: number; height: number };
+  const centre = (box: Box) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
+
+  async function open(page: Page, shapes: Partial<Shape>[] = pair, opts: { mode?: "freeform" | "slides" } = {}) {
+    await login(page, "faculty");
+    const boardId = await seedBoard(page, shapes, opts);
+    await page.goto(`/space/${boardId}`);
+    await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
+    const canvas = page.getByRole("region", { name: "Canvas" });
+    await expect(canvas.locator('[data-shape-id="seed-1"]')).toBeVisible();
+    return canvas;
+  }
+  const field = (page: Page, label: string) => page.getByRole("complementary", { name: "Inspector" }).getByLabel(label);
+  /** Screen pixels per board pixel, read from a shape of known width. */
+  const scaleOf = async (page: Page, id: string, width: number) => (await shapeBoxById(page, id)).width / width;
+  /** Presses on Card A's middle and moves by `dx` board pixels, holding the pointer there. The caller releases. */
+  async function holdA(page: Page, dx: number, dy = 0, widthOfA = 120) {
+    const z = await scaleOf(page, "seed-1", widthOfA);
+    const from = centre(await shapeBoxById(page, "seed-1"));
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x + dx * z, from.y + dy * z, { steps: 8 });
+    return z;
+  }
+
+  test("dragging near another shape shows a guide and snaps", async ({ page }) => {
+    const canvas = await open(page);
+    // Card A's left edge ends 3 board pixels short of Card B's left edge (360).
+    await holdA(page, 277);
+    const guide = canvas.locator("[data-guide]");
+    await expect(guide).toHaveCount(1);
+    await expect(guide).toBeVisible();
+    await expect(guide).toHaveAttribute("data-guide", "x");
+    // The boxes are 80 px apart vertically (A ends at 160, B starts at 240).
+    await expect(guide).toContainText("80 px");
+    await expect(field(page, "X position")).toHaveValue("360");
+    await page.mouse.up();
+    await expect(field(page, "X position")).toHaveValue("360");
+    await expect(field(page, "Y position")).toHaveValue("80");
+  });
+
+  test("no guide remains after release", async ({ page }) => {
+    const canvas = await open(page);
+    await holdA(page, 277);
+    await expect(canvas.locator("[data-guide]")).toHaveCount(1);
+    await page.mouse.up();
+    await expect(canvas.locator("[data-guide]")).toHaveCount(0);
+    // The guide is not content: the drag is one undo step and nothing else is stored.
+    await expect(history(page).getByRole("button", { name: "Undo" })).toBeEnabled();
+    // A drag with nothing near it never shows one.
+    const from = centre(await shapeBoxById(page, "seed-1"));
+    await dragBy(page, from, { x: from.x, y: from.y - 200 });
+    await expect(canvas.locator("[data-guide]")).toHaveCount(0);
+  });
+
+  test("holding Cmd turns snapping off", async ({ page }) => {
+    const canvas = await open(page);
+    await holdA(page, 277);
+    await expect(canvas.locator("[data-guide]")).toHaveCount(1);
+    await expect(field(page, "X position")).toHaveValue("360");
+    // Pressing the key mid-drag, with the pointer still: the guide goes and the shape is where the pointer put it.
+    await page.keyboard.down("ControlOrMeta");
+    await expect(canvas.locator("[data-guide]")).toHaveCount(0);
+    await expect(field(page, "X position")).toHaveValue("357");
+    // Letting go brings it back.
+    await page.keyboard.up("ControlOrMeta");
+    await expect(canvas.locator("[data-guide]")).toHaveCount(1);
+    await expect(field(page, "X position")).toHaveValue("360");
+    await page.keyboard.down("ControlOrMeta");
+    await page.mouse.up();
+    await page.keyboard.up("ControlOrMeta");
+    await expect(field(page, "X position")).toHaveValue("357");
+    await expect(canvas.locator("[data-guide]")).toHaveCount(0);
+  });
+
+  test("holding Cmd for the whole drag never shows a guide", async ({ page }) => {
+    const canvas = await open(page);
+    const z = await scaleOf(page, "seed-1", 120);
+    const from = centre(await shapeBoxById(page, "seed-1"));
+    await page.keyboard.down("ControlOrMeta");
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x + 277 * z, from.y, { steps: 8 });
+    await expect(canvas.locator("[data-guide]")).toHaveCount(0);
+    await page.mouse.up();
+    await page.keyboard.up("ControlOrMeta");
+    await expect(field(page, "X position")).toHaveValue("357");
+  });
+
+  test("the snap distance is 4 screen pixels at 50% zoom", async ({ page }) => {
+    const canvas = await open(page);
+    // At 100% a gap of 7 board pixels is 7 screen pixels: too far.
+    await holdA(page, 273);
+    await expect(canvas.locator("[data-guide]")).toHaveCount(0);
+    await page.mouse.up();
+    await expect(field(page, "X position")).toHaveValue("353");
+    // Three steps out is 51%: 4 screen pixels are now 7.8 board pixels.
+    for (let step = 0; step < 3; step += 1) await page.keyboard.press("ControlOrMeta+-");
+    const label = canvas.getByRole("button", { name: /^Reset zoom from/ });
+    await expect(label).toHaveText("51%");
+    const z = await scaleOf(page, "seed-1", 120);
+    expect(z).toBeCloseTo(0.512, 2);
+    // 3 board pixels back puts the left edge 10 short of Card B (5 screen pixels): no snap.
+    const from = centre(await shapeBoxById(page, "seed-1"));
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x - 3 * z, from.y, { steps: 4 });
+    await expect(canvas.locator("[data-guide]")).toHaveCount(0);
+    await page.mouse.up();
+    const far = Number(await field(page, "X position").inputValue());
+    expect(far).toBeGreaterThanOrEqual(348);
+    expect(far).toBeLessThanOrEqual(352);
+    // 4 board pixels forward puts it 6 short (3 screen pixels): it snaps, though 6 is more than 4 board pixels.
+    const again = centre(await shapeBoxById(page, "seed-1"));
+    await page.mouse.move(again.x, again.y);
+    await page.mouse.down();
+    await page.mouse.move(again.x + (360 - far - 6) * z, again.y, { steps: 4 });
+    await expect(canvas.locator("[data-guide]")).toHaveCount(1);
+    await page.mouse.up();
+    await expect(field(page, "X position")).toHaveValue("360");
+  });
+
+  test("resizing snaps the dragged edge", async ({ page }) => {
+    const canvas = await open(page);
+    const z = await scaleOf(page, "seed-1", 120);
+    const box = await shapeBoxById(page, "seed-1");
+    // The south-east handle sits on the corner. The right edge ends 3 short of Card B's left edge (360).
+    await page.mouse.move(box.x + box.width, box.y + box.height);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width + 157 * z, box.y + box.height, { steps: 8 });
+    const guide = canvas.locator("[data-guide]");
+    await expect(guide).toHaveCount(1);
+    await expect(guide).toHaveAttribute("data-guide", "x");
+    await expect(field(page, "Width")).toHaveValue("280");
+    await page.mouse.up();
+    await expect(canvas.locator("[data-guide]")).toHaveCount(0);
+    await expect(field(page, "Width")).toHaveValue("280");
+    // The fixed edges stay where they were.
+    await expect(field(page, "X position")).toHaveValue("80");
+    await expect(field(page, "Y position")).toHaveValue("80");
+    await expect(field(page, "Height")).toHaveValue("80");
+  });
+
+  test("in Slides view nothing snaps", async ({ page }) => {
+    // Stored x values that would line up in Freeform: the first frame ends 3 short of the second.
+    const canvas = await open(
+      page,
+      [
+        { kind: "frame", x: 0, y: 0, w: 640, h: 360, text: "", slide: true },
+        { kind: "frame", x: 700, y: 0, w: 640, h: 360, text: "", slide: true },
+      ],
+      { mode: "slides" },
+    );
+    const z = await scaleOf(page, "seed-1", 640);
+    const from = centre(await shapeBoxById(page, "seed-1"));
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x + 697 * z, from.y, { steps: 8 });
+    await expect(canvas.locator("[data-guide]")).toHaveCount(0);
+    await page.mouse.up();
+    await expect(field(page, "X position")).toHaveValue("697");
+  });
+
+  test("a rotated shape does not snap on resize", async ({ page }) => {
+    const canvas = await open(page, [
+      { x: 80, y: 80, w: 120, h: 80, rotation: 90, text: "Card A" },
+      // Where a rotated box would snap if it were treated as unrotated: its right edge would be 240.
+      { x: 243, y: 300, w: 100, h: 60, text: "Card B" },
+    ]);
+    const z = await scaleOf(page, "seed-2", 100);
+    const box = await shapeBoxById(page, "seed-1");
+    const c = centre(box);
+    // The south-east corner of a box turned 90 degrees is at (-h/2, +w/2) from the center.
+    const handle = { x: c.x - 40 * z, y: c.y + 60 * z };
+    await page.mouse.move(handle.x, handle.y);
+    await page.mouse.down();
+    await page.mouse.move(handle.x, handle.y + 40 * z, { steps: 8 });
+    await expect(canvas.locator("[data-guide]")).toHaveCount(0);
+    await expect(field(page, "Width")).toHaveValue("160");
+    await page.mouse.up();
+    await expect(field(page, "Width")).toHaveValue("160");
+  });
+});
