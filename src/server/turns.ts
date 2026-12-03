@@ -1,4 +1,4 @@
-import type { AnswerVersion, ChatMessage, Citation, DB, FeedbackReason, MessageStatus, Session } from "@/lib/domain";
+import type { AnswerVersion, ChatMessage, Citation, DB, FeedbackReason, MessageStatus, Session, Thread } from "@/lib/domain";
 import { CANNED_THREAD_IDS } from "@/server/canned";
 import { questionTopic, type Answerer, type AnswerContext, type AnswerEvent, type StartEvent } from "@/server/answerer";
 import { addAudit, nid, updateDb } from "@/server/db";
@@ -134,8 +134,26 @@ export function finishTurn(db: DB, input: FinishInput): void {
     actorId: session.userId,
     detail: question.slice(0, 120),
     institutionId: school,
-    meta: { kind: "question", topic: thread?.title ?? questionTopic(question), answered, documentIds, ...(claimed ? {} : { messageId: message.id }), ...outOfScope },
+    meta: { kind: "question", topic: thread ? topicAt(thread, Math.max(0, thread.messages.findIndex((item) => item.id === message.id) - 1)) : questionTopic(question), answered, documentIds, ...(claimed ? {} : { messageId: message.id }), ...outOfScope },
   });
+}
+
+/** The topic of the user message at `index` in a chat: the chat's own title for its first question, else the question. A renamed chat's title is the person's, not a topic. */
+function topicAt(thread: Thread, index: number): string {
+  const content = thread.messages[index]?.content ?? "";
+  return index === 0 && !thread.titleEdited ? thread.title : questionTopic(content);
+}
+
+/**
+ * The topic a "Report missing document" ticket is filed under: the one the chat's last question went to the admin Home
+ * under, so the ticket matches that gap. Read from the question's row when it has one.
+ */
+export function ticketTopic(db: DB, thread: Thread): string {
+  const lastUser = thread.messages.map((message) => message.role).lastIndexOf("user");
+  if (lastUser < 0) return thread.title;
+  const answerId = thread.messages[lastUser + 1]?.id;
+  const row = answerId ? questionRow(db, answerId) : undefined;
+  return row?.meta?.kind === "question" ? row.meta.topic : topicAt(thread, lastUser);
 }
 
 export type Rating = { rating: "up" | "down"; reason?: FeedbackReason } | { rating: null };

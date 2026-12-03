@@ -25,7 +25,7 @@ import { decideSignup, schoolForEmail, unassignedCount } from "@/server/signups"
 import { addAudit, loadDb, nid, resetDb, saveDb, updateDb, visibleDocs } from "@/server/db";
 import { answererFor } from "@/server/answerer";
 import { buildChatHome } from "@/server/chat-home";
-import { beginTurn, drain, ndjsonStream, purgeDeletedThreads, rateAnswer, streamingThreads, wipeCitingAnswers } from "@/server/turns";
+import { beginTurn, drain, ndjsonStream, purgeDeletedThreads, rateAnswer, streamingThreads, ticketTopic, wipeCitingAnswers } from "@/server/turns";
 
 const loginSchema = z.object({
   username: z.string().trim().min(1, "Enter a username."),
@@ -501,7 +501,7 @@ export async function handle(method: string, parts: string[], request: Request) 
       const reported = db.threads.find((item) => item.id === parts[1] && item.ownerId === session.userId && !item.deletedAt);
       if (!reported) return fail("Thread not found.", 404);
       // One open ticket per topic, the same rule as the admin Home gap list.
-      if (db.tickets.some((ticket) => ticket.institutionId === (school ?? "") && ticket.status === "open" && ticket.kind === "missing_document" && ticket.topic === reported.title)) {
+      if (db.tickets.some((ticket) => ticket.institutionId === (school ?? "") && ticket.status === "open" && ticket.kind === "missing_document" && ticket.topic === ticketTopic(db, reported))) {
         return fail("A ticket for that topic is already open.", 409);
       }
       updateDb((next) => {
@@ -512,7 +512,7 @@ export async function handle(method: string, parts: string[], request: Request) 
           status: "open",
           title: thread?.title ?? "Missing document",
           detail: `${session.name} reported a missing document from ${thread?.title ?? "a chat"}.`,
-          topic: thread?.title,
+          topic: thread ? ticketTopic(next, thread) : undefined,
           question: [...(thread?.messages ?? [])].reverse().find((message) => message.role === "user")?.content,
           openedBy: session.name,
           institutionId: school ?? "",

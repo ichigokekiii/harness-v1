@@ -8,7 +8,7 @@ import { groupThreads, matchLine } from "../src/lib/chat-history";
 import { freshDb, loadDb, resetDb, visibleDocs } from "../src/server/db";
 import { buildChatHome } from "../src/server/chat-home";
 import { draftedLabel, frameCount, REVIEW_NOTE } from "../src/lib/space-log";
-import { beginTurn, finishTurn, purgeDeletedThreads, wipeCitingAnswers } from "../src/server/turns";
+import { beginTurn, finishTurn, purgeDeletedThreads, ticketTopic, wipeCitingAnswers } from "../src/server/turns";
 
 // Chat checks. Later Phase 3 tasks append blocks below.
 const check = (label: string, actual: unknown, wanted: unknown) => {
@@ -400,6 +400,35 @@ async function answererChecks() {
   if (!northUser) throw new Error("no second north teacher");
   const northAnswer = await askCanned(northDb, { ...teacher, userId: northUser.id, username: northUser.username, name: northUser.name }, CANNED_QUESTIONS["thread-north-attendance"] ?? "");
   check("a North teacher still gets the original answer after the owner edited it", northAnswer.message.content, northOriginal);
+
+  // The admin gap topic is the question, not the chat's name: a follow-up or a renamed chat must not file a gap under the chat title.
+  const topicDb = freshDb();
+  const declineBody = (id: string): ChatMessage => ({ ...answerOf(id), kind: "decline", content: "No approved page answers this yet.", citations: [] });
+  const lastTopic = (db: DB) => {
+    const meta = questionRows(db)[0]?.meta;
+    return meta?.kind === "question" ? meta.topic : null;
+  };
+  const attendance = topicDb.threads.find((thread) => thread.id === "thread-superseded");
+  if (!attendance) throw new Error("no attendance chat");
+  const sports = "What is the uniform policy for sports day?";
+  finishTurn(topicDb, { ...base, threadId: attendance.id, question: sports, end: { status: "done", message: declineBody("msg-topic-1") }, mode: "new" });
+  check("a follow-up is filed under its own question, not the chat title", [lastTopic(topicDb), attendance.title === sports], [sports, false]);
+  check("the report ticket for that gap takes the same topic", ticketTopic(topicDb, attendance), sports);
+  finishTurn(topicDb, { ...base, threadId: "thread-topic-new", question: "Plan my weekend trip", end: { status: "done", message: declineBody("msg-topic-2") }, mode: "new" });
+  check("a first question is still filed under the chat title", lastTopic(topicDb), "Plan my weekend trip");
+  const renamedChat = topicDb.threads.find((thread) => thread.id === "thread-topic-new");
+  if (!renamedChat) throw new Error("no chat");
+  check("a first question's ticket topic is the row's topic", ticketTopic(topicDb, renamedChat), "Plan my weekend trip");
+  renamedChat.title = "My planning notes";
+  renamedChat.titleEdited = true;
+  finishTurn(topicDb, { ...base, threadId: renamedChat.id, question: "Zebra question", end: { status: "done", message: declineBody("msg-topic-3") }, mode: "new" });
+  check("a renamed chat files the next question under the question", [lastTopic(topicDb), ticketTopic(topicDb, renamedChat)], ["Zebra question", "Zebra question"]);
+  const renamedFirst = freshDb();
+  finishTurn(renamedFirst, { ...base, threadId: "thread-topic-first", question: "Plan my weekend trip", end: { status: "done", message: declineBody("msg-topic-4") }, mode: "new", title: "My planning notes" });
+  const namedAtStart = renamedFirst.threads.find((thread) => thread.id === "thread-topic-first");
+  if (namedAtStart) namedAtStart.titleEdited = true;
+  finishTurn(renamedFirst, { ...base, threadId: "thread-topic-first", question: "Zebra question", end: { status: "done", message: declineBody("msg-topic-5") }, mode: "new" });
+  check("renaming after the first answer: the next gap uses the question", lastTopic(renamedFirst), "Zebra question");
 
   // P3.4: copy text is the answer without markers plus a Sources line.
   check("copy with sources", copyWithSources("A.⟦1⟧ B.⟦2⟧", [{ ...cite, title: "Guide", page: 3 }, { ...cite, title: "Memo", page: 1 }]), "A. B.\n\nSources: Guide, page 3; Memo, page 1");
