@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { call } from "@/api/client";
 import { useToast } from "@/components/providers";
-import { contentOf, selectUnsaved, selectUnsynced, useSpace } from "@/components/space-store";
+import { type Draft, contentOf, selectUnsaved, selectUnsynced, useSpace } from "@/components/space-store";
 import type { Board, LibraryDocument } from "@/lib/domain";
 
 /** Autosave waits this long after the last change, so a drag or a burst of typing is one request. */
@@ -17,6 +17,8 @@ type BoardData = { board: Board; documents: LibraryDocument[] };
 export type BoardSync = {
   /** A request is running. */
   saving: boolean;
+  /** The last request failed and nothing has been sent since. */
+  failed: boolean;
   /** Save: sends the current content as the saved version. A pending autosave goes out in the same request. */
   save: () => void;
 };
@@ -33,36 +35,46 @@ export function useBoardSync(id: string): BoardSync {
     push.current = toast.push;
   });
   const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
   const chain = useRef<Promise<void>>(Promise.resolve());
   const running = useRef(0);
   const board = useSpace((state) => state.board);
   const unsynced = useSpace((state) => state.board?.id === id && selectUnsynced(state));
+  const gesturing = useSpace((state) => state.gesturing);
 
   const persist = useCallback(
-    (checkpoint: boolean, keepalive = false) => {
+    (checkpoint: boolean, flush?: { content: Draft; titleBefore: string | undefined }) => {
       running.current += 1;
       setSaving(true);
       const run = chain.current.then(async () => {
-        const state = useSpace.getState();
-        if (state.board?.id !== id) return;
-        // An earlier request in the queue may already have sent this content.
-        if (checkpoint ? !selectUnsaved(state) : !selectUnsynced(state)) return;
-        const content = contentOf(state.board);
+        // A flush on leaving carries its own copy: by the time this runs, the store may already hold the next board.
+        let content = flush?.content;
+        let titleBefore = flush?.titleBefore;
+        if (!content) {
+          const state = useSpace.getState();
+          if (state.board?.id !== id) return;
+          // An earlier request in the queue may already have sent this content.
+          if (checkpoint ? !selectUnsaved(state) : !selectUnsynced(state)) return;
+          content = contentOf(state.board);
+          titleBefore = state.synced?.title;
+        }
         const body = checkpoint ? { ...content, checkpoint: true } : content;
-        const titleBefore = state.synced?.title;
         try {
-          await call(`/api/harness/boards/${id}`, { method: "PUT", body, keepalive: keepalive && JSON.stringify(body).length < KEEPALIVE_LIMIT });
+          await call(`/api/harness/boards/${id}`, { method: "PUT", body, keepalive: flush !== undefined && JSON.stringify(body).length < KEEPALIVE_LIMIT });
         } catch {
+          setFailed(true);
           push.current("Could not save the board. Try again.");
           return;
         }
+        setFailed(false);
         const live = useSpace.getState();
-        if (live.board?.id === id) {
+        const here = live.board?.id === id;
+        if (here) {
           if (checkpoint) live.markSaved(content);
           else live.markSynced(content);
         }
-        const saved = useSpace.getState().saved ?? undefined;
-        client.setQueryData<BoardData>(["board", id], (old) => (old ? { ...old, board: { ...old.board, ...content, saved } } : old));
+        const saved = here ? (useSpace.getState().saved ?? undefined) : undefined;
+        client.setQueryData<BoardData>(["board", id], (old) => (old ? { ...old, board: { ...old.board, ...content, saved: saved ?? old.board.saved } } : old));
         if (content.title !== titleBefore) void client.invalidateQueries({ queryKey: ["boards"] });
         if (checkpoint) push.current("Board saved");
       });
@@ -76,16 +88,18 @@ export function useBoardSync(id: string): BoardSync {
   );
 
   useEffect(() => {
-    if (!board || !unsynced) return;
+    // A gesture in progress holds the autosave. When it ends the debounce starts over.
+    if (!board || !unsynced || gesturing) return;
     const timer = window.setTimeout(() => void persist(false), AUTOSAVE_MS);
     return () => window.clearTimeout(timer);
-  }, [board, unsynced, persist]);
+  }, [board, unsynced, gesturing, persist]);
 
   // Leaving the board sends what is pending. There is no dialog: the edit is not lost.
   useEffect(
     () => () => {
+      // Read the store now, not later: switching to a cached board loads it before the request starts.
       const state = useSpace.getState();
-      if (state.board?.id === id && selectUnsynced(state)) void persist(false, true);
+      if (state.board?.id === id && selectUnsynced(state)) void persist(false, { content: contentOf(state.board), titleBefore: state.synced?.title });
     },
     [id, persist],
   );
@@ -102,5 +116,5 @@ export function useBoardSync(id: string): BoardSync {
   }, [unsynced, saving]);
 
   const save = useCallback(() => void persist(true), [persist]);
-  return { saving, save };
+  return { saving, failed, save };
 }

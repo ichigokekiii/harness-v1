@@ -1,7 +1,7 @@
 "use client";
 
 import { Export, FilePdf, FloppyDisk } from "@phosphor-icons/react";
-import { selectUnsaved, useSpace } from "@/components/space-store";
+import { selectUnsaved, selectUnsynced, useSpace } from "@/components/space-store";
 import type { BoardSync } from "@/components/space/use-board-sync";
 import { frameCopy } from "@/components/space/space-utils";
 import { Badge } from "@/components/ui";
@@ -15,6 +15,7 @@ export function SpaceHeader({ sync }: { sync: BoardSync }) {
   const updateBoard = useSpace((state) => state.updateBoard);
   const closeEdit = useSpace((state) => state.closeEdit);
   const unsaved = useSpace(selectUnsaved);
+  const unsynced = useSpace(selectUnsynced);
 
   async function exportPptx() {
     const { default: PptxGenJS } = await import("pptxgenjs");
@@ -57,7 +58,7 @@ export function SpaceHeader({ sync }: { sync: BoardSync }) {
         </div>
         {/* "Saved" is spoken. "Saving" shows only while a request runs, and not on a phone, where it would move the canvas. */}
         <p className={cn("sr-only", sync.saving && "sm:not-sr-only sm:text-12 sm:text-muted")} role="status">
-          {sync.saving ? "Saving" : "Saved"}
+          {sync.saving ? "Saving" : sync.failed && unsynced ? "Not saved" : "Saved"}
         </p>
         {unsaved ? (
           <span className="hidden sm:inline-flex">

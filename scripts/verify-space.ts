@@ -234,4 +234,46 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   check("nestParts leaves split content alone", JSON.stringify(nestParts(state().board?.shapes ?? [])), JSON.stringify(state().board?.shapes));
 }
 
+// P4.2 gesture
+{
+  const store = useSpace;
+  const state = () => store.getState();
+  const content = (): Draft => {
+    const board = state().board;
+    if (!board) throw new Error("no board");
+    return { title: board.title, mode: board.mode, shapes: board.shapes, log: board.log };
+  };
+  const xOf = (id: string) => state().board?.shapes.find((item) => item.id === id)?.x;
+  const flags = () => [selectUnsynced(state()), selectUnsaved(state())];
+  const base = [shape("a"), shape("b")];
+
+  store.getState().load(boardOf(base));
+  check("a loaded board is not gesturing", state().gesturing, false);
+  let before = content();
+  state().beginGesture();
+  state().patch("a", { x: 40 });
+  check("a gesture is on after beginGesture", state().gesturing, true);
+  check("a gesture counts as unsynced and unsaved", flags(), [true, true]);
+  state().endGesture(before);
+  check("endGesture clears the flag", state().gesturing, false);
+  check("endGesture records exactly one step", state().past.length, 1);
+  check("endGesture keeps the result", xOf("a"), 40);
+  state().undo();
+  check("undo takes the whole gesture back", [xOf("a"), ...flags()], [0, false, false]);
+
+  before = content();
+  state().beginGesture();
+  state().patch("a", { x: 77 });
+  state().abortGesture(before);
+  check("abortGesture puts the pre-gesture content back", xOf("a"), 0);
+  check("abortGesture clears the flag and records no step", [state().gesturing, state().past.length, ...flags()], [false, 0, false, false]);
+
+  state().beginGesture();
+  state().beginGesture();
+  state().load(boardOf(base));
+  check("load clears a stuck gesture", state().gesturing, false);
+  state().endGesture(content());
+  check("endGesture with nothing changed records no step", state().past.length, 0);
+}
+
 console.log("space ok");

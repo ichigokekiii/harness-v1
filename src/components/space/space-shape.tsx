@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { normalizeDeg, rotationOf, snapshot, useSpace, withShape } from "@/components/space-store";
+import { type Draft, normalizeDeg, rotationOf, snapshot, useSpace, withShape } from "@/components/space-store";
 import { MIN_H, MIN_W, rotateVec } from "@/components/space/space-utils";
 import { cn } from "@/lib/cn";
 import type { Shape } from "@/lib/domain";
@@ -16,6 +16,37 @@ const cornerSign: Record<Corner, { x: -1 | 1; y: -1 | 1 }> = {
   sw: { x: -1, y: 1 },
   se: { x: 1, y: 1 },
 };
+
+/**
+ * A pointer gesture that changes the board live with `patch`. The first move starts it (autosave waits),
+ * pointer-up records one undo step from `before`, and pointer-cancel puts `before` back.
+ */
+function trackGesture(before: Draft, onMove: (event: PointerEvent) => void) {
+  let moved = false;
+  const stop = () => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", up);
+    window.removeEventListener("pointercancel", cancel);
+  };
+  function move(event: PointerEvent) {
+    if (!moved) {
+      moved = true;
+      useSpace.getState().beginGesture();
+    }
+    onMove(event);
+  }
+  function up() {
+    stop();
+    if (moved) useSpace.getState().endGesture(before);
+  }
+  function cancel() {
+    stop();
+    if (moved) useSpace.getState().abortGesture(before);
+  }
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
+  window.addEventListener("pointercancel", cancel);
+}
 
 export function ShapeView({ shape, readOnly, zoom, parentRotation = 0 }: { shape: Shape; readOnly: boolean; zoom: number; parentRotation?: number }) {
   const select = useSpace((state) => state.select);
@@ -64,21 +95,14 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0 }: { shape
     const anchor = rotateVec((-sign.x * start.w) / 2, (-sign.y * start.h) / 2, rotation);
     const anchorX = start.sx + start.w / 2 + anchor.x;
     const anchorY = start.sy + start.h / 2 + anchor.y;
-    function move(ev: PointerEvent) {
+    trackGesture(before, (ev) => {
       const parent = toParent(ev.clientX - start.x, ev.clientY - start.y);
       const local = rotateVec(parent.x, parent.y, -rotation);
       const w = Math.max(MIN_W, start.w + sign.x * local.x);
       const h = Math.max(MIN_H, start.h + sign.y * local.y);
       const offset = rotateVec((-sign.x * w) / 2, (-sign.y * h) / 2, rotation);
       patch(shape.id, { x: anchorX - offset.x - w / 2, y: anchorY - offset.y - h / 2, w, h });
-    }
-    function up() {
-      commit((draft) => draft, { before });
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-    }
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    });
   }
 
   function startRotate(event: React.PointerEvent<HTMLSpanElement>) {
@@ -91,20 +115,11 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0 }: { shape
     const cy = rect.top + rect.height / 2;
     const angleAt = (x: number, y: number) => (Math.atan2(y - cy, x - cx) * 180) / Math.PI;
     const startAngle = angleAt(event.clientX, event.clientY);
-    let moved = false;
-    function move(ev: PointerEvent) {
-      moved = true;
+    trackGesture(before, (ev) => {
       let next = rotation + angleAt(ev.clientX, ev.clientY) - startAngle;
       if (ev.shiftKey) next = Math.round(next / 15) * 15;
       patch(shape.id, { rotation: normalizeDeg(next) });
-    }
-    function up() {
-      if (moved) commit((draft) => draft, { before });
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-    }
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    });
   }
 
   return (
@@ -159,19 +174,10 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0 }: { shape
         if (readOnly || !board) return;
         const before = snapshot(board);
         const start = { x: event.clientX, y: event.clientY, sx: shape.x, sy: shape.y };
-        let moved = false;
-        function move(ev: PointerEvent) {
-          moved = true;
+        trackGesture(before, (ev) => {
           const delta = toParent(ev.clientX - start.x, ev.clientY - start.y);
           patch(shape.id, { x: start.sx + delta.x, y: start.sy + delta.y });
-        }
-        function up() {
-          if (moved) commit((draft) => draft, { before });
-          window.removeEventListener("pointermove", move);
-          window.removeEventListener("pointerup", up);
-        }
-        window.addEventListener("pointermove", move);
-        window.addEventListener("pointerup", up);
+        });
       }}
     >
       {shape.kind === "frame" ? children.map((child) => <ShapeView key={child.id} zoom={zoom} shape={child} readOnly={readOnly} parentRotation={parentRotation + rotation} />) : null}

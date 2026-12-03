@@ -105,6 +105,8 @@ type SpaceState = {
   synced: Draft | null;
   /** The key of the edit that may still coalesce. */
   openKey: string | null;
+  /** A pointer gesture is changing the board live with `patch`. Autosave waits, and the content counts as changed. */
+  gesturing: boolean;
   /** [] is nothing; order is selection order, and the first id is the primary. */
   selectedIds: string[];
   tool: Tool;
@@ -118,6 +120,12 @@ type SpaceState = {
   /** The only way to change the board with an undo step. */
   commit: (mutator: (draft: Draft) => Draft, opts?: CommitOptions) => void;
   closeEdit: () => void;
+  /** Called at the first move of a drag, resize or rotate. */
+  beginGesture: () => void;
+  /** Pointer-up: records one step from the pre-gesture content. */
+  endGesture: (before: Draft) => void;
+  /** Pointer-cancel: puts the pre-gesture content back, with no step. */
+  abortGesture: (before: Draft) => void;
   markSynced: (content: Draft) => void;
   markSaved: (content: Draft) => void;
   discard: () => void;
@@ -129,11 +137,14 @@ type SpaceState = {
   redo: () => void;
 };
 
-/** The content differs from what was last persisted. Selection, tool and camera never count. */
-export const selectUnsynced = (state: SpaceState) => Boolean(state.board && state.synced && keyOf(state.board) !== keyOf(state.synced));
+/**
+ * The content differs from what was last persisted. Selection, tool and camera never count.
+ * A gesture has already moved something by its first move, so both selectors answer yes without serializing the board on every frame.
+ */
+export const selectUnsynced = (state: SpaceState) => state.gesturing || Boolean(state.board && state.synced && keyOf(state.board) !== keyOf(state.synced));
 
 /** The content differs from the last explicit save. */
-export const selectUnsaved = (state: SpaceState) => Boolean(state.board && state.saved && keyOf(state.board) !== keyOf(state.saved));
+export const selectUnsaved = (state: SpaceState) => state.gesturing || Boolean(state.board && state.saved && keyOf(state.board) !== keyOf(state.saved));
 
 /**
  * False while this board holds edits the server has not seen, and when the incoming copy is what the store already holds
@@ -152,6 +163,7 @@ export const useSpace = create<SpaceState>((set, get) => ({
   saved: null,
   synced: null,
   openKey: null,
+  gesturing: false,
   selectedIds: [],
   tool: "select",
   load: (incoming) => {
@@ -167,6 +179,7 @@ export const useSpace = create<SpaceState>((set, get) => ({
       saved,
       synced: content,
       openKey: null,
+      gesturing: false,
       selectedIds: content.shapes[0] ? [content.shapes[0].id] : [],
     });
   },
@@ -209,6 +222,12 @@ export const useSpace = create<SpaceState>((set, get) => ({
       };
     }),
   closeEdit: () => set((state) => (state.openKey === null ? state : { openKey: null })),
+  beginGesture: () => set((state) => (state.gesturing ? state : { gesturing: true })),
+  endGesture: (before) => {
+    set({ gesturing: false });
+    get().commit((draft) => draft, { before });
+  },
+  abortGesture: (before) => set((state) => ({ gesturing: false, board: state.board ? { ...state.board, ...contentOf(before) } : null })),
   markSynced: (content) => set({ synced: content }),
   markSaved: (content) => set({ saved: content, synced: content }),
   discard: () => {

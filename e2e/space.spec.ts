@@ -188,7 +188,7 @@ async function setX(page: Page, value: number) {
   await settle(page);
 }
 
-const status = (page: Page) => page.getByRole("status").filter({ hasText: /^(Saved|Saving)$/ });
+const status = (page: Page) => page.getByRole("status").filter({ hasText: /^(Saved|Saving|Not saved)$/ });
 const badge = (page: Page) => page.getByText("Edits since last save", { exact: true });
 const headerSave = (page: Page) => page.getByRole("button", { name: "Save", exact: true });
 
@@ -265,6 +265,8 @@ test.describe("Autosave, Save and Discard", () => {
     await inspector.getByRole("button", { name: "Save edits" }).click();
     await failed;
     await expect(page.getByText("Could not save the board. Try again.", { exact: true })).toBeVisible();
+    // Unsynced after a failure: the spoken status must not say Saved.
+    await expect(status(page)).toHaveText("Not saved");
     await expect(badge(page)).toBeVisible();
     await expect(headerSave(page)).toBeEnabled();
     await page.unroute(/\/api\/harness\/boards\/[^/]+$/);
@@ -273,6 +275,7 @@ test.describe("Autosave, Save and Discard", () => {
     await sent;
     expect(puts.map((put) => put.checkpoint)).toEqual([true, true]);
     await expect(badge(page)).toHaveCount(0);
+    await expect(status(page)).toHaveText("Saved");
   });
 
   test("Discard returns to the saved version and Undo brings the edits back", async ({ page }) => {
@@ -478,5 +481,70 @@ test.describe("Autosave, Save and Discard", () => {
     await page.clock.resume();
     await page.getByRole("button", { name: "Expand sidebar" }).click();
     await expect(page.getByRole("link", { name: "Renamed board" })).toBeVisible();
+  });
+
+  test("switching boards in the sidebar flushes the pending edit of the board you leave", async ({ page }) => {
+    await page.clock.install();
+    await login(page, "faculty");
+    const alpha = await seedBoard(page, cards.slice(0, 3), { title: "Board Alpha" });
+    const bravo = await seedBoard(page, cards.slice(0, 3), { title: "Board Bravo" });
+    const dialogs: string[] = [];
+    page.on("dialog", (dialog) => {
+      dialogs.push(dialog.type());
+      void dialog.dismiss();
+    });
+    // Bravo is visited first, so it is cached when we come back to it: its load() runs before Alpha's flush request starts.
+    await page.goto(`/space/${bravo}`);
+    const title = page.getByRole("textbox", { name: "Board title" });
+    await expect(title).toHaveValue("Board Bravo");
+    await expect(page.getByRole("complementary", { name: "Inspector" }).getByLabel("X position")).toHaveValue("80");
+    await page.waitForLoadState("networkidle");
+    await page.clock.pauseAt(new Date(Date.now() + 5_000));
+
+    await page.getByRole("button", { name: "Expand sidebar" }).click();
+    await page.getByRole("link", { name: "Board Alpha" }).click();
+    await expect(page).toHaveURL(new RegExp(`/space/${alpha}$`));
+    // The clock is stopped, so Alpha's query delivers its result only when time moves a little.
+    await expect(async () => {
+      await page.clock.runFor(50);
+      await expect(title).toHaveValue("Board Alpha", { timeout: 500 });
+    }).toPass();
+    await setX(page, 222);
+
+    await page.getByRole("button", { name: "Expand sidebar" }).click();
+    await page.getByRole("link", { name: "Board Bravo" }).click();
+    await expect(page).toHaveURL(new RegExp(`/space/${bravo}$`));
+    await expect(title).toHaveValue("Board Bravo");
+    await expect.poll(async () => (await readBoard(page, alpha)).shapes[0]?.x).toBe(222);
+    expect((await readBoard(page, bravo)).shapes[0]?.x).toBe(80);
+    expect(dialogs).toEqual([]);
+  });
+
+  test("autosave waits while a drag is held and starts over when it is released", async ({ page }) => {
+    const { boardId, puts } = await openTimed(page);
+    const box = await shapeBoxById(page, "seed-1");
+    const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    await page.mouse.move(at.x + 40, at.y, { steps: 4 });
+    await settle(page);
+    await page.clock.runFor(2000);
+    expect(puts).toHaveLength(0);
+    await page.mouse.move(at.x + 60, at.y, { steps: 2 });
+    await settle(page);
+    await page.clock.runFor(2000);
+    expect(puts).toHaveLength(0);
+
+    await page.mouse.up();
+    await settle(page);
+    await page.clock.runFor(999);
+    expect(puts).toHaveLength(0);
+    const sent = page.waitForResponse(isBoardPut);
+    await page.clock.runFor(1);
+    await sent;
+    expect(puts).toHaveLength(1);
+    expect(puts[0]?.checkpoint).toBeUndefined();
+    expect(puts[0]?.shapes[0]?.x).toBeGreaterThan(80);
+    expect((await readBoard(page, boardId)).shapes[0]?.x).toBe(puts[0]?.shapes[0]?.x);
   });
 });
