@@ -290,9 +290,14 @@ function decide(
     doc.approvedAt = at;
   }
   if (doc && action === "reject" && doc.scope === "personal") {
-    // A rejected upload was never shared, so it carries no share state.
-    if (item.source !== "faculty_upload") doc.shareStatus = "rejected";
-    doc.status = "rejected";
+    if (item.source === "faculty_share") {
+      // Declining a share only declines the sharing: the page the school already approved stays approved and private.
+      doc.shareStatus = "rejected";
+    } else {
+      // A rejected upload was never shared, so it carries no share state.
+      if (item.source !== "faculty_upload") doc.shareStatus = "rejected";
+      doc.status = "rejected";
+    }
   }
   if (!doc && action === "approve") {
     const created: LibraryDocument = {

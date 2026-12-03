@@ -132,6 +132,33 @@ test.describe("library", () => {
     const inst = await api<{ documents: Doc[] }>(page, "GET", "library?scope=institution");
     expect(inst.data.documents.some((doc) => doc.id === id)).toBe(true);
   });
+
+  test("a declined share leaves the approved private page approved, and Share is offered again", async ({ page }) => {
+    await login(page, "faculty");
+    const uploaded = await api<{ documentId: string }>(page, "POST", "library/upload", { name: "declined-notes.pdf", mime: "application/pdf" });
+    const id = uploaded.data.documentId;
+    await login(page, "admin");
+    const queue = await api<QueueRead>(page, "GET", "queue");
+    const item = queue.data.items.find((entry) => entry.documentId === id);
+    const metadata = { subject: "Science", grade: "Grade 7", type: "pdf", department: "Science", visibility: "institution" };
+    expect((await api(page, "POST", `queue/${item?.id}/review`, { action: "approve", ocrText: "Notes.", metadata })).status).toBe(200);
+
+    await login(page, "faculty");
+    expect((await api(page, "POST", `library/${id}/share`)).status).toBe(200);
+    await login(page, "admin");
+    const share = (await api<QueueRead>(page, "GET", "queue")).data.items.find((entry) => entry.documentId === id && entry.source === "faculty_share");
+    expect((await api(page, "POST", `queue/${share?.id}/review`, { action: "reject", reason: "other", ocrText: "Notes.", metadata })).status).toBe(200);
+
+    await login(page, "faculty");
+    const mine = await api<{ documents: Doc[] }>(page, "GET", "library?scope=personal");
+    const doc = mine.data.documents.find((entry) => entry.id === id);
+    expect([doc?.status, doc?.scope, doc?.shareStatus]).toEqual(["approved", "personal", "rejected"]);
+    await page.goto("/library?tab=personal");
+    const row = card(page, "declined-notes");
+    await expect(row).toContainText("Share declined");
+    await expect(row).not.toContainText("Not approved");
+    await expect(row.getByRole("button", { name: "Share to institution library" })).toBeVisible();
+  });
 });
 
 test.describe("document view", () => {
