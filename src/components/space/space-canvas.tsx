@@ -87,9 +87,9 @@ export function SpaceCanvas({ phone, hidden }: { phone: boolean; hidden: boolean
         onPointerDown={(event) => {
           if (event.target !== event.currentTarget) return;
           if (phone) return;
-          if (tool !== "select" && tool !== "draw") {
+          if (tool !== "select" && tool !== "draw" && tool !== "hand") {
             const at = toBoard(event);
-            addShape(newShape(tool === "rect" ? "rect" : tool === "text" ? "text" : tool === "comment" ? "comment" : "frame", at.x, at.y));
+            addShape(newShape(tool === "rect" || tool === "ellipse" || tool === "text" || tool === "comment" ? tool : "frame", at.x, at.y));
             setTool("select");
             return;
           }

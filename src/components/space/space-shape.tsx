@@ -5,6 +5,8 @@ import { type Draft, normalizeDeg, rotationOf, snapshot, useSpace, withShape } f
 import { MIN_H, MIN_W, rotateVec } from "@/components/space/space-utils";
 import { cn } from "@/lib/cn";
 import type { Shape } from "@/lib/domain";
+import { resolveTarget, scopeOf, worldDeltaToLocal } from "@/lib/space-geometry";
+import { isLocked } from "@/lib/space-ops";
 
 const corners = ["nw", "ne", "sw", "se"] as const;
 type Corner = (typeof corners)[number];
@@ -48,7 +50,7 @@ function trackGesture(before: Draft, onMove: (event: PointerEvent) => void) {
   window.addEventListener("pointercancel", cancel);
 }
 
-export function ShapeView({ shape, readOnly, zoom, parentRotation = 0 }: { shape: Shape; readOnly: boolean; zoom: number; parentRotation?: number }) {
+export function ShapeView({ shape, readOnly, zoom, parentRotation = 0, lockedAbove = false }: { shape: Shape; readOnly: boolean; zoom: number; parentRotation?: number; lockedAbove?: boolean }) {
   const select = useSpace((state) => state.select);
   const toggleSelect = useSpace((state) => state.toggleSelect);
   const patch = useSpace((state) => state.patch);
@@ -68,6 +70,10 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0 }: { shape
   const [over, setOver] = useState(false);
   const scale = zoom || 1;
   const rotation = rotationOf(shape);
+  /** A locked shape, or one inside a locked parent, ignores the pointer. */
+  const locked = lockedAbove || shape.locked === true;
+  /** Frames and groups hold other shapes, so they are groups, not buttons (axe nested-interactive). */
+  const container = shape.kind === "frame" || shape.kind === "group";
 
   /** Screen-pixel pointer delta to the parent's (unrotated, unscaled) coordinate space. */
   function toParent(dx: number, dy: number) {
@@ -122,20 +128,24 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0 }: { shape
     });
   }
 
+  // A hidden shape and everything inside it is not drawn: its children are drawn by it, so they go too.
+  if (shape.hidden) return null;
+
   return (
     <>
     <div
-      // A frame holds other shapes, so it is a group, not a button (axe nested-interactive).
-      role={editing || shape.kind === "frame" ? "group" : "button"}
+      role={editing || container ? "group" : "button"}
       tabIndex={editing ? -1 : 0}
       // The name carries the full visible text so it matches what is on screen (axe label-content-name-mismatch).
       aria-label={picture ? "Picture" : (shape.text || (shape.kind === "frame" ? "Frame" : shape.kind)).replace(/\s+/g, " ").trim()}
-      aria-pressed={editing || shape.kind === "frame" ? undefined : selected}
+      aria-pressed={editing || container ? undefined : selected}
       data-shape-id={shape.id}
       data-selected={selected ? "true" : undefined}
       className={cn(
-        "absolute border text-left",
-        shape.kind === "frame" ? "overflow-visible shadow-[0_1px_2px_rgb(38_37_30/6%),0_6px_20px_-10px_rgb(38_37_30/18%)]" : selected ? "overflow-visible" : "overflow-hidden",
+        "absolute text-left",
+        // A group is a transparent container: no border, fill or text of its own.
+        shape.kind !== "group" && "border",
+        shape.kind === "group" ? "overflow-visible" : shape.kind === "frame" ? "overflow-visible shadow-[0_1px_2px_rgb(38_37_30/6%),0_6px_20px_-10px_rgb(38_37_30/18%)]" : selected ? "overflow-visible" : "overflow-hidden",
         selected && "outline outline-2 outline-[#3b82f6]",
         !selected && over && shape.kind !== "frame" && "outline outline-1 outline-[#3b82f6]",
       )}
@@ -145,19 +155,21 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0 }: { shape
         width: shape.w,
         height: shape.h,
         transform: rotation ? `rotate(${rotation}deg)` : undefined,
-        background: shape.fill,
+        background: shape.kind === "group" ? undefined : shape.fill,
         color: shape.color,
         fontSize: shape.fontSize,
         fontWeight: shape.fontWeight,
         textAlign: shape.align,
         opacity: shape.opacity,
-        borderRadius: shape.radius,
-        borderColor: shape.stroke,
+        borderRadius: shape.kind === "ellipse" ? "50%" : shape.kind === "group" ? undefined : shape.radius,
+        borderColor: shape.kind === "group" ? undefined : shape.stroke,
         zIndex: selected ? 2 : 1,
       }}
       onDoubleClick={(event) => {
         event.stopPropagation();
         event.preventDefault();
+        // A locked shape is not edited, and a shape inside a group is not edited from the canvas (the group is the target).
+        if (locked || !board || resolveTarget(board.shapes, shape.id, scopeOf(useSpace.getState().selectedIds, board.shapes)) !== shape.id) return;
         if (picture) fileRef.current?.click();
         else if (textLike) startTextEdit();
       }}
@@ -166,21 +178,27 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0 }: { shape
       onPointerDown={(event) => {
         if (editing) return;
         event.stopPropagation();
+        if (!board) return;
+        // A group is opaque: a hit anywhere inside it is the group, unless the selection is already inside.
+        const target = resolveTarget(board.shapes, shape.id, scopeOf(useSpace.getState().selectedIds, board.shapes));
+        if (isLocked(board.shapes, target)) return;
         if (event.shiftKey && !readOnly) {
-          toggleSelect(shape.id);
+          toggleSelect(target);
           return;
         }
-        select([shape.id]);
-        if (readOnly || !board) return;
+        select([target]);
+        const moving = board.shapes.find((item) => item.id === target);
+        if (readOnly || !moving) return;
         const before = snapshot(board);
-        const start = { x: event.clientX, y: event.clientY, sx: shape.x, sy: shape.y };
+        const start = { x: event.clientX, y: event.clientY, sx: moving.x, sy: moving.y };
         trackGesture(before, (ev) => {
-          const delta = toParent(ev.clientX - start.x, ev.clientY - start.y);
-          patch(shape.id, { x: start.sx + delta.x, y: start.sy + delta.y });
+          // The screen move, in the moved shape's own parent space (it may sit in a rotated parent).
+          const delta = worldDeltaToLocal(board.shapes, target, (ev.clientX - start.x) / scale, (ev.clientY - start.y) / scale);
+          patch(target, { x: start.sx + delta.dx, y: start.sy + delta.dy });
         });
       }}
     >
-      {shape.kind === "frame" ? children.map((child) => <ShapeView key={child.id} zoom={zoom} shape={child} readOnly={readOnly} parentRotation={parentRotation + rotation} />) : null}
+      {container ? children.map((child) => <ShapeView key={child.id} zoom={zoom} shape={child} readOnly={readOnly} parentRotation={parentRotation + rotation} lockedAbove={locked} />) : null}
       {picture ? <div className="pointer-events-none absolute inset-0 bg-cover bg-center" style={{ backgroundImage: `url(${shape.image})` }} aria-hidden /> : null}
       {textLike && editing ? (
         <textarea
@@ -199,9 +217,10 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0 }: { shape
       ) : null}
       {textLike && !editing ? <div className="pointer-events-none whitespace-pre-wrap">{shape.text}</div> : null}
       {shape.kind === "draw" ? <div className="pointer-events-none">Drawing</div> : null}
-      {selected && alone && !readOnly && !editing ? (
+      {selected && alone && !readOnly && !locked && !editing ? (
         <>
-          {corners.map((corner) => (
+          {/* A group's size follows its contents, so it has no resize handles. */}
+          {(shape.kind === "group" ? [] : corners).map((corner) => (
             <span
               key={corner}
               className={cn(

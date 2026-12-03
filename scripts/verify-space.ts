@@ -1,7 +1,8 @@
 import { type Draft, nestParts, selectPrimary, selectUnsaved, selectUnsynced, selectionRoots, useSpace } from "../src/components/space-store";
-import { MAX_ZOOM, MIN_ZOOM } from "../src/components/space/space-utils";
+import { MAX_ZOOM, MIN_ZOOM, normalizeDeg } from "../src/components/space/space-utils";
 import type { Board, Shape } from "../src/lib/domain";
-import { boundsOf, displayLayout, fitCamera, marqueeHits, resolveTarget, scopeOf, toLocal, toWorld, worldBounds, worldDeltaToLocal, worldOf } from "../src/lib/space-geometry";
+import { boundsOf, displayLayout, fitCamera, marqueeHits, resolveTarget, scopeOf, toLocal, toWorld, visibleShapes, worldBounds, worldDeltaToLocal, worldOf } from "../src/lib/space-geometry";
+import { fitAllGroups, fitGroupBounds, isHidden, isLocked } from "../src/lib/space-ops";
 
 // Space checks. Later Phase 4a tasks append blocks below, each marked `// P4.n topic`.
 const check = (label: string, actual: unknown, wanted: unknown) => {
@@ -90,8 +91,59 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   store.getState().load(boardOf(tree));
   store.getState().selectAll();
   check("selectAll returns the top-level ids", store.getState().selectedIds, ["a", "b", "c", "d"]);
-  // selectAll with a hidden shape: enabled in P4.4
-  // selectAll skips a locked shape: enabled in P4.4
+  // selectAll with a hidden shape and a locked shape: both stay out, here and through an ancestor.
+  const flagged = [
+    shape("a"),
+    shape("hid", { hidden: true }),
+    shape("lock", { locked: true }),
+    shape("c"),
+    shape("lg", { kind: "group", locked: true }),
+    shape("lgc", { parentId: "lg" }),
+    shape("fr", { kind: "frame" }),
+    shape("f1", { parentId: "fr" }),
+    shape("f2", { parentId: "fr", locked: true }),
+    shape("f3", { parentId: "fr" }),
+    shape("hf", { kind: "frame", hidden: true }),
+    shape("hfc", { parentId: "hf" }),
+  ];
+  store.getState().load(boardOf(flagged));
+  store.getState().select(["a"]);
+  store.getState().selectAll();
+  check("selectAll skips hidden and locked shapes", store.getState().selectedIds, ["a", "c", "fr"]);
+  // The scope is the common parent of the selection: a child selected means its siblings, mixed parents means the top level.
+  store.getState().select(["f1"]);
+  store.getState().selectAll();
+  check("selectAll with a child selected takes its siblings, not a locked one", store.getState().selectedIds, ["f1", "f3"]);
+  store.getState().select(["f1", "a"]);
+  store.getState().selectAll();
+  check("selectAll with mixed parents takes the top level", store.getState().selectedIds, ["a", "c", "fr"]);
+  store.getState().select(["lgc"]);
+  store.getState().selectAll();
+  check("selectAll inside a locked group finds nothing to select", store.getState().selectedIds, []);
+  store.getState().select([]);
+  store.getState().selectAll();
+  check("selectAll with an empty selection takes the top level", store.getState().selectedIds, ["a", "c", "fr"]);
+
+  // Undo and redo drop selected ids that no longer exist, and never bring them back.
+  store.getState().load(boardOf([shape("a"), shape("b")]));
+  store.getState().select(["a"]);
+  store.getState().addShape(shape("n"));
+  check("addShape selects the new shape", store.getState().selectedIds, ["n"]);
+  store.getState().select(["a", "n"]);
+  store.getState().undo();
+  check("undo drops the id of a shape that is gone", store.getState().selectedIds, ["a"]);
+  store.getState().redo();
+  check("redo does not bring the dropped id back", [ids(), store.getState().selectedIds], [["a", "b", "n"], ["a"]]);
+  store.getState().select(["a", "n"]);
+  store.getState().removeSelected();
+  check("removeSelected leaves nothing selected", store.getState().selectedIds, []);
+  store.getState().undo();
+  check("undo of a delete does not reselect", [ids(), store.getState().selectedIds], [["a", "b", "n"], []]);
+  store.getState().select(["a", "b"]);
+  store.getState().undo();
+  check("undo of the add keeps the ids that still exist", [ids(), store.getState().selectedIds], [["a", "b"], ["a", "b"]]);
+  store.getState().redo();
+  check("redo keeps the selection", store.getState().selectedIds, ["a", "b"]);
 }
 
 // P4.2 save
@@ -442,6 +494,138 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
     near("fitCamera is limited by the tighter side", [tall.z, tall.x, tall.y], [0.5, 250, -50]);
     const empty = fitCamera({ x: 0, y: 0, w: 0, h: 0 }, { w: 870, h: 600 }, 24);
     near("fitCamera of an empty rectangle is zoom 1 on its center", [empty.z, empty.x, empty.y], [1, 435, 300]);
+  }
+}
+
+// P4.3 carried: rotations that are not round
+{
+  const near = (label: string, actual: number[], wanted: number[]) => {
+    if (actual.length !== wanted.length || actual.some((value, index) => !(Math.abs(value - wanted[index]) <= 1e-6))) {
+      console.error(`${label}: expected ${JSON.stringify(wanted)}, got ${JSON.stringify(actual)}`);
+      process.exit(1);
+    }
+  };
+  check("normalizeDeg never returns 360", [normalizeDeg(359.96), normalizeDeg(-0.04), normalizeDeg(360), normalizeDeg(720.04)], [0, 0, 0, 0]);
+  check("normalizeDeg wraps and rounds to a tenth", [normalizeDeg(390), normalizeDeg(-90), normalizeDeg(17.34), normalizeDeg(Number.NaN)], [30, 270, 17.3, 0]);
+
+  // A 100x100 frame rotated 12.7 holds a 20x20 child at (10,10) rotated 17.3. The child's center sits (-30,-30) from the frame's center (50,50).
+  const frame = shape("f", { kind: "frame", w: 100, h: 100, rotation: 12.7 });
+  const child = shape("c", { x: 10, y: 10, w: 20, h: 20, rotation: 17.3, parentId: "f" });
+  const turn = (12.7 * Math.PI) / 180;
+  const at = toWorld([frame, child], "c");
+  near(
+    "a 17.3 degree child in a 12.7 degree frame",
+    [at.cx, at.cy, at.rot],
+    [50 + -30 * Math.cos(turn) + 30 * Math.sin(turn), 50 + -30 * Math.sin(turn) + -30 * Math.cos(turn), 30],
+  );
+  const back = toLocal(toWorld([frame, child], "f"), at, { w: 20, h: 20 });
+  near("toLocal gives the 17.3 degree child its numbers back", [back.x, back.y, back.rotation], [10, 10, 17.3]);
+
+  // 300 plus 90 is 390, which is a 30 degree turn.
+  const deep = toWorld([shape("p", { kind: "frame", w: 100, h: 100, rotation: 300 }), shape("k", { w: 20, h: 20, parentId: "p", rotation: 90 })], "k");
+  near("a 90 degree child in a 300 degree parent wraps past 360", [deep.rot], [30]);
+}
+
+// P4.4 model
+{
+  const near = (label: string, actual: number[], wanted: number[]) => {
+    if (actual.length !== wanted.length || actual.some((value, index) => !(Math.abs(value - wanted[index]) <= 1e-6))) {
+      console.error(`${label}: expected ${JSON.stringify(wanted)}, got ${JSON.stringify(actual)}`);
+      process.exit(1);
+    }
+  };
+  const box = (set: Shape[], id: string) => {
+    const found = set.find((item) => item.id === id);
+    return found ? [found.x, found.y, found.w, found.h] : [];
+  };
+  const worlds = (set: Shape[], wanted: string[]) => wanted.flatMap((id) => {
+    const entry = toWorld(set, id);
+    return [entry.cx, entry.cy, entry.w, entry.h, entry.rot];
+  });
+
+  // fitGroupBounds: children c1 (10,20,40,20) and c2 (100,60,50,30) span x 10..150 and y 20..90, so the group
+  // becomes (110,70) 140x70 and the children shift by (-10,-20). Nothing moves in the world.
+  {
+    const set = [shape("g", { kind: "group", x: 100, y: 50, w: 200, h: 100 }), shape("c1", { x: 10, y: 20, w: 40, h: 20, parentId: "g" }), shape("c2", { x: 100, y: 60, w: 50, h: 30, parentId: "g" })];
+    const fit = fitGroupBounds(set, "g");
+    near("fitGroupBounds hugs the children", box(fit, "g"), [110, 70, 140, 70]);
+    near("fitGroupBounds shifts the children", [...box(fit, "c1"), ...box(fit, "c2")], [0, 0, 40, 20, 90, 40, 50, 30]);
+    near("fitGroupBounds keeps every world position", worlds(fit, ["c1", "c2"]), worlds(set, ["c1", "c2"]));
+    check("fitGroupBounds does not touch the input", box(set, "g"), [100, 50, 200, 100]);
+    check("fitGroupBounds on a fitted group returns the same array", fitGroupBounds(fit, "g") === fit, true);
+    check("fitGroupBounds on a rect or an unknown id returns the same array", [fitGroupBounds(set, "c1") === set, fitGroupBounds(set, "nope") === set], [true, true]);
+    check("fitGroupBounds on an empty group returns the same array", fitGroupBounds([shape("e", { kind: "group" })], "e").length, 1);
+  }
+  // A rotated group (90, box (100,50) 200x100, center (200,100)) with one child at (10,20) 40x20. The child's center
+  // is (-70,-20) from the group's center; turned 90 degrees it is (20,-70), so the world center is (220,30).
+  // After the fit the group is 40x20 centered there: x 200, y 20.
+  {
+    const set = [shape("g", { kind: "group", x: 100, y: 50, w: 200, h: 100, rotation: 90 }), shape("c", { x: 10, y: 20, w: 40, h: 20, parentId: "g" })];
+    const fit = fitGroupBounds(set, "g");
+    near("fitGroupBounds keeps the world position of a rotated group", box(fit, "g"), [200, 20, 40, 20]);
+    near("fitGroupBounds moves the child to the group's corner", box(fit, "c"), [0, 0, 40, 20]);
+    near("fitGroupBounds leaves a rotated group's child where it was in the world", worlds(fit, ["c"]), worlds(set, ["c"]));
+    check("fitGroupBounds keeps the group's rotation", fit.find((item) => item.id === "g")?.rotation, 90);
+  }
+  // A rotated child: 100x40 at (50,50), turned 90 about its center (100,70), covers x 80..120 and y 20..120.
+  {
+    const set = [shape("g", { kind: "group", x: 0, y: 0, w: 300, h: 300 }), shape("c", { x: 50, y: 50, w: 100, h: 40, rotation: 90, parentId: "g" })];
+    const fit = fitGroupBounds(set, "g");
+    near("fitGroupBounds uses the rotated child's box", box(fit, "g"), [80, 20, 40, 100]);
+    near("fitGroupBounds places a rotated child", box(fit, "c"), [-30, 30, 100, 40]);
+    near("fitGroupBounds keeps a rotated child in place", worlds(fit, ["c"]), worlds(set, ["c"]));
+  }
+  // Nested groups fit from the inside out, and a board without groups comes back as the same array.
+  {
+    const set = [
+      shape("og", { kind: "group", x: 0, y: 0, w: 500, h: 500 }),
+      shape("ig", { kind: "group", x: 100, y: 100, w: 300, h: 300, parentId: "og" }),
+      shape("leaf", { x: 20, y: 30, w: 50, h: 40, parentId: "ig" }),
+    ];
+    const fit = fitAllGroups(set);
+    // The inner group is fitted first, to (120,130) 50x40. The outer group then hugs it and the inner group moves to its corner.
+    near("fitAllGroups fits the outer group around the inner one", box(fit, "og"), [120, 130, 50, 40]);
+    near("fitAllGroups leaves the inner group at the outer group's corner", box(fit, "ig"), [0, 0, 50, 40]);
+    near("fitAllGroups leaves the leaf at the inner group's corner", box(fit, "leaf"), [0, 0, 50, 40]);
+    near("fitAllGroups keeps the leaf's world box", worlds(fit, ["leaf"]), worlds(set, ["leaf"]));
+    check("fitAllGroups is stable", fitAllGroups(fit) === fit, true);
+    const plain = [shape("a"), shape("b")];
+    check("fitAllGroups without groups returns the same array", fitAllGroups(plain) === plain, true);
+  }
+
+  // isLocked and isHidden inherit from ancestors, and one does not imply the other.
+  {
+    const set = [
+      shape("lg", { kind: "group", locked: true }),
+      shape("lc", { parentId: "lg" }),
+      shape("lgc", { kind: "group", parentId: "lg" }),
+      shape("lgcc", { parentId: "lgc" }),
+      shape("hf", { kind: "frame", hidden: true }),
+      shape("hc", { parentId: "hf" }),
+      shape("free"),
+    ];
+    check("isLocked on the locked shape", isLocked(set, "lg"), true);
+    check("isLocked inherits from a parent and a grandparent", [isLocked(set, "lc"), isLocked(set, "lgcc")], [true, true]);
+    check("isLocked is false for a free shape, a hidden one and an unknown id", [isLocked(set, "free"), isLocked(set, "hc"), isLocked(set, "nope")], [false, false, false]);
+    check("isHidden inherits from a parent", [isHidden(set, "hf"), isHidden(set, "hc")], [true, true]);
+    check("isHidden is false for a free shape, a locked one and an unknown id", [isHidden(set, "free"), isHidden(set, "lc"), isHidden(set, "nope")], [false, false, false]);
+    check("visibleShapes drops hidden shapes and their descendants, in order", visibleShapes(set).map((item) => item.id), ["lg", "lc", "lgc", "lgcc", "free"]);
+    check("visibleShapes with nothing hidden is every shape", visibleShapes([shape("a"), shape("b")]).length, 2);
+  }
+
+  // The store keeps a group's box in step with its children after an edit.
+  {
+    const store = useSpace;
+    store.getState().load(boardOf([shape("g", { kind: "group", x: 0, y: 0, w: 100, h: 60 }), shape("c", { x: 0, y: 0, w: 100, h: 60, parentId: "g" })]));
+    store.getState().commit((draft) => ({ ...draft, shapes: draft.shapes.map((item) => (item.id === "c" ? { ...item, w: 160 } : item)) }));
+    const group = store.getState().board?.shapes.find((item) => item.id === "g");
+    check("a child edit refits the group in the same step", [group?.w, store.getState().past.length], [160, 1]);
+    store.getState().undo();
+    check("undo puts the group back with the child", [store.getState().board?.shapes.find((item) => item.id === "g")?.w, store.getState().board?.shapes.find((item) => item.id === "c")?.w], [100, 100]);
+    store.getState().load(boardOf([shape("a", { locked: true }), shape("b")]));
+    store.getState().select(["a", "b"]);
+    store.getState().removeSelected();
+    check("removeSelected leaves a locked shape alone", ids(), ["a"]);
   }
 }
 

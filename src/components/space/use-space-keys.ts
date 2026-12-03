@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { selectionRoots, useSpace } from "@/components/space-store";
+import { lockedIds } from "@/lib/space-ops";
 
 const arrows = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
 
@@ -58,7 +59,10 @@ export function useSpaceKeys({ phone, onSave }: { phone: boolean; onSave: () => 
       if (selectedIds.length && !mod && arrows.includes(event.key)) {
         event.preventDefault();
         const step = event.shiftKey ? 10 : 1;
-        const roots = new Set(selectionRoots(board.shapes, selectedIds));
+        // A locked shape does not nudge.
+        const locked = lockedIds(board.shapes);
+        const roots = new Set(selectionRoots(board.shapes, selectedIds).filter((id) => !locked.has(id)));
+        if (!roots.size) return;
         commit((draft) => ({
           ...draft,
           shapes: draft.shapes.map((shape) => {

@@ -9,6 +9,7 @@ import type { BoardSync } from "@/components/space/use-board-sync";
 import { Button } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import type { Shape } from "@/lib/domain";
+import { lockSource } from "@/lib/space-ops";
 
 const inspectorField =
   "h-8 w-full min-w-0 rounded-md border border-transparent bg-soft px-2 text-13 text-ink hover:border-line focus:border-ink/30 focus-visible:outline-none";
@@ -21,9 +22,11 @@ export function SpaceInspector({ hidden, onRevise, sync }: { hidden: boolean; on
   const commit = useSpace((state) => state.commit);
   const closeEdit = useSpace((state) => state.closeEdit);
   const selected = board.shapes.find((shape) => shape.id === primary) ?? null;
+  /** The shape whose lock applies here: the selection itself, or the nearest locked parent. */
+  const lockedBy = selected ? lockSource(board.shapes, selected.id) : null;
   /** One undo step per control: a drag or a run of typing coalesces until the field loses focus. */
   const edit = (partial: Partial<Shape>, key: string) => {
-    if (selected) commit((draft) => withShape(draft, selected.id, partial), { key: `${key}:${selected.id}` });
+    if (selected && !lockedBy) commit((draft) => withShape(draft, selected.id, partial), { key: `${key}:${selected.id}` });
   };
   const frameText = selected?.kind === "frame" ? board.shapes.find((item) => item.parentId === selected.id && item.kind === "text") ?? null : null;
 
@@ -42,14 +45,25 @@ export function SpaceInspector({ hidden, onRevise, sync }: { hidden: boolean; on
             <span className="min-w-0 truncate">{layerName(selected)}</span>
             <span className="shrink-0 text-12 font-normal text-muted">{kindName(selected)}</span>
           </p>
+          {lockedBy ? (
+            <div className="flex items-center gap-2 px-4 pt-2">
+              <p className="min-w-0 flex-1 text-12">{lockedBy.id === selected.id ? "Locked. Unlock to edit." : `Locked with its ${kindName(lockedBy).toLowerCase()}. Unlock to edit.`}</p>
+              <Button className="max-sm:h-11" size="sm" variant="secondary" onClick={() => commit((draft) => withShape(draft, lockedBy.id, { locked: false }))}>
+                Unlock
+              </Button>
+            </div>
+          ) : null}
+          {/* A locked selection is read only: every field below is switched off together. */}
+          <fieldset className="m-0 contents min-w-0 border-0 p-0" disabled={Boolean(lockedBy)}>
           <InspectorGroup title="Layout">
             <div className="grid grid-cols-2 gap-2">
               <NumberField label="X" name="X position" value={selected.x} onValue={(x) => edit({ x }, "x")} />
               <NumberField label="Y" name="Y position" value={selected.y} onValue={(y) => edit({ y }, "y")} />
-              <NumberField label="W" name="Width" value={selected.w} onValue={(w) => edit({ w: Math.max(MIN_W, w) }, "w")} />
-              <NumberField label="H" name="Height" value={selected.h} onValue={(h) => edit({ h: Math.max(MIN_H, h) }, "h")} />
+              <NumberField label="W" name="Width" value={selected.w} readOnly={selected.kind === "group"} onValue={(w) => edit({ w: Math.max(MIN_W, w) }, "w")} />
+              <NumberField label="H" name="Height" value={selected.h} readOnly={selected.kind === "group"} onValue={(h) => edit({ h: Math.max(MIN_H, h) }, "h")} />
               <NumberField label={<ArrowClockwise size={12} />} name="Rotation in degrees" value={rotationOf(selected)} step={15} onValue={(deg) => edit({ rotation: normalizeDeg(deg) }, "rotation")} />
             </div>
+            {selected.kind === "group" ? <p className="mt-2 text-12">Group size follows its contents.</p> : null}
           </InspectorGroup>
           {selected.kind === "text" || selected.kind === "comment" || frameText ? (
             <InspectorGroup title="Text">
@@ -104,7 +118,7 @@ export function SpaceInspector({ hidden, onRevise, sync }: { hidden: boolean; on
               </label>
             </InspectorGroup>
           ) : null}
-          {selected.kind === "frame" || (selected.kind === "rect" && !selected.image) ? (
+          {selected.kind === "frame" || ((selected.kind === "rect" || selected.kind === "ellipse") && !selected.image) ? (
             <InspectorGroup title="Fill">
               <ColorField label="Fill" value={selected.fill.startsWith("#") ? selected.fill : "#ffffff"} onChange={(value) => edit({ fill: value }, "fill")} onDone={closeEdit} />
             </InspectorGroup>
@@ -119,11 +133,12 @@ export function SpaceInspector({ hidden, onRevise, sync }: { hidden: boolean; on
           </InspectorGroup>
           {selected.kind === "text" || selected.kind === "frame" ? (
             <div className="p-4">
-              <button className="h-11 w-full rounded-lg border border-line bg-panel text-13 text-ink hover:bg-soft sm:h-8" type="button" onClick={onRevise}>
+              <button className="h-11 w-full rounded-lg border border-line bg-panel text-13 text-ink hover:bg-soft disabled:pointer-events-none disabled:opacity-50 sm:h-8" type="button" onClick={onRevise}>
                 Revise this section
               </button>
             </div>
           ) : null}
+          </fieldset>
         </div>
       ) : (
         <div className="px-4 pt-2 text-13 text-muted">
@@ -170,7 +185,7 @@ function InspectorFooter({ sync }: { sync: BoardSync }) {
  * Numeric field that edits on every valid keystroke. The caller commits with a key, so a run of typing is one undo step
  * that closes on blur. The draft string lets people type "-" or clear the field without the value snapping back.
  */
-function NumberField({ label, name, value, step = 1, onValue }: { label: React.ReactNode; name: string; value: number; step?: number; onValue: (value: number) => void }) {
+function NumberField({ label, name, value, step = 1, readOnly = false, onValue }: { label: React.ReactNode; name: string; value: number; step?: number; readOnly?: boolean; onValue: (value: number) => void }) {
   const closeEdit = useSpace((state) => state.closeEdit);
   const [draft, setDraft] = useState<string | null>(null);
   return (
@@ -184,6 +199,7 @@ function NumberField({ label, name, value, step = 1, onValue }: { label: React.R
         inputMode="decimal"
         step={step}
         aria-label={name}
+        readOnly={readOnly}
         value={draft ?? String(Math.round(value))}
         onChange={(event) => {
           setDraft(event.target.value);

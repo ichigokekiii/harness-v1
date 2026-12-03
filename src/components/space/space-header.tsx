@@ -6,9 +6,14 @@ import type { BoardSync } from "@/components/space/use-board-sync";
 import { frameCopy } from "@/components/space/space-utils";
 import { Badge } from "@/components/ui";
 import { cn } from "@/lib/cn";
+import type { Shape } from "@/lib/domain";
+import { visibleShapes } from "@/lib/space-geometry";
 
 /** Exports carry a sample label: Space does not read the teacher's file yet (FR-19, gap F8). */
 const SAMPLE_NOTE = "Sample deck from Space. No source file was read. Check every slide before class.";
+
+/** The slides of both exports: the top-level frames that are shown, in order. A hidden frame, and a frame inside another shape, is left out. */
+const deckFrames = (shapes: Shape[]) => visibleShapes(shapes).filter((shape) => shape.kind === "frame" && !shape.parentId);
 
 export function SpaceHeader({ sync }: { sync: BoardSync }) {
   const board = useSpace((state) => state.board)!;
@@ -20,8 +25,7 @@ export function SpaceHeader({ sync }: { sync: BoardSync }) {
   async function exportPptx() {
     const { default: PptxGenJS } = await import("pptxgenjs");
     const pptx = new PptxGenJS();
-    const frames = board.shapes.filter((shape) => shape.kind === "frame" && !shape.parentId);
-    for (const shape of frames) {
+    for (const shape of deckFrames(board.shapes)) {
       const slide = pptx.addSlide();
       slide.background = { color: "F7F7F5" };
       slide.addText(frameCopy(board.shapes, shape), { x: 0.5, y: 1.4, w: 9, h: 2, fontSize: 28, color: "002D62", fontFace: "Arial" });
@@ -89,13 +93,11 @@ export function PrintDeck() {
   return (
     <div className="print-root">
       <p className="mb-4 px-8 pt-8 text-sm text-[#6b6a63]">{SAMPLE_NOTE}</p>
-      {shapes
-        .filter((shape) => shape.kind === "frame")
-        .map((shape) => (
-          <article key={shape.id} className="mb-6 p-8">
-            <h1 className="text-3xl text-[#002d62]">{frameCopy(shapes, shape)}</h1>
-          </article>
-        ))}
+      {deckFrames(shapes).map((shape) => (
+        <article key={shape.id} className="mb-6 p-8">
+          <h1 className="text-3xl text-[#002d62]">{frameCopy(shapes, shape)}</h1>
+        </article>
+      ))}
     </div>
   );
 }

@@ -3,6 +3,8 @@
 import { create } from "zustand";
 import { normalizeDeg, rotationOf } from "@/components/space/space-utils";
 import type { Board, BoardContent, Shape, Tool } from "@/lib/domain";
+import { scopeOf, selectableChildren } from "@/lib/space-geometry";
+import { fitAllGroups, lockedIds } from "@/lib/space-ops";
 
 /** What history, save and discard work on: the board without its identity. */
 export type Draft = BoardContent;
@@ -182,14 +184,12 @@ export const useSpace = create<SpaceState>((set, get) => ({
       if (!state.board?.shapes.some((shape) => shape.id === id)) return state;
       return { openKey: null, selectedIds: state.selectedIds.includes(id) ? state.selectedIds.filter((item) => item !== id) : [...state.selectedIds, id] };
     }),
-  // The children of the selection's common parent (the top level when nothing is selected or the parents differ).
+  // The children of the selection's common parent (the top level when nothing is selected or the parents differ), without hidden or locked ones.
   selectAll: () =>
     set((state) => {
       if (!state.board) return state;
       const { shapes } = state.board;
-      const parents = new Set(state.selectedIds.map((id) => shapes.find((shape) => shape.id === id)?.parentId));
-      const scope = parents.size === 1 ? [...parents][0] : undefined;
-      return { openKey: null, selectedIds: shapes.filter((shape) => shape.parentId === scope).map((shape) => shape.id) };
+      return { openKey: null, selectedIds: selectableChildren(shapes, scopeOf(state.selectedIds, shapes)) };
     }),
   patch: (id, partial) =>
     set((state) => ({
@@ -201,7 +201,10 @@ export const useSpace = create<SpaceState>((set, get) => ({
     set((state) => {
       if (!state.board) return state;
       const current = contentOf(state.board);
-      const next = mutator(current);
+      // A group's box follows its children, so a child edit and the group's new box are one step.
+      const edited = mutator(current);
+      const fitted = fitAllGroups(edited.shapes);
+      const next = fitted === edited.shapes ? edited : { ...edited, shapes: fitted };
       const base = opts?.before ?? current;
       if (sameParts(next, base)) return state;
       const coalesce = opts?.key !== undefined && opts.before === undefined && opts.key === state.openKey;
@@ -234,7 +237,11 @@ export const useSpace = create<SpaceState>((set, get) => ({
   removeSelected: () => {
     const { board, selectedIds, commit } = get();
     if (!board || !selectedIds.length) return;
-    commit((draft) => ({ ...draft, shapes: dropIds(draft.shapes, selectionRoots(draft.shapes, selectedIds)) }));
+    // A locked shape is not deleted from the canvas. Unlock it first.
+    commit((draft) => {
+      const locked = lockedIds(draft.shapes);
+      return { ...draft, shapes: dropIds(draft.shapes, selectionRoots(draft.shapes, selectedIds).filter((id) => !locked.has(id))) };
+    });
   },
   reorder: (id, direction) =>
     get().commit((draft) => {

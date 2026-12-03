@@ -105,10 +105,33 @@ const healthSchema = z.object({
   index: z.enum(["up", "down"]).optional(),
 });
 
+const MAX_SHAPES = 2000;
+const MAX_POINTS = 5000;
+const finite = z.number().finite();
+
+/** What a shape must have to be stored. Other fields (text, fill, image) pass through as the editor wrote them. */
+const shapeCheck = z
+  .object({
+    id: z.string().min(1),
+    kind: z.enum(["frame", "rect", "ellipse", "text", "draw", "comment", "group"]),
+    x: finite,
+    y: finite,
+    w: finite,
+    h: finite,
+    rotation: finite.optional(),
+    locked: z.boolean().optional(),
+    hidden: z.boolean().optional(),
+    points: z.array(z.object({ x: finite, y: finite })).max(MAX_POINTS).optional(),
+  })
+  .passthrough();
+
+/** Checked in full, kept as sent: the stored shape is the editor's own object, not a stripped copy. */
+const shapeSchema = z.custom<Shape>((value) => shapeCheck.safeParse(value).success, "Not a valid shape.");
+
 const boardSchema = z.object({
   title: z.string().optional(),
   mode: z.enum(["freeform", "slides"]).optional(),
-  shapes: z.array(z.custom<Shape>()).optional(),
+  shapes: z.array(shapeSchema).max(MAX_SHAPES).optional(),
   log: z.array(z.custom<{ id: string }>()).optional(),
   /** Space "Save": the new content also becomes the board's saved version. */
   checkpoint: z.boolean().optional(),
@@ -1171,7 +1194,7 @@ export async function handle(method: string, parts: string[], request: Request) 
         if (!body.data.checkpoint && !board.saved) board.saved = contentOf(board);
         if (body.data.title) board.title = body.data.title;
         if (body.data.mode) board.mode = body.data.mode;
-        if (body.data.shapes) board.shapes = body.data.shapes as Shape[];
+        if (body.data.shapes) board.shapes = body.data.shapes;
         if (body.data.log) board.log = body.data.log as Board["log"];
         if (body.data.checkpoint) board.saved = contentOf(board);
         board.updatedAt = new Date().toISOString();

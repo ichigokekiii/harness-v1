@@ -40,7 +40,7 @@ const cards: Partial<Shape>[] = [
   { kind: "text", parentId: "seed-4", x: 12, y: 12, w: 100, h: 30, text: "Inner note", fill: "transparent" },
 ];
 
-test.describe("space selection", () => {
+test.describe("Selection", () => {
   async function open(page: Page) {
     await login(page, "faculty");
     const boardId = await seedBoard(page, cards);
@@ -136,6 +136,166 @@ test.describe("space selection", () => {
   });
 });
 test.describe("space keys", () => {});
+
+test.describe("Shape model", () => {
+  const model: Partial<Shape>[] = [
+    { kind: "ellipse", x: 40, y: 40, w: 160, h: 100, fill: "#fdcc01" },
+    { kind: "group", x: 300, y: 40, w: 200, h: 120 },
+    { kind: "text", parentId: "seed-2", x: 0, y: 0, w: 100, h: 60, text: "Child A", fill: "transparent" },
+    { kind: "text", parentId: "seed-2", x: 100, y: 60, w: 100, h: 60, text: "Child B", fill: "transparent" },
+    { kind: "text", x: 40, y: 240, w: 160, h: 80, text: "Locked card", fill: "#eeeeee", locked: true },
+    { x: 300, y: 240, w: 160, h: 80, text: "Hidden card", hidden: true },
+    { x: 560, y: 240, w: 160, h: 80, text: "Free card" },
+  ];
+
+  async function open(page: Page, shapes: Partial<Shape>[] = model) {
+    await login(page, "faculty");
+    const boardId = await seedBoard(page, shapes);
+    await page.goto(`/space/${boardId}`);
+    await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
+    return { boardId, canvas: page.getByRole("region", { name: "Canvas" }), inspector: page.getByRole("complementary", { name: "Inspector" }) };
+  }
+
+  test("an ellipse renders round", async ({ page }) => {
+    const { canvas, inspector } = await open(page);
+    const radius = await canvas.locator('[data-shape-id="seed-1"]').evaluate((node) => getComputedStyle(node).borderRadius);
+    expect(radius).toContain("50%");
+    // The first shape is selected on load, and an ellipse has a fill like a rectangle.
+    await expect(inspector.getByText("Ellipse", { exact: true }).first()).toBeVisible();
+    await expect(inspector.getByLabel("Fill")).toBeVisible();
+  });
+
+  test("a group renders its children and a click selects the group", async ({ page }) => {
+    const { canvas, inspector } = await open(page);
+    await expect(canvas.locator('[data-shape-id="seed-3"]')).toBeVisible();
+    await expect(canvas.locator('[data-shape-id="seed-4"]')).toBeVisible();
+    await canvas.locator('[data-shape-id="seed-3"]').click();
+    await expect(canvas.locator('[data-shape-id="seed-2"]')).toHaveAttribute("data-selected", "true");
+    await expect(canvas.locator('[data-shape-id="seed-3"]')).not.toHaveAttribute("data-selected", "true");
+    await expect(canvas.locator('[data-selected="true"]')).toHaveCount(1);
+    await expect(inspector.getByText("Group", { exact: true }).first()).toBeVisible();
+    await expect(inspector.getByText("Group size follows its contents.", { exact: true })).toBeVisible();
+    await expect(inspector.getByLabel("X position")).toHaveValue("300");
+    await expect(inspector.getByLabel("Y position")).toHaveValue("40");
+    await expect(inspector.getByLabel("Rotation in degrees")).toBeEnabled();
+    await expect(inspector.getByLabel("Width")).toHaveAttribute("readonly", "");
+    await expect(inspector.getByLabel("Height")).toHaveAttribute("readonly", "");
+    await expect(inspector.getByLabel("Width")).toHaveValue("200");
+    await expect(inspector.getByRole("button", { name: "Unlock" })).toHaveCount(0);
+
+    // The Layers panel nests the children, and a row can still select one.
+    await page.getByRole("tab", { name: "Layers" }).click();
+    const group = page.getByRole("listitem").filter({ has: page.getByRole("button", { name: "Layer Group", exact: true }) });
+    await expect(group.getByRole("button", { name: "Layer Child A" })).toBeVisible();
+    await expect(group.getByRole("button", { name: "Layer Child B" })).toBeVisible();
+    await group.getByRole("button", { name: "Layer Child B" }).click();
+    await expect(canvas.locator('[data-shape-id="seed-4"]')).toHaveAttribute("data-selected", "true");
+    await expect(inspector.getByLabel("X position")).toHaveValue("100");
+    await expect(inspector.getByText("Group size follows its contents.")).toHaveCount(0);
+  });
+
+  test("a locked shape ignores a click", async ({ page }) => {
+    const { canvas, inspector } = await open(page);
+    await canvas.locator('[data-shape-id="seed-7"]').click();
+    await expect(canvas.locator('[data-shape-id="seed-7"]')).toHaveAttribute("data-selected", "true");
+    await canvas.locator('[data-shape-id="seed-5"]').click();
+    await expect(canvas.locator('[data-shape-id="seed-7"]')).toHaveAttribute("data-selected", "true");
+    await expect(canvas.locator('[data-shape-id="seed-5"]')).not.toHaveAttribute("data-selected", "true");
+    await expect(canvas.locator('[data-selected="true"]')).toHaveCount(1);
+    await canvas.locator('[data-shape-id="seed-5"]').click({ modifiers: ["Shift"] });
+    await expect(canvas.locator('[data-selected="true"]')).toHaveCount(1);
+
+    // A drag on it moves nothing.
+    const before = await shapeBoxById(page, "seed-5");
+    await dragBy(page, { x: before.x + before.width / 2, y: before.y + before.height / 2 }, { x: before.x + before.width / 2 + 80, y: before.y + before.height / 2 + 40 });
+    expect(await shapeBoxById(page, "seed-5")).toEqual(before);
+    await expect(canvas.locator('[data-shape-id="seed-7"]')).toHaveAttribute("data-selected", "true");
+
+    // Layers still reaches it. Its fields are off, the keys leave it alone, and Unlock frees it.
+    await page.getByRole("tab", { name: "Layers" }).click();
+    await page.getByRole("button", { name: "Layer Locked card" }).click();
+    await expect(canvas.locator('[data-shape-id="seed-5"]')).toHaveAttribute("data-selected", "true");
+    for (const label of ["X position", "Y position", "Width", "Height", "Rotation in degrees", "Text"]) await expect(inspector.getByLabel(label)).toBeDisabled();
+    await page.keyboard.press("Delete");
+    await page.keyboard.press("ArrowRight");
+    await expect(canvas.locator('[data-shape-id="seed-5"]')).toHaveCount(1);
+    await expect(inspector.getByLabel("X position")).toHaveValue("40");
+
+    await inspector.getByRole("button", { name: "Unlock" }).click();
+    await expect(inspector.getByRole("button", { name: "Unlock" })).toHaveCount(0);
+    await expect(inspector.getByLabel("X position")).toBeEnabled();
+    await canvas.locator('[data-shape-id="seed-7"]').click();
+    await canvas.locator('[data-shape-id="seed-5"]').click();
+    await expect(canvas.locator('[data-shape-id="seed-5"]')).toHaveAttribute("data-selected", "true");
+  });
+
+  test("a locked group ignores a click on its children", async ({ page }) => {
+    const { canvas } = await open(page, [
+      { kind: "group", x: 40, y: 40, w: 200, h: 120, locked: true },
+      { kind: "text", parentId: "seed-1", x: 0, y: 0, w: 200, h: 120, text: "Inside", fill: "transparent" },
+      { x: 400, y: 40, w: 160, h: 80, text: "Free card" },
+    ]);
+    await canvas.locator('[data-shape-id="seed-3"]').click();
+    await canvas.locator('[data-shape-id="seed-2"]').click();
+    await expect(canvas.locator('[data-shape-id="seed-3"]')).toHaveAttribute("data-selected", "true");
+    await expect(canvas.locator('[data-selected="true"]')).toHaveCount(1);
+  });
+
+  test("a hidden shape is not drawn and not exported", async ({ page }) => {
+    const { canvas } = await open(page);
+    await expect(canvas.locator('[data-shape-id="seed-7"]')).toBeVisible();
+    await expect(canvas.locator('[data-shape-id="seed-6"]')).toHaveCount(0);
+    await expect(canvas.getByText("Hidden card")).toHaveCount(0);
+
+    const slides = await seedBoard(
+      page,
+      [
+        { kind: "frame", x: 40, y: 40, w: 300, h: 200, text: "Visible slide" },
+        { kind: "frame", x: 400, y: 40, w: 300, h: 200, text: "Hidden slide", hidden: true },
+        { kind: "frame", parentId: "seed-1", x: 20, y: 120, w: 100, h: 60, text: "Nested slide" },
+      ],
+      { title: "Print board" },
+    );
+    await page.goto(`/space/${slides}`);
+    await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
+    await expect(canvas.locator('[data-shape-id="seed-1"]')).toBeVisible();
+    await expect(canvas.locator('[data-shape-id="seed-2"], [data-shape-id="seed-2-text"]')).toHaveCount(0);
+    await expect(canvas.getByLabel("Hidden slide")).toHaveCount(0);
+    await expect(canvas.getByText("Hidden slide")).toHaveCount(0);
+    // The print deck holds the top-level frames that are shown: no hidden one, no nested one.
+    const deck = page.locator(".print-root article");
+    await expect(deck).toHaveCount(1);
+    await expect(deck.first()).toContainText("Visible slide");
+    await expect(page.locator(".print-root")).not.toContainText("Hidden slide");
+    await expect(page.locator(".print-root")).not.toContainText("Nested slide");
+  });
+
+  test("the server refuses an unknown shape kind and accepts ellipse and group", async ({ page }) => {
+    await login(page, "faculty");
+    const boardId = await seedBoard(page, [{ x: 10, y: 10 }]);
+    const put = (shapes: unknown) => page.request.put(`/api/harness/boards/${boardId}`, { data: { shapes } });
+    const base = { id: "s", kind: "rect", x: 0, y: 0, w: 10, h: 10, text: "", fill: "#fff", color: "#000", fontSize: 16, fontWeight: 400, align: "left", opacity: 1, radius: 0, stroke: "#000", slide: false };
+    expect((await put([{ ...base, kind: "blob" }])).status()).toBe(400);
+    expect((await put([{ ...base, x: "far" }])).status()).toBe(400);
+    expect((await put([{ ...base, id: undefined }])).status()).toBe(400);
+    expect((await put([{ ...base, locked: "yes" }])).status()).toBe(400);
+    expect((await put("not a list")).status()).toBe(400);
+    expect((await put(Array.from({ length: 2001 }, (_, index) => ({ ...base, id: `s${index}` })))).status()).toBe(400);
+    expect((await put([{ ...base, kind: "draw", points: Array.from({ length: 5001 }, () => ({ x: 0, y: 0 })) }])).status()).toBe(400);
+    // A refused write leaves the board as it was.
+    expect(((await (await page.request.get(`/api/harness/boards/${boardId}`)).json()) as { board: { shapes: unknown[] } }).board.shapes).toHaveLength(1);
+
+    const ok = await put([
+      { ...base, id: "e", kind: "ellipse", locked: true, hidden: false, rotation: 12.5, extra: "kept" },
+      { ...base, id: "g", kind: "group" },
+      { ...base, id: "d", kind: "draw", points: Array.from({ length: 5000 }, () => ({ x: 1, y: 2 })) },
+    ]);
+    expect(ok.status()).toBe(200);
+    const read = (await (await page.request.get(`/api/harness/boards/${boardId}`)).json()) as { board: { shapes: { id: string; kind: string; extra?: string }[] } };
+    expect(read.board.shapes.map((shape) => shape.kind)).toEqual(["ellipse", "group", "draw"]);
+    expect(read.board.shapes[0].extra).toBe("kept");
+  });
+});
 
 type BoardRead = { board: { title: string; mode: string; shapes: Shape[]; log: unknown[]; saved?: { title: string; mode: string; shapes: Shape[]; log: unknown[] } } };
 type PutBody = { checkpoint?: boolean; title?: string; mode?: string; shapes: Shape[] };

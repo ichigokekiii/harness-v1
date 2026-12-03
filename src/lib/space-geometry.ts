@@ -7,14 +7,6 @@ import type { Board, Shape } from "@/lib/domain";
 export type World = { cx: number; cy: number; w: number; h: number; rot: number };
 export type Rect = { x: number; y: number; w: number; h: number };
 
-/**
- * `locked` and `hidden` are read as raw optional fields, and `group` as a plain string,
- * so this module needs no change when the Shape type grows them.
- */
-type Flags = { locked?: boolean; hidden?: boolean };
-const flagsOf = (shape: Shape): Shape & Flags => shape;
-const kindOf = (shape: Shape): string => shape.kind;
-
 function indexOf(shapes: Shape[]) {
   const byId = new Map<string, Shape>();
   for (const shape of shapes) byId.set(shape.id, shape);
@@ -97,9 +89,36 @@ export function boundsOf(ids: string[], world: Map<string, World>): Rect | null 
   return minX === Infinity ? null : { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
 }
 
+type Flag = "locked" | "hidden";
+
 /** Hidden or locked, here or on any ancestor. */
-function inherits(byId: Map<string, Shape>, shape: Shape, flag: keyof Flags) {
-  return chainOf(byId, shape).some((link) => flagsOf(link)[flag] === true);
+function inherits(byId: Map<string, Shape>, shape: Shape, flag: Flag) {
+  return chainOf(byId, shape).some((link) => link[flag] === true);
+}
+
+/** The flag on this shape or any ancestor. An unknown id is false. */
+export function hasFlag(shapes: Shape[], id: string, flag: Flag): boolean {
+  const byId = indexOf(shapes);
+  const shape = byId.get(id);
+  return shape ? inherits(byId, shape, flag) : false;
+}
+
+/** Every shape that has the flag itself or through an ancestor, found in one pass. */
+export function flaggedIds(shapes: Shape[], flag: Flag): Set<string> {
+  const byId = indexOf(shapes);
+  return new Set(shapes.filter((shape) => inherits(byId, shape, flag)).map((shape) => shape.id));
+}
+
+/** The shapes that are drawn: hidden ones and everything inside them are dropped. Order is kept. */
+export function visibleShapes(shapes: Shape[]): Shape[] {
+  const byId = indexOf(shapes);
+  return shapes.filter((shape) => !inherits(byId, shape, "hidden"));
+}
+
+/** The children of `scopeId` (the top level when null) that a click, a marquee or select all can reach: not hidden, not locked. */
+export function selectableChildren(shapes: Shape[], scopeId: string | null): string[] {
+  const byId = indexOf(shapes);
+  return shapes.filter((shape) => (parentOf(byId, shape)?.id ?? null) === scopeId && !inherits(byId, shape, "hidden") && !inherits(byId, shape, "locked")).map((shape) => shape.id);
 }
 
 /** The children of `scopeId` (the top level when null) whose box the rectangle reaches. Touching counts. Hidden and locked are skipped. */
@@ -148,7 +167,7 @@ export function resolveTarget(shapes: Shape[], hitId: string, scopeId: string | 
   const chain = chainOf(byId, hit);
   for (let index = chain.length - 1; index >= 0; index -= 1) {
     const link = chain[index];
-    if (kindOf(link) === "group" && !entered.has(link.id)) return link.id;
+    if (link.kind === "group" && !entered.has(link.id)) return link.id;
   }
   return hitId;
 }

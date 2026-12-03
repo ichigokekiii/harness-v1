@@ -1,7 +1,7 @@
 "use client";
 
-import { ToolIcon } from "@/components/space/tool-icon";
-import { layerName, layerTool } from "@/components/space/space-utils";
+import { LayerIcon } from "@/components/space/tool-icon";
+import { layerName } from "@/components/space/space-utils";
 import { cn } from "@/lib/cn";
 import type { Shape } from "@/lib/domain";
 
@@ -20,7 +20,7 @@ export function LayerTree({ shapes, selectedIds, onSelect }: { shapes: Shape[]; 
           style={{ paddingLeft: 8 + depth * 12 }}
           onClick={(event) => onSelect(shape.id, event.shiftKey)}
         >
-          <ToolIcon tool={layerTool(shape)} size={14} />
+          <LayerIcon shape={shape} />
           <span className="truncate">{name}</span>
         </button>
         {kids.length ? <ul>{kids.map((child) => render(child, depth + 1))}</ul> : null}

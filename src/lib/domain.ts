@@ -252,8 +252,8 @@ export type AuditEvent = {
 };
 
 export type Align = "left" | "center" | "right";
-export type Tool = "select" | "frame" | "rect" | "text" | "draw" | "comment";
-export type ShapeKind = "frame" | "rect" | "text" | "draw" | "comment";
+export type Tool = "select" | "frame" | "rect" | "ellipse" | "text" | "draw" | "comment" | "hand";
+export type ShapeKind = "frame" | "rect" | "ellipse" | "text" | "draw" | "comment" | "group";
 
 export type Shape = {
   id: string;
@@ -277,6 +277,10 @@ export type Shape = {
   image?: string;
   /** Degrees clockwise around the center; missing means 0. */
   rotation?: number;
+  /** A locked shape, and everything inside it, cannot be selected or changed on the canvas. */
+  locked?: boolean;
+  /** A hidden shape, and everything inside it, is not drawn, selected or exported. */
+  hidden?: boolean;
 };
 
 export type AgentEntry =
