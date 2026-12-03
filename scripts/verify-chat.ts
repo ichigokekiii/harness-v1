@@ -334,11 +334,12 @@ async function answererChecks() {
     return { ...teacher, userId: user.id, username: "mira", name: user.name };
   };
   const askCanned = async (db: DB, who: Session, question: string) => {
-    const events = await collect(mockAnswerer.answer(question, context(db, { session: who })));
+    const school = db.users.find((user) => user.id === who.userId)?.institutionId ?? "inst-sample";
+    const events = await collect(mockAnswerer.answer(question, context(db, { session: who, school })));
     const opening = events[0];
     if (opening?.type !== "start") throw new Error("no start");
     const message = doneOf(events);
-    finishTurn(db, { session: who, school: "inst-sample", threadId: opening.threadId, question, end: { status: "done", message }, mode: "new", title: opening.title, cannedId: opening.cannedId });
+    finishTurn(db, { session: who, school, threadId: opening.threadId, question, end: { status: "done", message }, mode: "new", title: opening.title, cannedId: opening.cannedId });
     return { threadId: opening.threadId, message };
   };
   const hour = 60 * 60_000;
@@ -378,6 +379,28 @@ async function answererChecks() {
   mine.title = "Renamed copy";
   check("a renamed copy is still the teacher's copy", (await askCanned(renameDb, miraSession, ecosystems)).threadId, firstCopy.threadId);
 
+  // (c) The owner edits their sample chat's first question. Another teacher still gets the original grounded answer, at the seeded school and at North.
+  const frozenDb = freshDb();
+  const ownerChat = frozenDb.threads.find((thread) => thread.id === "thread-ecosystems");
+  const ownerFirst = ownerChat?.messages[0];
+  if (!ownerChat || !ownerFirst) throw new Error("no canned chat");
+  const originalAnswer = frozenDb.threads.find((thread) => thread.id === "thread-ecosystems")?.messages[1]?.content;
+  const outside = OUT_OF_SCOPE_QUESTIONS[1] ?? "";
+  finishTurn(frozenDb, { session: teacher, school: "inst-sample", threadId: "thread-ecosystems", question: outside, end: { status: "done", message: { ...answerOf("msg-frozen"), kind: "out_of_scope", content: "This is outside school documents.", citations: [] } }, mode: "edit", userMessageId: ownerFirst.id });
+  check("the owner's edit changed their own chat", ownerChat.messages.map((message) => message.content), [outside, "This is outside school documents."]);
+  const frozenAsk = await askCanned(frozenDb, asMira(frozenDb), ecosystems);
+  check("another teacher still gets the original answer after the owner edited the sample chat", [frozenAsk.message.kind, frozenAsk.message.citations?.length, frozenAsk.message.content], ["grounded", 2, originalAnswer]);
+  const northDb = freshDb();
+  const benChat = northDb.threads.find((thread) => thread.id === "thread-north-attendance");
+  const benFirst = benChat?.messages[0];
+  if (!benChat || !benFirst) throw new Error("no north canned chat");
+  const northOriginal = benChat.messages[1]?.content;
+  finishTurn(northDb, { session: { ...teacher, userId: benChat.ownerId }, school: "inst-north", threadId: benChat.id, question: outside, end: { status: "done", message: { ...answerOf("msg-frozen-north"), kind: "out_of_scope", content: "This is outside school documents.", citations: [] } }, mode: "edit", userMessageId: benFirst.id });
+  const northUser = northDb.users.find((user) => user.institutionId === "inst-north" && user.id !== benChat.ownerId && user.role === "faculty");
+  if (!northUser) throw new Error("no second north teacher");
+  const northAnswer = await askCanned(northDb, { ...teacher, userId: northUser.id, username: northUser.username, name: northUser.name }, CANNED_QUESTIONS["thread-north-attendance"] ?? "");
+  check("a North teacher still gets the original answer after the owner edited it", northAnswer.message.content, northOriginal);
+
   // P3.4: copy text is the answer without markers plus a Sources line.
   check("copy with sources", copyWithSources("A.⟦1⟧ B.⟦2⟧", [{ ...cite, title: "Guide", page: 3 }, { ...cite, title: "Memo", page: 1 }]), "A. B.\n\nSources: Guide, page 3; Memo, page 1");
   check("copy with no sources is just the text", copyWithSources("No match.", []), "No match.");
@@ -393,6 +416,9 @@ async function answererChecks() {
   eco.earlier = [{ content: "Old body.⟦1⟧", kind: "grounded", citations: [{ ...cite, docId: "doc-old" }], status: "done", createdAt: "2026-12-01T09:00:00.000Z" }];
   wipeCitingAnswers(sweepDb, "doc-now");
   check("deleting the page the latest body cited wipes the whole answer", [eco.kind, eco.citations, eco.earlier], ["decline", [], undefined]);
+
+  wipeCitingAnswers(sweepDb, "doc-ecosystems");
+  check("deleting a page also wipes the frozen canned answer that cited it", [sweepDb.cannedAnswers["thread-ecosystems"]?.kind, sweepDb.cannedAnswers["thread-ecosystems"]?.citations], ["decline", []]);
 
   // P3.8: out of scope routes before the canned threads, matching exactly (case and spaces aside).
   const outDb = freshDb();

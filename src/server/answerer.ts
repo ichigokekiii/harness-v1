@@ -85,9 +85,6 @@ export function questionTopic(text: string) {
   return text.trim().slice(0, 64);
 }
 
-/** Known threads belong to a school: a question only reaches the sample thread of the asker's own school. */
-/** The seeded sample chats that canned questions are answered from. They are never purged, only hidden. */
-export const CANNED_THREAD_IDS: readonly string[] = ["thread-ecosystems", "thread-conflict", "thread-superseded", "thread-safety", "thread-north-attendance"];
 
 /**
  * The question each canned chat answers, in the order the chat home offers them. Kept here, not read back from the chat,
@@ -192,7 +189,8 @@ function plan(question: string, ctx: AnswerContext): Plan {
 
   // A repeat ask on the asker's own known thread shows its answer again (the JSON ask). A follow-up, and every stream, gets a new message.
   const reusable = !ctx.threadId && ctx.reuseOwnAnswer !== false ? own?.messages.find(answered) : undefined;
-  const sourceOf = known?.messages.find(answered);
+  // The canned answer is the frozen seed copy: the owner of the sample chat can edit theirs without changing anyone else's answer.
+  const sourceOf = known ? db.cannedAnswers[known.id] : undefined;
   const foreign = Boolean(known) && known?.ownerId !== session.userId;
 
   let message: ChatMessage;

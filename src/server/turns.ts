@@ -1,5 +1,6 @@
 import type { AnswerVersion, ChatMessage, Citation, DB, FeedbackReason, MessageStatus, Session } from "@/lib/domain";
-import { CANNED_THREAD_IDS, questionTopic, type Answerer, type AnswerContext, type AnswerEvent, type StartEvent } from "@/server/answerer";
+import { CANNED_THREAD_IDS } from "@/server/canned";
+import { questionTopic, type Answerer, type AnswerContext, type AnswerEvent, type StartEvent } from "@/server/answerer";
 import { addAudit, nid, updateDb } from "@/server/db";
 
 /*
@@ -39,18 +40,17 @@ export function streamingThreads(): Set<string> {
  */
 export function wipeCitingAnswers(db: DB, documentId: string): void {
   const cites = (citations: Citation[] | undefined) => citations?.some((citation) => citation.docId === documentId) ?? false;
-  for (const thread of db.threads) {
-    for (const message of thread.messages) {
-      if (cites(message.citations)) {
-        message.kind = "decline";
-        message.content = "This answer was removed because its source was deleted.";
-        message.citations = [];
-        message.earlier = undefined;
-        message.followUps = undefined;
-      } else if (message.earlier?.some((version) => cites(version.citations))) {
-        const kept = message.earlier.filter((version) => !cites(version.citations));
-        message.earlier = kept.length > 0 ? kept : undefined;
-      }
+  // The frozen canned answers are wiped too, or the next copy of a sample chat would quote the deleted page.
+  for (const message of [...db.threads.flatMap((thread) => thread.messages), ...Object.values(db.cannedAnswers)]) {
+    if (cites(message.citations)) {
+      message.kind = "decline";
+      message.content = "This answer was removed because its source was deleted.";
+      message.citations = [];
+      message.earlier = undefined;
+      message.followUps = undefined;
+    } else if (message.earlier?.some((version) => cites(version.citations))) {
+      const kept = message.earlier.filter((version) => !cites(version.citations));
+      message.earlier = kept.length > 0 ? kept : undefined;
     }
   }
 }

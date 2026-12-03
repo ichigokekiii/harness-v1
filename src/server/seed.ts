@@ -1,6 +1,7 @@
 import type { AuditEvent, DB, EvalAttempt, EvalTask, Shape } from "@/lib/domain";
 import { sampleAdminAudit, samplePeople, sampleQueue, sampleTickets } from "@/server/sample-admin";
 import { frameCount, draftedLabel, REVIEW_NOTE } from "@/lib/space-log";
+import { CANNED_THREAD_IDS } from "@/server/canned";
 import { sampleChecks } from "@/server/health";
 import { northSchool, northUsage } from "@/server/sample-north";
 import { sampleUsage } from "@/server/sample-usage";
@@ -62,7 +63,7 @@ const attempts: EvalAttempt[] = tasks.map((task) => ({
 }));
 
 /** Bump when the seed changes so a stale local store resets on load. */
-export const SEED_VERSION = 9;
+export const SEED_VERSION = 10;
 
 /** `at` is the moment the sample store is made; admin queue ages and usage weeks count back from it. */
 export function createSeed(at: Date = new Date()): DB {
@@ -276,6 +277,7 @@ export function createSeed(at: Date = new Date()): DB {
         versions: [{ version: 1, updatedAt: now, note: "Private sample notes." }],
       },
     ],
+    cannedAnswers: {},
     threads: [
       {
         id: "thread-ecosystems",
@@ -573,6 +575,11 @@ export function createSeed(at: Date = new Date()): DB {
   // The log says what the board holds: its draft step names the board's own frame count.
   for (const board of db.boards) {
     for (const entry of board.log) if (entry.kind === "step" && entry.label === "Draft section") entry.label = draftedLabel(frameCount(board.shapes));
+  }
+  // Canned questions answer from these copies, never from the owner's chat, which the owner can edit.
+  for (const id of CANNED_THREAD_IDS) {
+    const answer = db.threads.find((thread) => thread.id === id)?.messages.find((message) => message.role === "assistant");
+    if (answer) db.cannedAnswers[id] = structuredClone(answer);
   }
   const old = db.documents.find((doc) => doc.id === "doc-attendance-old");
   if (old) old.supersededBy = "doc-attendance-new";

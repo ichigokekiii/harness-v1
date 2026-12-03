@@ -1,5 +1,6 @@
 import type { DB } from "@/lib/domain";
-import { CANNED_QUESTIONS, CANNED_THREAD_IDS } from "@/server/answerer";
+import { CANNED_QUESTIONS } from "@/server/answerer";
+import { CANNED_THREAD_IDS } from "@/server/canned";
 
 export type ChatHome = {
   /** The school's canned questions, up to four. Asking one goes through the normal answer path. */

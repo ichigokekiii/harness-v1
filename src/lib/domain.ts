@@ -359,6 +359,8 @@ export type DB = {
   seedVersion?: number;
   users: Account[];
   threads: Thread[];
+  /** The answer each seeded canned chat gave, frozen at seed time (by thread id). Its owner can edit or delete the chat; this does not change. */
+  cannedAnswers: Record<string, ChatMessage>;
   documents: LibraryDocument[];
   queue: QueueItem[];
   tickets: Ticket[];
