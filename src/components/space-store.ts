@@ -4,7 +4,7 @@ import { create } from "zustand";
 import { type Camera, clampZoom, FIT_PADDING, normalizeDeg, rotationOf, zoomAround } from "@/lib/space-math";
 import type { Board, BoardContent, Shape, Tool } from "@/lib/domain";
 import { type SnapLine, fitAllBounds, fitCamera, fitSelectionBounds, scopeOf, selectableChildren } from "@/lib/space-geometry";
-import { type Arrange, fitAllGroups, groupShapes, isHidden, lockHolders, moveSiblings, selectionRoots, toggleHidden, toggleLocked, ungroupShapes } from "@/lib/space-ops";
+import { type Align, type Arrange, alignShapes, fitAllGroups, groupShapes, isHidden, lockHolders, moveSelection, moveSiblings, selectionRoots, toggleHidden, toggleLocked, ungroupShapes } from "@/lib/space-ops";
 import { newShapeId } from "@/components/space/space-utils";
 
 /** What history, save and discard work on: the board without its identity. */
@@ -182,6 +182,10 @@ type SpaceState = {
   groupSelected: () => GroupResult;
   /** Takes the selected groups apart and selects the freed children. `nothing` when no unlocked group is selected; `slides` is a refusal. */
   ungroupSelected: () => GroupResult;
+  /** Lines the selected roots up on one edge or center of their world box (Freeform only) as one step. `nothing` when nothing moves; `slides` is a refusal. */
+  alignSelected: (how: Align) => GroupResult;
+  /** Moves the selected roots by one world delta (the multi inspector's X and Y), coalesced by `key`. Freeform only, like align. */
+  moveSelected: (dx: number, dy: number, key: string) => GroupResult;
   updateBoard: (partial: Partial<Pick<Board, "title" | "mode" | "log">>, opts?: CommitOptions) => void;
   undo: () => void;
   redo: () => void;
@@ -406,6 +410,26 @@ export const useSpace = create<SpaceState>((set, get) => ({
     const freed = board.shapes.filter((shape) => shape.parentId && gone.has(shape.parentId)).map((shape) => shape.id);
     commit((draft) => ({ ...draft, shapes: next }));
     select(freed);
+    return "done";
+  },
+  alignSelected: (how) => {
+    const { board, selectedIds, commit } = get();
+    if (!board || selectedIds.length < 2) return "nothing";
+    if (board.mode === "slides") return "slides";
+    const next = alignShapes(board.shapes, selectedIds, how);
+    if (next === board.shapes) return "nothing";
+    commit((draft) => ({ ...draft, shapes: next }));
+    return "done";
+  },
+  moveSelected: (dx, dy, key) => {
+    const { board, selectedIds, commit } = get();
+    if (!board || !selectedIds.length) return "nothing";
+    if (board.mode === "slides") return "slides";
+    // Each keystroke reads the board as it is now, so a run of typing is one coalesced step.
+    commit((draft) => {
+      const next = moveSelection(draft.shapes, selectedIds, dx, dy);
+      return next === draft.shapes ? draft : { ...draft, shapes: next };
+    }, { key });
     return "done";
   },
   updateBoard: (partial, opts) => get().commit((draft) => ({ ...draft, ...partial }), opts),

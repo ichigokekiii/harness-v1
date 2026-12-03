@@ -2137,7 +2137,8 @@ test.describe("Groups", () => {
     );
     await page.keyboard.press("ControlOrMeta+a");
     await page.keyboard.press("ControlOrMeta+g");
-    await expect(page.getByText("Switch to Freeform to select several, snap, align or group.", { exact: true })).toBeVisible();
+    // The toast; the Inspector shows the same note under the disabled align buttons.
+    await expect(page.getByRole("status").getByText("Switch to Freeform to select several, snap, align or group.", { exact: true })).toBeVisible();
     await expect(shapesOf(canvas)).toHaveCount(2);
     await page.getByRole("tab", { name: "Layers" }).click();
     await expect(page.getByRole("button", { name: "Layer Group", exact: true })).toHaveCount(0);
@@ -2654,5 +2655,187 @@ test.describe("Guides and snapping", () => {
     await expect(field(page, "Width")).toHaveValue("160");
     await page.mouse.up();
     await expect(field(page, "Width")).toHaveValue("160");
+  });
+});
+
+test.describe("Align", () => {
+  // Three cards at different x and y, so only an align can make their edges agree.
+  const cards: Partial<Shape>[] = [
+    { x: 80, y: 80, w: 120, h: 80, text: "Card A" },
+    { x: 360, y: 120, w: 140, h: 60, text: "Card B" },
+    { x: 220, y: 300, w: 100, h: 90, text: "Card C" },
+  ];
+  const ids = ["seed-1", "seed-2", "seed-3"];
+  const ALIGN_NAMES = ["Align left", "Align horizontal centers", "Align right", "Align top", "Align vertical centers", "Align bottom"];
+  const inspector = (page: Page) => page.getByRole("complementary", { name: "Inspector" });
+  const alignGroup = (page: Page) => inspector(page).getByRole("group", { name: "Align" });
+  const alignButton = (page: Page, name: string) => alignGroup(page).getByRole("button", { name, exact: true });
+  const selectedOf = (canvas: ReturnType<Page["getByRole"]>) => canvas.locator('[data-selected="true"]');
+
+  async function open(page: Page, shapes: Partial<Shape>[] = cards, opts: { mode?: "freeform" | "slides" } = {}) {
+    await login(page, "faculty");
+    const boardId = await seedBoard(page, shapes, opts);
+    await page.goto(`/space/${boardId}`);
+    await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
+    const canvas = page.getByRole("region", { name: "Canvas" });
+    await expect(canvas.locator('[data-shape-id="seed-1"]')).toBeVisible();
+    return canvas;
+  }
+  /** A marquee that takes all three cards, in screen pixels. */
+  async function marqueeAll(page: Page) {
+    const boxes = await Promise.all(ids.map((id) => shapeBoxById(page, id)));
+    const from = { x: Math.min(...boxes.map((box) => box.x)) - 20, y: Math.min(...boxes.map((box) => box.y)) - 20 };
+    const to = { x: Math.max(...boxes.map((box) => box.x + box.width)) + 20, y: Math.max(...boxes.map((box) => box.y + box.height)) + 20 };
+    await dragBy(page, from, to);
+  }
+  const lefts = async (page: Page) => Promise.all(ids.map(async (id) => (await shapeBoxById(page, id)).x));
+
+  test("marquee three shapes, Cmd+G, Cmd+D, align left: two groups with equal left edges", async ({ page }) => {
+    const canvas = await open(page);
+    await marqueeAll(page);
+    await expect(selectedOf(canvas)).toHaveCount(3);
+    await page.keyboard.press("ControlOrMeta+g");
+    await expect(selectedOf(canvas).locator("[data-shape-id]")).toHaveCount(3);
+    await page.keyboard.press("ControlOrMeta+d");
+    // The copy is the whole selection now: one group, which holds three new cards.
+    const groups = canvas.locator("[data-shape-id]").filter({ has: page.locator("[data-shape-id]") });
+    await expect(groups).toHaveCount(2);
+    await expect(selectedOf(canvas)).toHaveCount(1);
+    const before = await Promise.all([groups.nth(0).boundingBox(), groups.nth(1).boundingBox()]);
+    expect(before[0] && before[1] && Math.abs(before[0].x - before[1].x)).toBeGreaterThan(5);
+    // Add the other group: Shift-click its row in Layers (the pressed row is the copy).
+    await page.getByRole("tab", { name: "Layers" }).click();
+    const rows = page.getByRole("button", { name: "Layer Group", exact: true });
+    await expect(rows).toHaveCount(2);
+    const original = page.locator('button[aria-label="Layer Group"][aria-pressed="false"]');
+    await original.click({ modifiers: ["Shift"] });
+    await expect(selectedOf(canvas).filter({ has: page.locator("[data-shape-id]") })).toHaveCount(2);
+    await expect(inspector(page).getByText("2 objects selected", { exact: true })).toBeVisible();
+    await alignButton(page, "Align left").click();
+    await expect.poll(async () => {
+      const [a, b] = await Promise.all([groups.nth(0).boundingBox(), groups.nth(1).boundingBox()]);
+      return a && b ? Math.abs(a.x - b.x) : 99;
+    }).toBeLessThanOrEqual(0.5);
+    const [a, b] = await Promise.all([groups.nth(0).boundingBox(), groups.nth(1).boundingBox()]);
+    if (!a || !b) throw new Error("No group boxes");
+    // Only x changed: the groups keep their sizes and their tops.
+    expect(Math.abs(a.y - (before[0]?.y ?? 0))).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(b.y - (before[1]?.y ?? 0))).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(a.width - (before[0]?.width ?? 0))).toBeLessThanOrEqual(0.5);
+  });
+
+  test("six align buttons at two objects and none at one", async ({ page }) => {
+    const canvas = await open(page);
+    // One object is selected on load: its fields show and there is no Align group.
+    await expect(selectedOf(canvas)).toHaveCount(1);
+    await expect(alignGroup(page)).toHaveCount(0);
+    await expect(inspector(page).getByLabel("Width")).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+a");
+    await expect(selectedOf(canvas)).toHaveCount(3);
+    await expect(inspector(page).getByText("3 objects selected", { exact: true })).toBeVisible();
+    await expect(inspector(page).getByText("Edit one object to see its fields.", { exact: true })).toBeVisible();
+    await expect(inspector(page).getByLabel("Width")).toHaveCount(0);
+    await expect(alignGroup(page).getByRole("button")).toHaveText(ALIGN_NAMES.map(() => ""));
+    await expect(alignGroup(page).getByRole("button")).toHaveCount(6);
+    for (const name of ALIGN_NAMES) {
+      await expect(alignButton(page, name)).toBeEnabled();
+      await expect(alignButton(page, name)).toHaveAttribute("title", name);
+      const box = await alignButton(page, name).boundingBox();
+      expect(box?.width ?? 0).toBeGreaterThanOrEqual(24);
+      expect(box?.height ?? 0).toBeGreaterThanOrEqual(24);
+    }
+    // Back to one object: the buttons go.
+    await page.getByRole("region", { name: "Canvas" }).locator('[data-shape-id="seed-2"]').click();
+    await expect(selectedOf(canvas)).toHaveCount(1);
+    await expect(alignGroup(page)).toHaveCount(0);
+  });
+
+  test("one undo step per align", async ({ page }) => {
+    const canvas = await open(page);
+    const start = await lefts(page);
+    await page.keyboard.press("ControlOrMeta+a");
+    await expect(selectedOf(canvas)).toHaveCount(3);
+    await alignButton(page, "Align left").click();
+    await expect.poll(() => lefts(page).then((xs) => Math.max(...xs) - Math.min(...xs))).toBeLessThanOrEqual(0.5);
+    const aligned = await lefts(page);
+    const tops = await Promise.all(ids.map(async (id) => (await shapeBoxById(page, id)).y));
+    await alignButton(page, "Align top").click();
+    await expect.poll(async () => {
+      const tops = await Promise.all(ids.map(async (id) => (await shapeBoxById(page, id)).y));
+      return Math.max(...tops) - Math.min(...tops);
+    }).toBeLessThanOrEqual(0.5);
+    // Each align is one step: the first Undo takes back the top, the second the left.
+    await history(page).getByRole("button", { name: "Undo" }).click();
+    await expect.poll(async () => (await shapeBoxById(page, "seed-3")).y).toBeGreaterThan(tops[2] - 0.5);
+    expect(await lefts(page)).toEqual(aligned);
+    await history(page).getByRole("button", { name: "Undo" }).click();
+    await expect.poll(() => lefts(page)).toEqual(start);
+    await history(page).getByRole("button", { name: "Redo" }).click();
+    await expect.poll(() => lefts(page).then((xs) => Math.max(...xs) - Math.min(...xs))).toBeLessThanOrEqual(0.5);
+  });
+
+  test("editing X moves every selected shape by the same difference", async ({ page }) => {
+    const canvas = await open(page);
+    await page.keyboard.press("ControlOrMeta+a");
+    await expect(selectedOf(canvas)).toHaveCount(3);
+    const x = inspector(page).getByLabel("X position");
+    const y = inspector(page).getByLabel("Y position");
+    // The selection's box starts at the leftmost and topmost shape.
+    await expect(x).toHaveValue("80");
+    await expect(y).toHaveValue("80");
+    const before = await Promise.all(ids.map((id) => shapeBoxById(page, id)));
+    const scale = before[0].width / 120;
+    await x.fill("180");
+    await expect.poll(async () => (await shapeBoxById(page, "seed-1")).x).toBeGreaterThan(before[0].x + 50);
+    const after = await Promise.all(ids.map((id) => shapeBoxById(page, id)));
+    after.forEach((box, index) => {
+      expect(Math.abs(box.x - before[index].x - 100 * scale)).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(box.y - before[index].y)).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(box.width - before[index].width)).toBeLessThanOrEqual(0.5);
+    });
+    await expect(x).toHaveValue("180");
+    // Typing a number is one step: one Undo puts all three back.
+    await y.fill("30");
+    await expect(y).toHaveValue("30");
+    await history(page).getByRole("button", { name: "Undo" }).click();
+    await expect(y).toHaveValue("80");
+    await expect(x).toHaveValue("180");
+    await history(page).getByRole("button", { name: "Undo" }).click();
+    await expect(x).toHaveValue("80");
+    await expect.poll(async () => (await shapeBoxById(page, "seed-2")).x).toBeCloseTo(before[1].x, 0);
+  });
+
+  test("in Slides view the align buttons are disabled with the note", async ({ page }) => {
+    const canvas = await open(page);
+    await page.keyboard.press("ControlOrMeta+a");
+    await expect(selectedOf(canvas)).toHaveCount(3);
+    await expect(alignButton(page, "Align left")).toBeEnabled();
+    await page.getByRole("button", { name: "slides" }).click();
+    await expect(page.getByRole("button", { name: "slides" })).toHaveAttribute("aria-pressed", "true");
+    const note = "Switch to Freeform to select several, snap, align or group.";
+    await expect(inspector(page).getByText(note, { exact: true })).toBeVisible();
+    for (const name of ALIGN_NAMES) await expect(alignButton(page, name)).toBeDisabled();
+    await expect(inspector(page).getByLabel("X position")).toBeDisabled();
+    await expect(inspector(page).getByLabel("Y position")).toBeDisabled();
+    // Back in Freeform the note goes and the buttons work.
+    await page.getByRole("button", { name: "freeform" }).click();
+    await expect(inspector(page).getByText(note, { exact: true })).toHaveCount(0);
+    await expect(alignButton(page, "Align left")).toBeEnabled();
+  });
+
+  test("a locked card stays while the others align to it", async ({ page }) => {
+    const canvas = await open(page, [
+      { x: 80, y: 80, w: 120, h: 80, text: "Card A", locked: true },
+      { x: 360, y: 120, w: 140, h: 60, text: "Card B" },
+    ]);
+    // Select all skips locked cards, so pick both from Layers.
+    await page.getByRole("tab", { name: "Layers" }).click();
+    await page.getByRole("button", { name: "Layer rect" }).nth(0).click();
+    await page.getByRole("button", { name: "Layer rect" }).nth(1).click({ modifiers: ["Shift"] });
+    await expect(selectedOf(canvas)).toHaveCount(2);
+    const a = await shapeBoxById(page, "seed-1");
+    await alignButton(page, "Align left").click();
+    await expect.poll(async () => (await shapeBoxById(page, "seed-2")).x).toBeCloseTo(a.x, 0);
+    expect((await shapeBoxById(page, "seed-1")).x).toBeCloseTo(a.x, 0);
   });
 });

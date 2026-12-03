@@ -5,7 +5,7 @@ import { FIT_PADDING, MAX_ZOOM, MIN_ZOOM, normalizeDeg } from "../src/components
 import { runShortcut } from "../src/components/space/use-space-keys";
 import type { Board, Shape } from "../src/lib/domain";
 import { boundsOf, displayLayout, fitCamera, marqueeHits, resolveTarget, scopeOf, snapMove, snapResize, snapTargets, toLocal, toWorld, visibleShapes, worldBounds, worldDeltaToLocal, worldOf } from "../src/lib/space-geometry";
-import { cloneSubtrees, fitAllGroups, fitGroupBounds, groupShapes, isHidden, isLocked, moveSibling, moveSiblings, simplifyStroke, strokeExtent, strokeToShape, toggleHidden, toggleLocked, ungroupShapes } from "../src/lib/space-ops";
+import { alignShapes, cloneSubtrees, fitAllGroups, fitGroupBounds, groupShapes, isHidden, isLocked, moveSelection, moveSibling, moveSiblings, simplifyStroke, strokeExtent, strokeToShape, toggleHidden, toggleLocked, ungroupShapes } from "../src/lib/space-ops";
 import { copySelection, cutSelection, duplicateSelection, pasteClipboard, useSpaceClipboard } from "../src/components/space-clipboard";
 
 // Space checks. Later Phase 4a tasks append blocks below, each marked `// P4.n topic`.
@@ -1337,4 +1337,89 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   check("a rotated mover still snaps by its world bounds", rect3(snapTargets([shape("T", { rotation: 90, w: 100, h: 40 }), shape("U", { x: 300 })], ["T"])?.moving), box(30, -30, 40, 100));
   check("the top level has no parent box", snapTargets([shape("A"), shape("B", { x: 300 })], ["A"])?.others, [box(300, 0)]);
   check("an unknown id has no target", snapTargets([shape("A")], ["nope"]), null);
+}
+
+// P4.14 align
+{
+  const r3 = (n: number) => Math.round(n * 1000) / 1000;
+  const worldBox = (list: Shape[], id: string) => {
+    const box = worldBounds(worldOf(list).get(id) ?? { cx: 0, cy: 0, w: 0, h: 0, rot: 0 });
+    return { x: r3(box.x), y: r3(box.y), w: r3(box.w), h: r3(box.h) };
+  };
+  const sizes = (list: Shape[]) => list.map((item) => [item.id, item.w, item.h, item.rotation ?? 0]);
+  const flat = [shape("A", { x: 50, y: 10, w: 100, h: 40 }), shape("B", { x: 200, y: 100, w: 60, h: 80 }), shape("C", { x: 120, y: 300, w: 140, h: 20 })];
+  const all = ["A", "B", "C"];
+
+  const left = alignShapes(flat, all, "left");
+  check("align left sets every world left edge equal", left.map((item) => item.x), [50, 50, 50]);
+  check("align left changes no y", left.map((item) => item.y), [10, 100, 300]);
+  check("align left changes no size or rotation", sizes(left), sizes(flat));
+  check("align left does not change the input", flat.map((item) => item.x), [50, 200, 120]);
+  // Selection bounds: x 50..260 (C ends at 260), y 10..320, so the middle line is x 155 and y 165.
+  check("align right puts every right edge on the bounds' right", alignShapes(flat, all, "right").map((item) => item.x + item.w), [260, 260, 260]);
+  check("align horizontal centers", alignShapes(flat, all, "centerX").map((item) => item.x + item.w / 2), [155, 155, 155]);
+  check("align top", alignShapes(flat, all, "top").map((item) => item.y), [10, 10, 10]);
+  check("align bottom", alignShapes(flat, all, "bottom").map((item) => item.y + item.h), [320, 320, 320]);
+  check("align vertical centers", alignShapes(flat, all, "centerY").map((item) => item.y + item.h / 2), [165, 165, 165]);
+  check("horizontal aligns change no y", [alignShapes(flat, all, "centerX"), alignShapes(flat, all, "right")].map((list) => list.map((item) => item.y)), [[10, 100, 300], [10, 100, 300]]);
+  check("vertical aligns change no x", [alignShapes(flat, all, "top"), alignShapes(flat, all, "bottom"), alignShapes(flat, all, "centerY")].map((list) => list.map((item) => item.x)), [[50, 200, 120], [50, 200, 120], [50, 200, 120]]);
+  check("align keeps the shape that is already there as the same object", alignShapes(flat, all, "left")[0], flat[0]);
+
+  // A shape turned 90 degrees swaps its box: 100 x 40 at (50, 10) has center (100, 30) and a world box of 40 x 100 at (80, -20).
+  const turned = [shape("R", { x: 50, y: 10, w: 100, h: 40, rotation: 90 }), shape("S", { x: 300, y: 0, w: 60, h: 60 })];
+  check("a rotated shape sits in its world box", worldBox(turned, "R"), { x: 80, y: -20, w: 40, h: 100 });
+  const turnedLeft = alignShapes(turned, ["R", "S"], "left");
+  check("rotated shapes align by their world box", [worldBox(turnedLeft, "R").x, worldBox(turnedLeft, "S").x], [80, 80]);
+  check("the rotated shape's own x moves by the world gap", turnedLeft.map((item) => item.x), [50, 80]);
+  check("align keeps the rotation", turnedLeft.map((item) => item.rotation ?? 0), [90, 0]);
+  const turnedRight = alignShapes(turned, ["R", "S"], "right");
+  check("rotated shapes align their world right edges", [worldBox(turnedRight, "R"), worldBox(turnedRight, "S")].map((box) => box.x + box.w), [360, 360]);
+  check("a rotated shape moves by the gap between world right edges", turnedRight.map((item) => item.x), [290, 300]);
+  const turnedMiddle = alignShapes(turned, ["R", "S"], "centerY");
+  // R spans y -20..80 (center 30), S spans 0..60 (center 30): the middles already agree, so nothing moves.
+  check("shapes already aligned return the input", turnedMiddle, turned);
+  const turnedTop = alignShapes(turned, ["R", "S"], "top");
+  check("align top by the world box moves S to the rotated box's top", turnedTop.map((item) => item.y), [10, -20]);
+
+  // Inside a rotated parent: P is turned 90 degrees clockwise about its center (200, 150), so a child's local +x runs down the screen.
+  const parent = shape("P", { kind: "frame", x: 100, y: 50, w: 200, h: 200, rotation: 90 });
+  const nested = [parent, shape("K", { parentId: "P", x: 20, y: 20, w: 40, h: 40 }), shape("L", { x: 400, y: 300, w: 40, h: 40 })];
+  const kBox = worldBox(nested, "K");
+  const nestedTop = alignShapes(nested, ["K", "L"], "top");
+  check("a child in a rotated parent aligns its world top", [worldBox(nestedTop, "K").y, worldBox(nestedTop, "L").y], [kBox.y, kBox.y]);
+  check("only L moved, the child stays", nestedTop.map((item) => [item.id, item.x, item.y]), nested.map((item) => (item.id === "L" ? ["L", 400, kBox.y] : [item.id, item.x, item.y])));
+  const nestedLower = [parent, shape("K", { parentId: "P", x: 20, y: 20, w: 40, h: 40 }), shape("L", { x: 400, y: 10, w: 40, h: 40 })];
+  const lowerTop = alignShapes(nestedLower, ["K", "L"], "top");
+  check("the child moves in the parent's own axes", worldBox(lowerTop, "K").y, 10);
+  check("the child's world x does not change when it aligns on y", worldBox(lowerTop, "K").x, worldBox(nestedLower, "K").x);
+  check("the child moved along the parent's local x (a world move down the screen is local +x)", lowerTop.find((item) => item.id === "K")?.y, 20);
+  check("a world move of 30 up is local -30 on x", lowerTop.find((item) => item.id === "K")?.x, 20 - (kBox.y - 10));
+  check("aligning a child with its parent selected too moves the root only", alignShapes(nested, ["P", "K", "L"], "left").find((item) => item.id === "K"), nested[1]);
+
+  check("one shape returns the input", alignShapes(flat, ["A"], "left"), flat);
+  check("no ids returns the input", alignShapes(flat, [], "left"), flat);
+  check("unknown ids are ignored", alignShapes(flat, ["A", "nope"], "left"), flat);
+  check("a parent and its own child are one root, so nothing aligns", alignShapes(nested, ["P", "K"], "left"), nested);
+  const even = [shape("A", { x: 5 }), shape("B", { x: 5, y: 100 })];
+  check("already aligned is the same array", alignShapes(even, ["A", "B"], "left"), even);
+
+  // Locked roots stay and still count in the bounds.
+  const lockedList = [shape("A", { x: 10, locked: true }), shape("B", { x: 200 }), shape("C", { x: 300 })];
+  const lockedLeft = alignShapes(lockedList, ["A", "B", "C"], "left");
+  check("a locked root does not move", lockedLeft[0], lockedList[0]);
+  check("a locked root still sets the bounds", lockedLeft.map((item) => item.x), [10, 10, 10]);
+  const lockedRight = alignShapes(lockedList, ["A", "B", "C"], "right");
+  check("an unlocked root aligns to a bound set by another", lockedRight.map((item) => item.x + item.w), [110, 400, 400]);
+  check("every root locked returns the input", alignShapes(lockedList.map((item) => ({ ...item, locked: true })), ["A", "B", "C"], "left"), lockedList.map((item) => ({ ...item, locked: true })));
+  const lockedParent = [shape("G", { kind: "group", x: 0, y: 0, w: 300, h: 100, locked: true }), shape("H", { x: 400, y: 0 }), shape("I", { parentId: "G", x: 10, y: 10 })];
+  check("a root under a locked parent is locked", alignShapes(lockedParent, ["I", "H"], "left").find((item) => item.id === "I"), lockedParent[2]);
+
+  // Moving the selection by one delta, for the inspector's X and Y.
+  const moved = moveSelection(flat, all, 10, -5);
+  check("moveSelection moves every root by the same delta", moved.map((item) => [item.x, item.y]), [[60, 5], [210, 95], [130, 295]]);
+  check("moveSelection keeps sizes", sizes(moved), sizes(flat));
+  check("moveSelection by zero returns the input", moveSelection(flat, all, 0, 0), flat);
+  check("moveSelection leaves locked roots", moveSelection(lockedList, ["A", "B"], 10, 0).map((item) => item.x), [10, 210, 300]);
+  const insideParent = moveSelection(nested, ["K", "L"], 0, 30);
+  check("moveSelection turns a world move into the parent's axes", [worldBox(insideParent, "K").y - kBox.y, worldBox(insideParent, "K").x - kBox.x], [30, 0]);
 }

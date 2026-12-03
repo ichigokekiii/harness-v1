@@ -1,15 +1,16 @@
 "use client";
 
-import { ArrowClockwise } from "@phosphor-icons/react";
+import { AlignBottom, AlignCenterHorizontal, AlignCenterVertical, AlignLeft, AlignRight, AlignTop, ArrowClockwise } from "@phosphor-icons/react";
 import { useState } from "react";
 import { useToast } from "@/components/providers";
 import { normalizeDeg, rotationOf, selectPrimary, selectUnsaved, useSpace, withShape } from "@/components/space-store";
-import { MIN_H, MIN_W, kindName, layerName } from "@/components/space/space-utils";
+import { FREEFORM_ONLY_NOTE, MIN_H, MIN_W, kindName, layerName } from "@/components/space/space-utils";
 import type { BoardSync } from "@/components/space/use-board-sync";
 import { Button } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import type { Shape } from "@/lib/domain";
-import { lockSource } from "@/lib/space-ops";
+import { boundsOf, worldOf } from "@/lib/space-geometry";
+import { type Align, lockSource, lockedIds, selectionRoots } from "@/lib/space-ops";
 
 const inspectorField =
   "h-8 w-full min-w-0 rounded-md border border-transparent bg-soft px-2 text-13 text-ink hover:border-line focus:border-ink/30 focus-visible:outline-none";
@@ -35,10 +36,7 @@ export function SpaceInspector({ hidden, onRevise, sync }: { hidden: boolean; on
       <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
       <h2 className="px-4 pb-1 pt-4 text-13 font-medium">Inspector</h2>
       {selectedIds.length > 1 ? (
-        <div className="px-4 pt-3 text-13">
-          <p className="font-medium text-ink">{selectedIds.length} objects selected</p>
-          <p className="mt-1 text-12 text-muted">Edit one object to see its fields.</p>
-        </div>
+        <MultiInspector />
       ) : selected ? (
         <div className="text-12 text-muted">
           <p className="flex items-baseline gap-2 px-4 pt-3 text-13 font-medium text-ink">
@@ -157,6 +155,70 @@ export function SpaceInspector({ hidden, onRevise, sync }: { hidden: boolean; on
       </div>
       <InspectorFooter sync={sync} />
     </aside>
+  );
+}
+
+const alignButtons = [
+  { how: "left", name: "Align left", Icon: AlignLeft },
+  { how: "centerX", name: "Align horizontal centers", Icon: AlignCenterHorizontal },
+  { how: "right", name: "Align right", Icon: AlignRight },
+  { how: "top", name: "Align top", Icon: AlignTop },
+  { how: "centerY", name: "Align vertical centers", Icon: AlignCenterVertical },
+  { how: "bottom", name: "Align bottom", Icon: AlignBottom },
+] as const satisfies readonly { how: Align; name: string; Icon: typeof AlignLeft }[];
+
+/**
+ * Two or more selected: align, and X and Y for the selection's box. Editing X or Y moves every selected root by the difference.
+ * The other fields wait until one object is selected. Slides only shows frames, so align and X and Y are off there, with the note.
+ */
+function MultiInspector() {
+  const board = useSpace((state) => state.board);
+  const selectedIds = useSpace((state) => state.selectedIds);
+  const alignSelected = useSpace((state) => state.alignSelected);
+  const moveSelected = useSpace((state) => state.moveSelected);
+  if (!board) return null;
+  const slides = board.mode === "slides";
+  const roots = selectionRoots(board.shapes, selectedIds);
+  const bounds = boundsOf(roots, worldOf(board.shapes));
+  const locked = lockedIds(board.shapes);
+  // With every root locked there is nothing to move.
+  const frozen = slides || roots.every((id) => locked.has(id));
+  const key = roots.join(",");
+  return (
+    <div className="text-12 text-muted">
+      <div className="px-4 pt-3 text-13">
+        <p className="font-medium text-ink">{selectedIds.length} objects selected</p>
+        <p className="mt-1 text-12 text-muted">Edit one object to see its fields.</p>
+      </div>
+      <InspectorGroup title="Align">
+        <div className="flex gap-1" role="group" aria-label="Align">
+          {alignButtons.map(({ how, name, Icon }) => (
+            <button
+              key={how}
+              type="button"
+              title={name}
+              aria-label={name}
+              disabled={frozen}
+              className="inline-flex h-8 min-w-8 flex-1 items-center justify-center rounded-md border border-line bg-panel text-ink hover:bg-soft focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ink/40 disabled:pointer-events-none disabled:opacity-50 max-sm:h-11"
+              onClick={() => alignSelected(how)}
+            >
+              <Icon size={16} aria-hidden />
+            </button>
+          ))}
+        </div>
+        {slides ? <p className="mt-2 text-12">{FREEFORM_ONLY_NOTE}</p> : null}
+      </InspectorGroup>
+      {bounds ? (
+        <InspectorGroup title="Layout">
+          <fieldset className="m-0 min-w-0 border-0 p-0" disabled={frozen}>
+            <div className="grid grid-cols-2 gap-2">
+              <NumberField label="X" name="X position" value={bounds.x} onValue={(x) => moveSelected(x - bounds.x, 0, `x:${key}`)} />
+              <NumberField label="Y" name="Y position" value={bounds.y} onValue={(y) => moveSelected(0, y - bounds.y, `y:${key}`)} />
+            </div>
+          </fieldset>
+        </InspectorGroup>
+      ) : null}
+    </div>
   );
 }
 

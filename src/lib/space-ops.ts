@@ -1,7 +1,7 @@
 import { normalizeDeg, rotateVec, rotationOf } from "@/lib/space-math";
 import type { Shape } from "@/lib/domain";
-import { flaggedIds, hasFlag, toLocal, worldBounds, worldOf } from "@/lib/space-geometry";
-import type { World } from "@/lib/space-geometry";
+import { boundsOf, flaggedIds, hasFlag, toLocal, worldBounds, worldDeltaToLocal, worldOf } from "@/lib/space-geometry";
+import type { Rect, World } from "@/lib/space-geometry";
 
 /** Pure edits on the shape list: no React, no store. */
 
@@ -450,4 +450,71 @@ export function ungroupShapes(shapes: Shape[], ids: string[]): Shape[] {
     out.push(shape);
   }
   return out;
+}
+
+/** Which edge or center of the selection's box every shape lines up with. */
+export type Align = "left" | "centerX" | "right" | "top" | "centerY" | "bottom";
+
+/** How far a shape's world box (`box`) must move, in world pixels, to meet `how` on the selection's box (`bounds`). */
+function alignDelta(how: Align, bounds: Rect, box: Rect): { dx: number; dy: number } {
+  switch (how) {
+    case "left":
+      return { dx: bounds.x - box.x, dy: 0 };
+    case "centerX":
+      return { dx: bounds.x + bounds.w / 2 - (box.x + box.w / 2), dy: 0 };
+    case "right":
+      return { dx: bounds.x + bounds.w - (box.x + box.w), dy: 0 };
+    case "top":
+      return { dx: 0, dy: bounds.y - box.y };
+    case "centerY":
+      return { dx: 0, dy: bounds.y + bounds.h / 2 - (box.y + box.h / 2) };
+    case "bottom":
+      return { dx: 0, dy: bounds.y + bounds.h - (box.y + box.h) };
+    default:
+      return how satisfies never;
+  }
+}
+
+/** Moves each shape by its own world delta, expressed in its parent's axes. Skips shapes that would not move; returns `shapes` itself when none do. */
+function applyWorldMoves(shapes: Shape[], moves: Map<string, { dx: number; dy: number }>): Shape[] {
+  const next = new Map<string, Shape>();
+  for (const [id, move] of moves) {
+    if (Math.abs(move.dx) < SAME && Math.abs(move.dy) < SAME) continue;
+    const shape = shapes.find((item) => item.id === id);
+    if (!shape) continue;
+    const local = worldDeltaToLocal(shapes, id, move.dx, move.dy);
+    next.set(id, { ...shape, x: tidy(shape.x + local.dx), y: tidy(shape.y + local.dy) });
+  }
+  return next.size ? shapes.map((shape) => next.get(shape.id) ?? shape) : shapes;
+}
+
+/**
+ * Lines the roots of `ids` up on one edge or center of their combined world box (a turned shape counts by its world box). Only x and y change, by
+ * a move in the shape's parent axes, so shapes inside a turned parent line up on the canvas too. A locked root (or one under a locked parent)
+ * stays put and still counts in the box. Returns `shapes` itself when fewer than two roots are selected or nothing has to move.
+ */
+export function alignShapes(shapes: Shape[], ids: string[], how: Align): Shape[] {
+  const present = new Set(shapes.map((shape) => shape.id));
+  const roots = selectionRoots(shapes, ids.filter((id) => present.has(id)));
+  if (roots.length < 2) return shapes;
+  const worlds = worldOf(shapes);
+  const bounds = boundsOf(roots, worlds);
+  if (!bounds) return shapes;
+  const locked = lockedIds(shapes);
+  const moves = new Map<string, { dx: number; dy: number }>();
+  for (const id of roots) {
+    const world = worlds.get(id);
+    if (!world || locked.has(id)) continue;
+    moves.set(id, alignDelta(how, bounds, worldBounds(world)));
+  }
+  return applyWorldMoves(shapes, moves);
+}
+
+/** Moves the roots of `ids` by one world delta (the inspector's X and Y for several shapes). Locked roots stay. Returns `shapes` itself when nothing moves. */
+export function moveSelection(shapes: Shape[], ids: string[], dx: number, dy: number): Shape[] {
+  const present = new Set(shapes.map((shape) => shape.id));
+  const locked = lockedIds(shapes);
+  const moves = new Map<string, { dx: number; dy: number }>();
+  for (const id of selectionRoots(shapes, ids.filter((one) => present.has(one)))) if (!locked.has(id)) moves.set(id, { dx, dy });
+  return applyWorldMoves(shapes, moves);
 }
