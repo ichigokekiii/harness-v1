@@ -5,7 +5,7 @@ import { layerName, layerTool } from "@/components/space/space-utils";
 import { cn } from "@/lib/cn";
 import type { Shape } from "@/lib/domain";
 
-export function LayerTree({ shapes, selectedId, onSelect }: { shapes: Shape[]; selectedId: string | null; onSelect: (id: string) => void }) {
+export function LayerTree({ shapes, selectedIds, onSelect }: { shapes: Shape[]; selectedIds: string[]; onSelect: (id: string, additive: boolean) => void }) {
   const roots = shapes.filter((shape) => !shape.parentId);
   function render(shape: Shape, depth: number) {
     const kids = shapes.filter((item) => item.parentId === shape.id);
@@ -15,10 +15,10 @@ export function LayerTree({ shapes, selectedId, onSelect }: { shapes: Shape[]; s
         <button
           type="button"
           aria-label={`Layer ${name}`}
-          aria-pressed={shape.id === selectedId}
-          className={cn("flex h-8 w-full min-w-0 items-center gap-2 rounded-md pr-2 text-left text-13 text-ink hover:bg-soft/70", shape.id === selectedId && "bg-soft")}
+          aria-pressed={selectedIds.includes(shape.id)}
+          className={cn("flex h-8 w-full min-w-0 items-center gap-2 rounded-md pr-2 text-left text-13 text-ink hover:bg-soft/70", selectedIds.includes(shape.id) && "bg-soft")}
           style={{ paddingLeft: 8 + depth * 12 }}
-          onClick={() => onSelect(shape.id)}
+          onClick={(event) => onSelect(shape.id, event.shiftKey)}
         >
           <ToolIcon tool={layerTool(shape)} size={14} />
           <span className="truncate">{name}</span>

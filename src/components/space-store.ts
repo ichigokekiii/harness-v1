@@ -5,9 +5,6 @@ import type { AgentEntry, Board, Shape, Tool } from "@/lib/domain";
 
 type Snap = { shapes: Shape[]; log: AgentEntry[] };
 
-/** A board shape plus Space-only fields. `rotation` is degrees clockwise around the center; missing means 0. */
-export type SpaceShape = Shape & { rotation?: number };
-
 export function normalizeDeg(value: number) {
   if (!Number.isFinite(value)) return 0;
   const deg = ((value % 360) + 360) % 360;
@@ -15,30 +12,52 @@ export function normalizeDeg(value: number) {
 }
 
 export function rotationOf(shape: Shape) {
-  const value = (shape as SpaceShape).rotation;
+  const value = shape.rotation;
   return typeof value === "number" ? normalizeDeg(value) : 0;
 }
 
 /** Older boards have no rotation, and a bad value from the server must not reach CSS. */
 function migrateRotation(shape: Shape): Shape {
-  const value = (shape as SpaceShape).rotation;
+  const value = shape.rotation;
   if (value === undefined) return shape;
-  const next: SpaceShape = { ...shape };
+  const next: Shape = { ...shape };
   if (typeof value === "number" && Number.isFinite(value) && normalizeDeg(value) !== 0) next.rotation = normalizeDeg(value);
   else delete next.rotation;
   return next;
+}
+
+/** Drops an id whose ancestor is also in the list, so a move, copy or delete acts on each subtree once. Keeps order. */
+export function selectionRoots(shapes: Shape[], ids: string[]): string[] {
+  const parentOf = new Map(shapes.map((shape) => [shape.id, shape.parentId]));
+  const picked = new Set(ids);
+  return ids.filter((id) => {
+    for (let parent = parentOf.get(id); parent; parent = parentOf.get(parent)) if (picked.has(parent)) return false;
+    return true;
+  });
+}
+
+/** The object the single-object inspector shows. */
+export const selectPrimary = (state: SpaceState) => state.selectedIds[0] ?? null;
+
+/** Keeps only ids that still name a shape, once each, in order. */
+function existing(shapes: Shape[], ids: string[]) {
+  const known = new Set(shapes.map((shape) => shape.id));
+  return ids.filter((id, index) => known.has(id) && ids.indexOf(id) === index);
 }
 
 type SpaceState = {
   board: Board | null;
   past: Snap[];
   future: Snap[];
-  selectedId: string | null;
+  /** [] is nothing; order is selection order, and the first id is the primary. */
+  selectedIds: string[];
   tool: Tool;
   load: (board: Board) => void;
   setTool: (tool: Tool) => void;
-  select: (id: string | null) => void;
-  patch: (id: string, partial: Partial<SpaceShape>) => void;
+  select: (ids: string[]) => void;
+  toggleSelect: (id: string) => void;
+  selectAll: () => void;
+  patch: (id: string, partial: Partial<Shape>) => void;
   remember: (before: Snap) => void;
   addShape: (shape: Shape) => void;
   removeSelected: () => void;
@@ -52,14 +71,28 @@ export const useSpace = create<SpaceState>((set) => ({
   board: null,
   past: [],
   future: [],
-  selectedId: null,
+  selectedIds: [],
   tool: "select",
   load: (board) => {
     const shapes = nestParts(structuredClone(board.shapes)).map(migrateRotation);
-    set({ board: { ...structuredClone(board), shapes }, past: [], future: [], selectedId: shapes[0]?.id ?? null });
+    set({ board: { ...structuredClone(board), shapes }, past: [], future: [], selectedIds: shapes[0] ? [shapes[0].id] : [] });
   },
   setTool: (tool) => set({ tool }),
-  select: (selectedId) => set({ selectedId }),
+  select: (ids) => set((state) => ({ selectedIds: existing(state.board?.shapes ?? [], ids) })),
+  toggleSelect: (id) =>
+    set((state) => {
+      if (!state.board?.shapes.some((shape) => shape.id === id)) return state;
+      return { selectedIds: state.selectedIds.includes(id) ? state.selectedIds.filter((item) => item !== id) : [...state.selectedIds, id] };
+    }),
+  // The children of the selection's common parent (the top level when nothing is selected or the parents differ).
+  selectAll: () =>
+    set((state) => {
+      if (!state.board) return state;
+      const { shapes } = state.board;
+      const parents = new Set(state.selectedIds.map((id) => shapes.find((shape) => shape.id === id)?.parentId));
+      const scope = parents.size === 1 ? [...parents][0] : undefined;
+      return { selectedIds: shapes.filter((shape) => shape.parentId === scope).map((shape) => shape.id) };
+    }),
   patch: (id, partial) =>
     set((state) => ({
       board: state.board
@@ -75,19 +108,19 @@ export const useSpace = create<SpaceState>((set) => ({
       return {
         past: [...state.past, before].slice(-50),
         future: [],
-        selectedId: shape.id,
+        selectedIds: [shape.id],
         board: { ...state.board, shapes: [...state.board.shapes, ...pieces] },
       };
     }),
   removeSelected: () =>
     set((state) => {
-      if (!state.board || !state.selectedId) return state;
+      if (!state.board || !state.selectedIds.length) return state;
       const before = { shapes: structuredClone(state.board.shapes), log: structuredClone(state.board.log) };
       return {
         past: [...state.past, before].slice(-50),
         future: [],
-        selectedId: null,
-        board: { ...state.board, shapes: dropIds(state.board.shapes, state.selectedId) },
+        selectedIds: [],
+        board: { ...state.board, shapes: dropIds(state.board.shapes, selectionRoots(state.board.shapes, state.selectedIds)) },
       };
     }),
   reorder: (id, direction) =>
@@ -112,6 +145,7 @@ export const useSpace = create<SpaceState>((set) => ({
       return {
         past: state.past.slice(0, -1),
         future: [current, ...state.future],
+        selectedIds: existing(previous.shapes, state.selectedIds),
         board: { ...state.board, shapes: previous.shapes, log: previous.log },
       };
     }),
@@ -123,6 +157,7 @@ export const useSpace = create<SpaceState>((set) => ({
       return {
         past: [...state.past, current],
         future: state.future.slice(1),
+        selectedIds: existing(next.shapes, state.selectedIds),
         board: { ...state.board, shapes: next.shapes, log: next.log },
       };
     }),
@@ -182,8 +217,8 @@ export function nestParts(shapes: Shape[]): Shape[] {
   });
 }
 
-function dropIds(shapes: Shape[], selectedId: string) {
-  const drop = new Set([selectedId]);
+function dropIds(shapes: Shape[], roots: string[]) {
+  const drop = new Set(roots);
   let grew = true;
   while (grew) {
     grew = false;

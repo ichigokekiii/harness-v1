@@ -2,7 +2,7 @@
 
 import { ArrowClockwise } from "@phosphor-icons/react";
 import { useRef, useState } from "react";
-import { normalizeDeg, rotationOf, snapshot, useSpace } from "@/components/space-store";
+import { normalizeDeg, rotationOf, selectPrimary, snapshot, useSpace } from "@/components/space-store";
 import { MIN_H, MIN_W, kindName, layerName } from "@/components/space/space-utils";
 import { cn } from "@/lib/cn";
 import type { Shape } from "@/lib/domain";
@@ -13,16 +13,22 @@ const inspectorField =
 /** Figma-style right rail: layout first, then the fields the selected kind actually has. */
 export function SpaceInspector({ hidden, onRevise }: { hidden: boolean; onRevise: () => void }) {
   const board = useSpace((state) => state.board)!;
-  const selectedId = useSpace((state) => state.selectedId);
+  const selectedIds = useSpace((state) => state.selectedIds);
+  const primary = useSpace(selectPrimary);
   const patch = useSpace((state) => state.patch);
   const remember = useSpace((state) => state.remember);
-  const selected = board.shapes.find((shape) => shape.id === selectedId) ?? null;
+  const selected = board.shapes.find((shape) => shape.id === primary) ?? null;
   const frameText = selected?.kind === "frame" ? board.shapes.find((item) => item.parentId === selected.id && item.kind === "text") ?? null : null;
 
   return (
     <aside className={cn("min-w-0 overflow-y-auto overflow-x-hidden border-l border-line bg-sidebar", hidden && "hidden")} aria-label="Inspector">
       <h2 className="px-4 pb-1 pt-4 text-13 font-medium">Inspector</h2>
-      {selected ? (
+      {selectedIds.length > 1 ? (
+        <div className="px-4 pt-3 text-13">
+          <p className="font-medium text-ink">{selectedIds.length} objects selected</p>
+          <p className="mt-1 text-12 text-muted">Edit one object to see its fields.</p>
+        </div>
+      ) : selected ? (
         <div className="text-12 text-muted">
           <p className="flex items-baseline gap-2 px-4 pt-3 text-13 font-medium text-ink">
             <span className="min-w-0 truncate">{layerName(selected)}</span>

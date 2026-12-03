@@ -17,12 +17,15 @@ const cornerSign: Record<Corner, { x: -1 | 1; y: -1 | 1 }> = {
   se: { x: 1, y: 1 },
 };
 
-export function ShapeView({ shape, locked, zoom, parentRotation = 0 }: { shape: Shape; locked: boolean; zoom: number; parentRotation?: number }) {
+export function ShapeView({ shape, readOnly, zoom, parentRotation = 0 }: { shape: Shape; readOnly: boolean; zoom: number; parentRotation?: number }) {
   const select = useSpace((state) => state.select);
+  const toggleSelect = useSpace((state) => state.toggleSelect);
   const patch = useSpace((state) => state.patch);
   const remember = useSpace((state) => state.remember);
   const board = useSpace((state) => state.board);
-  const selected = useSpace((state) => state.selectedId) === shape.id;
+  const selected = useSpace((state) => state.selectedIds.includes(shape.id));
+  // Handles show for a lone selection only: moving or resizing several at once is not built yet.
+  const alone = useSpace((state) => state.selectedIds.length === 1);
   const children = board?.shapes.filter((item) => item.parentId === shape.id) ?? [];
   const textLike = shape.kind === "text" || shape.kind === "comment";
   const picture = Boolean(shape.image) && !shape.text;
@@ -116,6 +119,8 @@ export function ShapeView({ shape, locked, zoom, parentRotation = 0 }: { shape: 
       // The name carries the full visible text so it matches what is on screen (axe label-content-name-mismatch).
       aria-label={picture ? "Picture" : (shape.text || (shape.kind === "frame" ? "Frame" : shape.kind)).replace(/\s+/g, " ").trim()}
       aria-pressed={editing || shape.kind === "frame" ? undefined : selected}
+      data-shape-id={shape.id}
+      data-selected={selected ? "true" : undefined}
       className={cn(
         "absolute border text-left",
         shape.kind === "frame" ? "overflow-visible shadow-[0_1px_2px_rgb(38_37_30/6%),0_6px_20px_-10px_rgb(38_37_30/18%)]" : selected ? "overflow-visible" : "overflow-hidden",
@@ -149,8 +154,12 @@ export function ShapeView({ shape, locked, zoom, parentRotation = 0 }: { shape: 
       onPointerDown={(event) => {
         if (editing) return;
         event.stopPropagation();
-        select(shape.id);
-        if (locked || !board) return;
+        if (event.shiftKey && !readOnly) {
+          toggleSelect(shape.id);
+          return;
+        }
+        select([shape.id]);
+        if (readOnly || !board) return;
         const before = snapshot(board);
         const start = { x: event.clientX, y: event.clientY, sx: shape.x, sy: shape.y };
         let moved = false;
@@ -168,7 +177,7 @@ export function ShapeView({ shape, locked, zoom, parentRotation = 0 }: { shape: 
         window.addEventListener("pointerup", up);
       }}
     >
-      {shape.kind === "frame" ? children.map((child) => <ShapeView key={child.id} zoom={zoom} shape={child} locked={locked} parentRotation={parentRotation + rotation} />) : null}
+      {shape.kind === "frame" ? children.map((child) => <ShapeView key={child.id} zoom={zoom} shape={child} readOnly={readOnly} parentRotation={parentRotation + rotation} />) : null}
       {picture ? <div className="pointer-events-none absolute inset-0 bg-cover bg-center" style={{ backgroundImage: `url(${shape.image})` }} aria-hidden /> : null}
       {textLike && editing ? (
         <textarea
@@ -187,7 +196,7 @@ export function ShapeView({ shape, locked, zoom, parentRotation = 0 }: { shape: 
       ) : null}
       {textLike && !editing ? <div className="pointer-events-none whitespace-pre-wrap">{shape.text}</div> : null}
       {shape.kind === "draw" ? <div className="pointer-events-none">Drawing</div> : null}
-      {selected && !locked && !editing ? (
+      {selected && alone && !readOnly && !editing ? (
         <>
           {corners.map((corner) => (
             <span

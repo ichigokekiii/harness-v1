@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { snapshot, useSpace } from "@/components/space-store";
+import { selectPrimary, snapshot, useSpace } from "@/components/space-store";
 import type { AgentEntry } from "@/lib/domain";
 import { draftedLabel, frameCount } from "@/lib/space-log";
 
@@ -13,9 +13,11 @@ export function useAgentDraft() {
   const [prompt, setPrompt] = useState("");
 
   function generate(revise = false) {
-    const { board, selectedId, patch, addShape, updateBoard, remember } = useSpace.getState();
+    const { board, patch, addShape, updateBoard, remember } = useSpace.getState();
     if (!board) return;
-    const selected = board.shapes.find((shape) => shape.id === selectedId) ?? null;
+    // Several frames selected: only the primary is revised (until the Agent revises every selection).
+    const primary = selectPrimary(useSpace.getState());
+    const selected = board.shapes.find((shape) => shape.id === primary) ?? null;
     const before = snapshot(board);
     const id = () => `log-${crypto.randomUUID().slice(0, 8)}`;
     const entries: AgentEntry[] = [...board.log, { id: id(), kind: "user", text: prompt || "Revise this section", at: new Date().toISOString() }];

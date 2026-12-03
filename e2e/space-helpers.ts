@@ -42,6 +42,15 @@ export async function shapeBox(page: Page, name: string | RegExp): Promise<{ x: 
   return box;
 }
 
+/** The screen box of one shape on the canvas, found by its `data-shape-id` (the seeded ids are `seed-1`, `seed-2` and so on). */
+export async function shapeBoxById(page: Page, id: string): Promise<{ x: number; y: number; width: number; height: number }> {
+  const shape = page.getByRole("region", { name: "Canvas" }).locator(`[data-shape-id="${id}"]`);
+  await expect(shape).toHaveCount(1);
+  const box = await shape.boundingBox();
+  if (!box) throw new Error(`No box for the shape ${id}`);
+  return box;
+}
+
 /** A pointer drag in screen pixels. `modifiers` are held for the whole drag (for example "Shift"). */
 export async function dragBy(page: Page, from: { x: number; y: number }, to: { x: number; y: number }, opts: { steps?: number; modifiers?: string[] } = {}): Promise<void> {
   const keys = opts.modifiers ?? [];

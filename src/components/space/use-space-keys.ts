@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { snapshot, useSpace } from "@/components/space-store";
+import { selectionRoots, snapshot, useSpace } from "@/components/space-store";
 
 const arrows = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
 
@@ -9,12 +9,13 @@ function isTyping(target: EventTarget | null) {
   return target instanceof HTMLElement && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable);
 }
 
-/** Undo/redo, Delete/Backspace, Escape to deselect, arrows to nudge (Shift for 10px). Never fires while typing. */
+/** Undo/redo, Delete/Backspace, select all, Escape to deselect, arrows to nudge (Shift for 10px). Never fires while typing or on a phone (view-only). */
 export function useSpaceKeys({ phone }: { phone: boolean }) {
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
+      if (phone) return;
       const typing = isTyping(event.target);
-      const { board, selectedId, select, setTool, patch, remember, removeSelected, undo, redo } = useSpace.getState();
+      const { board, selectedIds, select, selectAll, setTool, patch, remember, removeSelected, undo, redo } = useSpace.getState();
       const mod = event.metaKey || event.ctrlKey;
       const key = event.key.toLowerCase();
       const z = key === "z" || event.code === "KeyZ";
@@ -26,12 +27,16 @@ export function useSpaceKeys({ phone }: { phone: boolean }) {
         else undo();
         return;
       }
-      if (typing || phone || !board) return;
-      const selected = board.shapes.find((shape) => shape.id === selectedId) ?? null;
-      if (event.key === "Escape") {
-        if (!selected && useSpace.getState().tool === "select") return;
+      if (typing || !board) return;
+      if (mod && !event.altKey && !event.shiftKey && (key === "a" || event.code === "KeyA")) {
         event.preventDefault();
-        select(null);
+        selectAll();
+        return;
+      }
+      if (event.key === "Escape") {
+        if (!selectedIds.length && useSpace.getState().tool === "select") return;
+        event.preventDefault();
+        select([]);
         setTool("select");
         return;
       }
@@ -40,13 +45,17 @@ export function useSpaceKeys({ phone }: { phone: boolean }) {
         removeSelected();
         return;
       }
-      if (selected && !mod && arrows.includes(event.key)) {
+      if (selectedIds.length && !mod && arrows.includes(event.key)) {
         event.preventDefault();
         const step = event.shiftKey ? 10 : 1;
         const before = snapshot(board);
-        const partial =
-          event.key === "ArrowUp" ? { y: selected.y - step } : event.key === "ArrowDown" ? { y: selected.y + step } : event.key === "ArrowLeft" ? { x: selected.x - step } : { x: selected.x + step };
-        patch(selected.id, partial);
+        for (const id of selectionRoots(board.shapes, selectedIds)) {
+          const shape = board.shapes.find((item) => item.id === id);
+          if (!shape) continue;
+          const partial =
+            event.key === "ArrowUp" ? { y: shape.y - step } : event.key === "ArrowDown" ? { y: shape.y + step } : event.key === "ArrowLeft" ? { x: shape.x - step } : { x: shape.x + step };
+          patch(id, partial);
+        }
         remember(before);
       }
     }

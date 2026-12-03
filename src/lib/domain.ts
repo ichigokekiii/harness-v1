@@ -275,6 +275,8 @@ export type Shape = {
   points?: { x: number; y: number }[];
   slide: boolean;
   image?: string;
+  /** Degrees clockwise around the center; missing means 0. */
+  rotation?: number;
 };
 
 export type AgentEntry =

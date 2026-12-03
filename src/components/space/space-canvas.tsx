@@ -113,7 +113,7 @@ export function SpaceCanvas({ phone, hidden }: { phone: boolean; hidden: boolean
       >
         <div style={{ transform: `translate(${cam.x}px, ${cam.y}px) scale(${cam.z})`, transformOrigin: "0 0" }}>
           {visible.map((shape, index) => (
-            <ShapeView key={shape.id} zoom={cam.z} shape={board.mode === "slides" ? { ...shape, x: 40 + index * 700, y: 40, w: 640, h: 360 } : shape} locked={phone} />
+            <ShapeView key={shape.id} zoom={cam.z} shape={board.mode === "slides" ? { ...shape, x: 40 + index * 700, y: 40, w: 640, h: 360 } : shape} readOnly={phone} />
           ))}
         </div>
       </div>
