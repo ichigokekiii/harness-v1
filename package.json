@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "verify:fixtures": "tsx scripts/verify-fixtures.ts",
     "verify:chat": "tsx scripts/verify-chat.ts",
+    "verify:space": "tsx scripts/verify-space.ts",
     "test:e2e": "playwright test"
   },
   "dependencies": {
