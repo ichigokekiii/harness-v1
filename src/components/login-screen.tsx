@@ -1,6 +1,7 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
+import { useQueryClient } from "@tanstack/react-query";
 import { motion, useReducedMotion } from "motion/react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -22,6 +23,7 @@ const field =
 
 export function LoginScreen() {
   const router = useRouter();
+  const client = useQueryClient();
   const params = useSearchParams();
   const failed = params.get("error") === "google";
   const [error, setError] = useState<string | null>(failed ? "Google sign-in is not set up on this server." : null);
@@ -32,6 +34,8 @@ export function LoginScreen() {
     setError(null);
     try {
       const result = await call<{ home: string }>("/api/auth/login", { method: "POST", body: values });
+      // A leftover cache from whoever used this tab before must not show while this person's data loads.
+      client.clear();
       router.push(result.home);
       router.refresh();
     } catch (caught) {

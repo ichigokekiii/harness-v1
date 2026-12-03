@@ -757,6 +757,34 @@ test.describe("chat", () => {
       expect(home.reasons).toEqual(before.reasons);
     });
   });
+  test.describe("Sign-out", () => {
+    test("the next person never sees the previous person's chats while their own load", async ({ page }) => {
+      await login(page, "faculty");
+      await page.goto("/chat/thread-ecosystems");
+      const sidebar = page.getByRole("complementary").first();
+      await expect(sidebar.getByText("Grade 7 ecosystems").first()).toBeVisible();
+      await page.getByRole("button", { name: /Demo Teacher/ }).last().click();
+      await page.getByRole("menuitem", { name: "Log out" }).click();
+      await page.waitForURL(/\/login/);
+      // Mira's chat list is held back, as on a slow connection. Nothing of the last person's may show meanwhile.
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await page.route(/\/api\/harness\/threads(\?.*)?$/, async (route) => {
+        await gate;
+        await route.continue();
+      });
+      await page.getByLabel("Username").fill("mira");
+      await page.getByLabel("Password").fill("123456");
+      await page.getByRole("button", { name: "Log in" }).click();
+      await page.waitForURL((url) => !url.pathname.startsWith("/login"));
+      await page.waitForTimeout(600);
+      await expect(page.getByText("Grade 7 ecosystems", { exact: true })).toHaveCount(0);
+      release();
+    });
+  });
+
   test.describe("History", () => {
     type ThreadRow = { id: string; title: string; pinned?: boolean; match?: string | null };
 
