@@ -5,7 +5,8 @@ import { FIT_PADDING, MAX_ZOOM, MIN_ZOOM, normalizeDeg } from "../src/components
 import { runShortcut } from "../src/components/space/use-space-keys";
 import type { Board, Shape } from "../src/lib/domain";
 import { boundsOf, displayLayout, fitCamera, marqueeHits, resolveTarget, scopeOf, toLocal, toWorld, visibleShapes, worldBounds, worldDeltaToLocal, worldOf } from "../src/lib/space-geometry";
-import { fitAllGroups, fitGroupBounds, isHidden, isLocked, simplifyStroke, strokeExtent, strokeToShape } from "../src/lib/space-ops";
+import { cloneSubtrees, fitAllGroups, fitGroupBounds, isHidden, isLocked, simplifyStroke, strokeExtent, strokeToShape } from "../src/lib/space-ops";
+import { copySelection, cutSelection, duplicateSelection, pasteClipboard, useSpaceClipboard } from "../src/components/space-clipboard";
 
 // Space checks. Later Phase 4a tasks append blocks below, each marked `// P4.n topic`.
 const check = (label: string, actual: unknown, wanted: unknown) => {
@@ -766,7 +767,7 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   store.getState().setViewport({ w: 800, h: 600 });
   let saves = 0;
   const fake = { preventDefault() {}, shiftKey: false, key: "", code: "", repeat: false, target: null } as unknown as KeyboardEvent;
-  for (const row of shortcuts) runShortcut(row.id, fake, { onSave: () => { saves += 1; } });
+  for (const row of shortcuts) runShortcut(row.id, fake, { onSave: () => { saves += 1; }, notify: () => {} });
   check("every shortcut id is handled", saves, 1);
 
   // Matching: tool keys by `event.key`, never with a modifier; digits by `event.code`.
@@ -774,7 +775,8 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   check("v is the select tool", press({ key: "v" }), "tool-select");
   check("caps lock V is still the select tool", press({ key: "V" }), "tool-select");
   check("Shift+R is no tool key", press({ key: "R", shiftKey: true }), null);
-  check("Ctrl+V is no tool key", press({ key: "v", ctrlKey: true }), null);
+  check("Ctrl+V is paste, never the select tool", press({ key: "v", ctrlKey: true }), "paste");
+  check("Ctrl+B is no tool key", press({ key: "b", ctrlKey: true }), null);
   check("Alt+F is no tool key", press({ key: "f", altKey: true }), null);
   check("Shift+1 by code", press({ key: "!", code: "Digit1", shiftKey: true }), "fit-all");
   check("plain 1 is nothing", press({ key: "1", code: "Digit1" }), null);
@@ -809,4 +811,151 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   const flat = strokeToShape([{ x: 10, y: 10 }, { x: 60, y: 10 }], 4);
   check("a flat line still has the line width as its height", [flat.h, flat.points.every((p) => p.y === 2)], [4, true]);
   check("strokeExtent is the points plus half the width", strokeExtent(made.points, 4), { w: 84, h: 104 });
+}
+
+// P4.10 clone
+{
+  const near = (label: string, actual: number[], wanted: number[]) => {
+    if (actual.length !== wanted.length || actual.some((value, index) => !(Math.abs(value - wanted[index]) <= 1e-6))) {
+      console.error(`${label}: expected ${JSON.stringify(wanted)}, got ${JSON.stringify(actual)}`);
+      process.exit(1);
+    }
+  };
+  const counter = () => {
+    let n = 0;
+    return () => `n${(n += 1)}`;
+  };
+  const place = (set: Shape[], id: string) => {
+    const entry = toWorld(set, id);
+    return [entry.cx, entry.cy, entry.w, entry.h, entry.rot];
+  };
+  const tree = [
+    shape("f", { kind: "frame", x: 100, y: 50, w: 300, h: 200, fill: "#ffffff" }),
+    shape("f-text", { kind: "text", parentId: "f", x: 10, y: 20, w: 100, h: 30, text: "Hello" }),
+    shape("r", { x: 500, y: 40 }),
+    shape("n1", { x: 700 }),
+  ];
+
+  // Ids are all new, unique, and skip the ones the board already has (n1 is taken).
+  const made = cloneSubtrees(tree, ["f"], { offset: { x: 10, y: 10 }, parentId: null, newId: counter() });
+  check("a frame with a text child clones to two shapes", made.length, 2);
+  check("clone ids are new and unique", made.map((item) => item.id), ["n2", "n3"]);
+  check("clone ids never collide with the board", made.some((item) => tree.some((old) => old.id === item.id)), false);
+  check("the text child points at the new frame", [made[1]?.parentId, made[0]?.parentId], [made[0]?.id, undefined]);
+  check("the clone is one child, not two", made.filter((item) => item.parentId === made[0]?.id).length, 1);
+  near("the root moves by the offset", [made[0]?.x ?? NaN, made[0]?.y ?? NaN], [110, 60]);
+  near("the child keeps its local box", [made[1]?.x ?? NaN, made[1]?.y ?? NaN, made[1]?.w ?? NaN, made[1]?.h ?? NaN], [10, 20, 100, 30]);
+  check("the input board is not touched", tree.map((item) => [item.id, item.x, item.y]), [["f", 100, 50], ["f-text", 10, 20], ["r", 500, 40], ["n1", 700, 0]]);
+
+  // A descendant listed with its parent is not cloned twice.
+  check("a selected child under a selected frame clones once", cloneSubtrees(tree, ["f", "f-text"], { offset: { x: 0, y: 0 }, parentId: null, newId: counter() }).length, 2);
+  check("an unknown id clones nothing", cloneSubtrees(tree, ["nope"], { offset: { x: 0, y: 0 }, parentId: null, newId: counter() }), []);
+
+  // A child alone becomes a top-level shape at its world position plus the offset.
+  const alone = cloneSubtrees(tree, ["f-text"], { offset: { x: 10, y: 10 }, parentId: null, newId: counter() });
+  check("a lone child lands at the top level", [alone.length, alone[0]?.parentId], [1, undefined]);
+  near("a lone child keeps its world position, plus the offset", [alone[0]?.x ?? NaN, alone[0]?.y ?? NaN], [120, 80]);
+
+  // A rotated parent: world position and rotation survive a clone to the top level and into another parent.
+  const turned = [shape("p", { kind: "frame", x: 100, y: 50, w: 300, h: 200, rotation: 90 }), shape("k", { kind: "text", parentId: "p", x: 10, y: 20, w: 100, h: 30, rotation: 15 }), shape("q", { x: 600, y: 300, w: 80, h: 40, rotation: 30 })];
+  const out = cloneSubtrees(turned, ["k"], { offset: { x: 0, y: 0 }, parentId: null, newId: counter() });
+  near("a child of a rotated parent keeps its world box and rotation at the top level", place([...turned, ...out], out[0]?.id ?? ""), place(turned, "k"));
+  const into = cloneSubtrees(turned, ["q"], { offset: { x: 0, y: 0 }, parentId: "p", newId: counter() });
+  check("a clone into a parent points at it", into[0]?.parentId, "p");
+  near("a clone into a rotated parent keeps its world box and rotation", place([...turned, ...into], into[0]?.id ?? ""), place(turned, "q"));
+  const shifted = cloneSubtrees(turned, ["q"], { offset: { x: 10, y: 20 }, parentId: "p", newId: counter() });
+  const [qx, qy, qw, qh, qr] = place(turned, "q");
+  near("the offset is in world pixels even inside a rotated parent", place([...turned, ...shifted], shifted[0]?.id ?? ""), [qx + 10, qy + 20, qw, qh, qr]);
+  check("a missing parent makes a top-level clone", cloneSubtrees(tree, ["r"], { offset: { x: 0, y: 0 }, parentId: "gone", newId: counter() })[0]?.parentId, undefined);
+
+  // locked and hidden stay as the originals had them, children too.
+  const flagged = [shape("lf", { kind: "frame", locked: true, hidden: true }), shape("lc", { parentId: "lf", locked: true }), shape("free")];
+  const flags = cloneSubtrees(flagged, ["lf"], { offset: { x: 10, y: 10 }, parentId: null, newId: counter() });
+  check("locked and hidden are carried to every clone", flags.map((item) => [item.locked, item.hidden]), [[true, true], [true, undefined]]);
+  check("a free shape stays free", cloneSubtrees(flagged, ["free"], { offset: { x: 0, y: 0 }, parentId: null, newId: counter() }).map((item) => [item.locked, item.hidden]), [[undefined, undefined]]);
+
+  // The four keys come from the one table, by chord only.
+  const chord = (init: Partial<KeyboardEvent>) => shortcutFor({ key: "", code: "", shiftKey: false, ctrlKey: false, metaKey: false, altKey: false, ...init } as KeyboardEvent);
+  check("the clipboard chords", [chord({ key: "c", metaKey: true }), chord({ key: "x", ctrlKey: true }), chord({ key: "v", metaKey: true }), chord({ key: "d", metaKey: true })], ["copy", "cut", "paste", "duplicate"]);
+  check("plain c is still the Comment tool, and d is nothing", [chord({ key: "c" }), chord({ key: "d" })], ["tool-comment", null]);
+  check("the chords show as ⌘C ⌘X ⌘V ⌘D", ["copy", "cut", "paste", "duplicate"].map((id) => formatKeys(shortcuts.find((row) => row.id === id)?.keys ?? "", true)), ["⌘C", "⌘X", "⌘V", "⌘D"]);
+
+  // The store side: copy, paste (+10 each time), duplicate, cut.
+  const store = useSpace;
+  const clip = useSpaceClipboard;
+  // The P4.6 block above ran every shortcut, copy included.
+  clip.setState({ shapes: [], roots: [], pastes: 0 });
+  const first = () => store.getState().board?.shapes ?? [];
+  const added = (before: Shape[]) => first().filter((item) => !before.some((old) => old.id === item.id));
+  store.getState().load(boardOf([shape("a", { x: 100, y: 50 }), shape("b", { x: 300, y: 50 }), shape("lock", { x: 500, y: 50, locked: true })]));
+  check("an empty clipboard pastes nothing", [pasteClipboard(), first().length], ["nothing", 3]);
+  store.getState().select(["a"]);
+  check("copy reports done and leaves the board alone", [copySelection(), first().length, store.getState().past.length], ["done", 3, 0]);
+  const xs: number[] = [];
+  for (let paste = 1; paste <= 3; paste += 1) {
+    const before = first();
+    check(`paste ${paste} is done`, pasteClipboard(), "done");
+    const fresh = added(before);
+    check(`paste ${paste} adds one shape and selects it`, [fresh.length, store.getState().selectedIds], [1, fresh.map((item) => item.id)]);
+    xs.push(fresh[0]?.x ?? NaN);
+  }
+  check("repeated pastes land 10, 20 and 30 from the original", xs, [110, 120, 130]);
+  check("each paste is one history step", store.getState().past.length, 3);
+  check("pasted ids are unique", new Set(ids()).size, ids()?.length);
+  store.getState().undo();
+  check("undo takes the last paste away", first().length, 5);
+
+  // A new copy restarts the count.
+  store.getState().select(["b"]);
+  copySelection();
+  const beforeB = first();
+  pasteClipboard();
+  check("a new copy restarts at 10", added(beforeB)[0]?.x, 310);
+
+  // The clipboard outlives a board switch and is not part of the board.
+  store.getState().load({ ...boardOf([shape("z", { x: 20, y: 30 })]), id: "b2" });
+  check("the clipboard survives loading another board", clip.getState().roots.length, 1);
+  check("the clipboard is not part of the board", "clipboard" in (store.getState().board ?? {}), false);
+  const beforeZ = first();
+  pasteClipboard();
+  const pasted = added(beforeZ);
+  check("paste on another board keeps the world position, plus the next offset", [pasted[0]?.x, pasted[0]?.y], [320, 70]);
+
+  // Duplicate stays in the parent, +10, selects the copy, and leaves the clipboard and the paste count alone.
+  store.getState().load(boardOf([shape("f", { kind: "frame", x: 100, y: 50, w: 300, h: 200 }), shape("t", { kind: "text", parentId: "f", x: 10, y: 20, w: 100, h: 30 })]));
+  store.getState().select(["t"]);
+  const beforeDup = first();
+  check("duplicate is done", duplicateSelection(), "done");
+  const dup = added(beforeDup);
+  check("a duplicated child stays in its parent, 10 px along", [dup.length, dup[0]?.parentId, dup[0]?.x, dup[0]?.y], [1, "f", 20, 30]);
+  check("the duplicate is selected", store.getState().selectedIds, [dup[0]?.id]);
+  check("duplicate is one history step", store.getState().past.length, 1);
+
+  // Cut: copies, removes, one step; a locked shape is not cut and the clipboard keeps what it had.
+  store.getState().load(boardOf([shape("c1", { x: 10 }), shape("c2", { x: 200, locked: true })]));
+  store.getState().select(["c2"]);
+  const keep = clip.getState().roots.slice();
+  check("a locked shape is not cut", [cutSelection(), first().map((item) => item.id), clip.getState().roots], ["nothing", ["c1", "c2"], keep]);
+  store.getState().select(["c1"]);
+  check("cut copies and removes in one step", [cutSelection(), first().map((item) => item.id), store.getState().past.length, clip.getState().roots.length], ["done", ["c2"], 1, 1]);
+  store.getState().undo();
+  check("undo brings the cut shape back", first().map((item) => item.id), ["c1", "c2"]);
+
+  // Slides: only top-level frames copy; anything else says so.
+  store.getState().load(boardOf([shape("s1", { kind: "frame", x: 0, y: 0, w: 640, h: 360 }), shape("s1-text", { kind: "text", parentId: "s1", x: 10, y: 10, w: 100, h: 30 })], "slides"));
+  store.getState().select(["s1-text"]);
+  check("a part inside a slide is refused in Slides", [copySelection(), duplicateSelection(), first().length], ["slides", "slides", 2]);
+  store.getState().select(["s1"]);
+  const beforeSlide = first();
+  check("a slide duplicates in Slides", duplicateSelection(), "done");
+  check("a duplicated slide brings its text", [added(beforeSlide).length, added(beforeSlide).filter((item) => item.kind === "frame").length], [2, 1]);
+  copySelection();
+  store.getState().select(["s1-text"]);
+  const beforePaste = first();
+  check("paste in Slides lands at the top level even with a part selected", [pasteClipboard(), added(beforePaste).filter((item) => !item.parentId).length], ["done", 1]);
+  store.getState().load(boardOf([shape("fr", { x: 0 })]));
+  store.getState().select(["fr"]);
+  copySelection();
+  store.getState().load(boardOf([shape("s2", { kind: "frame", w: 640, h: 360 })], "slides"));
+  check("a clipboard holding a rectangle is refused in Slides", [pasteClipboard(), first().length], ["slides", 1]);
 }

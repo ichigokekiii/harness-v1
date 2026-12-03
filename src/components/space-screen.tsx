@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { call } from "@/api/client";
+import { useToast } from "@/components/providers";
 import { Shell, StateMessage } from "@/components/shell";
 import { shouldLoad, useSpace } from "@/components/space-store";
 import { SpaceCanvas } from "@/components/space/space-canvas";
@@ -50,7 +51,8 @@ function Workspace({ documents, sync }: { documents: LibraryDocument[]; sync: Bo
   const [phone, setPhone] = useState(false);
   const [mobilePane, setMobilePane] = useState<Pane>("canvas");
   const agent = useAgentDraft();
-  useSpaceKeys({ phone, onSave: sync.save });
+  const toast = useToast();
+  useSpaceKeys({ phone, onSave: sync.save, onNotify: (text) => toast.push(text) });
   // The toolbar's Chat button asks for the Agent. On a compact screen the Agent pane is shown in the same render, so the prompt can take focus.
   const agentFocus = useSpace((state) => state.agentFocus);
   const [seenFocus, setSeenFocus] = useState(agentFocus);

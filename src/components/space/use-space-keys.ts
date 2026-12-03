@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { type ClipResult, copySelection, cutSelection, duplicateSelection, pasteClipboard } from "@/components/space-clipboard";
 import { selectionRoots, useSpace } from "@/components/space-store";
 import { type ShortcutId, shortcutFor } from "@/components/space/space-shortcuts";
+import { FREEFORM_ONLY_NOTE } from "@/components/space/space-utils";
 import { lockedIds } from "@/lib/space-ops";
 import { ZOOM_STEP } from "@/lib/space-math";
 
@@ -22,8 +24,16 @@ function isInteractive(target: EventTarget | null) {
   return target.closest("button, a[href], input, select, textarea, summary, [contenteditable]:not([contenteditable='false'])") !== null;
 }
 
+/** Takes the key and says what happened, unless there was nothing to act on. Slides says why it refused. */
+function reply(event: KeyboardEvent, ctx: { notify: (text: string) => void }, result: ClipResult, done: string | null) {
+  if (result === "nothing") return;
+  event.preventDefault();
+  if (result === "slides") ctx.notify(FREEFORM_ONLY_NOTE);
+  else if (done) ctx.notify(done);
+}
+
 /** Runs one shortcut. Every id in the table has a case here; an id with none does not compile. */
-export function runShortcut(id: ShortcutId, event: KeyboardEvent, ctx: { onSave: () => void }): void {
+export function runShortcut(id: ShortcutId, event: KeyboardEvent, ctx: { onSave: () => void; notify: (text: string) => void }): void {
   const state = useSpace.getState();
   // Save works without a board and while typing: the browser's own Save Page dialog would only get in the way.
   if (id === "save") {
@@ -87,6 +97,20 @@ export function runShortcut(id: ShortcutId, event: KeyboardEvent, ctx: { onSave:
       event.preventDefault();
       state.redo();
       return;
+    // With nothing to act on, copy, cut and paste keep their browser meaning (a copied sentence from the log, say). Duplicate always owns its key: the browser's is Bookmark.
+    case "copy":
+      reply(event, ctx, copySelection(), "Copied");
+      return;
+    case "cut":
+      reply(event, ctx, cutSelection(), "Cut");
+      return;
+    case "paste":
+      reply(event, ctx, pasteClipboard(), "Pasted");
+      return;
+    case "duplicate":
+      event.preventDefault();
+      reply(event, ctx, duplicateSelection(), null);
+      return;
     case "select-all":
       event.preventDefault();
       state.selectAll();
@@ -148,10 +172,12 @@ export function runShortcut(id: ShortcutId, event: KeyboardEvent, ctx: { onSave:
 }
 
 /** Every key in the shortcut table, run by id. Never fires while typing (except Save) or on a phone (view-only). */
-export function useSpaceKeys({ phone, onSave }: { phone: boolean; onSave: () => void }) {
+export function useSpaceKeys({ phone, onSave, onNotify }: { phone: boolean; onSave: () => void; onNotify: (text: string) => void }) {
   const save = useRef(onSave);
+  const notify = useRef(onNotify);
   useEffect(() => {
     save.current = onSave;
+    notify.current = onNotify;
   });
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -161,7 +187,7 @@ export function useSpaceKeys({ phone, onSave }: { phone: boolean; onSave: () => 
       const id = shortcutFor(event);
       if (!id) return;
       if (id !== "save" && isTyping(event.target)) return;
-      runShortcut(id, event, { onSave: () => save.current() });
+      runShortcut(id, event, { onSave: () => save.current(), notify: (text) => notify.current(text) });
     }
     // Space-hold ends when the key comes up, or when the window loses focus (the key-up would never arrive).
     function onKeyUp(event: KeyboardEvent) {

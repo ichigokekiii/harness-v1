@@ -1,0 +1,118 @@
+"use client";
+
+import { create } from "zustand";
+import { nestParts, selectionRoots, useSpace } from "@/components/space-store";
+import { newShapeId } from "@/components/space/space-utils";
+import type { Shape } from "@/lib/domain";
+import { scopeOf } from "@/lib/space-geometry";
+import { cloneSubtrees, isLocked, lockHolders } from "@/lib/space-ops";
+
+/**
+ * The board's clipboard. It lives here, beside the board and outside it, so it survives opening another board.
+ * It is in memory only: it is never written to `navigator.clipboard` (and never read from it), and it does not survive a reload.
+ */
+type ClipboardState = {
+  /** The copied subtrees: each root at the top level, at its world position, with its descendants. Ids are the clipboard's own. */
+  shapes: Shape[];
+  /** The ids of the roots in `shapes`, in board order. */
+  roots: string[];
+  /** How many times this copy has been pasted. Paste n lands 10 px times n along from the original. */
+  pastes: number;
+};
+
+export const useSpaceClipboard = create<ClipboardState>(() => ({ shapes: [], roots: [], pastes: 0 }));
+
+/** What a clipboard action did: `nothing` had nothing to act on, `slides` was refused because Slides only holds whole slides. */
+export type ClipResult = "done" | "nothing" | "slides";
+
+/** One paste or duplicate moves the copy this far down and right, in world pixels. */
+const STEP = 10;
+
+const clipId = () => `clip-${crypto.randomUUID().slice(0, 8)}`;
+
+/** A slide: a frame at the top level. */
+const isSlide = (shape: Shape | undefined) => shape?.kind === "frame" && !shape.parentId;
+
+/** The ids of the copies that are roots: those whose parent is not itself a copy. */
+const rootIdsOf = (copies: Shape[]) => copies.filter((shape) => !copies.some((other) => other.id === shape.parentId)).map((shape) => shape.id);
+
+/** A parent a copy can be put into: not a locked one (adding to it would change it). Otherwise the top level. */
+const openParent = (shapes: Shape[], id: string | null | undefined) => (id && !isLocked(shapes, id) ? id : null);
+
+function remember(shapes: Shape[], roots: string[]) {
+  const held = cloneSubtrees(shapes, roots, { offset: { x: 0, y: 0 }, parentId: null, newId: clipId });
+  useSpaceClipboard.setState({ shapes: held, roots: rootIdsOf(held), pastes: 0 });
+}
+
+/** Adds the copies on top as one history step and selects them. */
+function place(copies: Shape[]) {
+  const { commit, select } = useSpace.getState();
+  const added = nestParts(copies);
+  commit((draft) => ({ ...draft, shapes: [...draft.shapes, ...added] }));
+  select(rootIdsOf(copies));
+}
+
+/** Copies the selected objects. Locked and hidden ones are copied too. In Slides only slides can be copied. */
+export function copySelection(): ClipResult {
+  const { board, selectedIds } = useSpace.getState();
+  if (!board || !selectedIds.length) return "nothing";
+  const roots = selectionRoots(board.shapes, selectedIds);
+  if (board.mode === "slides" && !roots.every((id) => isSlide(board.shapes.find((shape) => shape.id === id)))) return "slides";
+  remember(board.shapes, roots);
+  return "done";
+}
+
+/** Copies the selected objects and deletes them in one step. A locked object, or one that holds a locked object, stays (the same rule as Delete). */
+export function cutSelection(): ClipResult {
+  const { board, selectedIds, removeSelected } = useSpace.getState();
+  if (!board || !selectedIds.length) return "nothing";
+  const held = lockHolders(board.shapes);
+  const roots = selectionRoots(board.shapes, selectedIds).filter((id) => !held.has(id));
+  if (!roots.length) return "nothing";
+  if (board.mode === "slides" && !roots.every((id) => isSlide(board.shapes.find((shape) => shape.id === id)))) return "slides";
+  remember(board.shapes, roots);
+  removeSelected();
+  return "done";
+}
+
+/**
+ * Pastes the clipboard into the current scope (the selection's common parent, the top level otherwise), 10 px further along each time,
+ * keeping each object's place on the canvas. In Slides it only pastes slides, at the top level.
+ */
+export function pasteClipboard(): ClipResult {
+  const { board, selectedIds } = useSpace.getState();
+  const { shapes: held, roots, pastes } = useSpaceClipboard.getState();
+  if (!board || !roots.length) return "nothing";
+  const slides = board.mode === "slides";
+  if (slides && !roots.every((id) => isSlide(held.find((shape) => shape.id === id)))) return "slides";
+  const scope = slides ? null : openParent(board.shapes, scopeOf(selectedIds, board.shapes));
+  const next = pastes + 1;
+  // The clipboard's shapes sit beside the board's, so the scope and the world positions resolve in one list.
+  const copies = cloneSubtrees([...board.shapes, ...held], roots, { offset: { x: next * STEP, y: next * STEP }, parentId: scope, newId: newShapeId });
+  place(copies);
+  useSpaceClipboard.setState({ pastes: next });
+  return "done";
+}
+
+/** Copies the selected objects 10 px along, each into the parent it is in, and selects the copies. The clipboard is left alone. */
+export function duplicateSelection(): ClipResult {
+  const { board, selectedIds } = useSpace.getState();
+  if (!board || !selectedIds.length) return "nothing";
+  const roots = selectionRoots(board.shapes, selectedIds);
+  if (board.mode === "slides" && !roots.every((id) => isSlide(board.shapes.find((shape) => shape.id === id)))) return "slides";
+  const byParent = new Map<string | null, string[]>();
+  for (const id of roots) {
+    const parent = openParent(board.shapes, board.shapes.find((shape) => shape.id === id)?.parentId);
+    byParent.set(parent, [...(byParent.get(parent) ?? []), id]);
+  }
+  // One group at a time, each against the list so far, so no new id can repeat another.
+  let list = board.shapes;
+  const copies: Shape[] = [];
+  for (const [parentId, group] of byParent) {
+    const made = cloneSubtrees(list, group, { offset: { x: STEP, y: STEP }, parentId, newId: newShapeId });
+    list = [...list, ...made];
+    copies.push(...made);
+  }
+  place(copies);
+  return "done";
+}

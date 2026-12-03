@@ -1721,3 +1721,228 @@ test.describe("Toolbar", () => {
     });
   }
 });
+
+test.describe("Clipboard", () => {
+  const board: Partial<Shape>[] = [
+    { x: 80, y: 80, w: 120, h: 80, text: "Card A" },
+    { x: 260, y: 80, w: 120, h: 80, text: "Card B" },
+    { kind: "frame", x: 80, y: 240, w: 240, h: 140, text: "" },
+    { kind: "text", parentId: "seed-3", x: 12, y: 12, w: 100, h: 30, text: "Inner note", fill: "transparent" },
+  ];
+  const inspector = (page: Page) => page.getByRole("complementary", { name: "Inspector" });
+  const shapesOf = (canvas: ReturnType<Page["getByRole"]>) => canvas.locator("[data-shape-id]");
+  const selectedOf = (canvas: ReturnType<Page["getByRole"]>) => canvas.locator('[data-selected="true"]');
+
+  async function open(page: Page, shapes: Partial<Shape>[] = board, opts: { mode?: "freeform" | "slides"; title?: string } = {}) {
+    await login(page, "faculty");
+    const boardId = await seedBoard(page, shapes, opts);
+    await page.goto(`/space/${boardId}`);
+    await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
+    const canvas = page.getByRole("region", { name: "Canvas" });
+    await expect(canvas.locator('[data-shape-id="seed-1"]')).toBeVisible();
+    return { boardId, canvas };
+  }
+
+  test("copy and paste a shape between boards", async ({ page, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await login(page, "faculty");
+    const alpha = await seedBoard(page, [{ x: 80, y: 80, w: 120, h: 80, text: "Card A" }], { title: "Board Alpha" });
+    await seedBoard(page, [{ x: 300, y: 200, w: 120, h: 80, text: "Card B" }], { title: "Board Beta" });
+    await page.goto(`/space/${alpha}`);
+    const canvas = page.getByRole("region", { name: "Canvas" });
+    await expect(canvas.locator('[data-shape-id="seed-1"]')).toBeVisible();
+
+    // A sentinel on the system clipboard, and a spy on every call the page makes to it.
+    await page.evaluate(async () => {
+      await navigator.clipboard.writeText("sentinel");
+      const calls: string[] = [];
+      const clip = navigator.clipboard as unknown as Record<string, (...args: unknown[]) => unknown>;
+      for (const name of ["read", "readText", "write", "writeText"]) {
+        const original = clip[name].bind(navigator.clipboard);
+        clip[name] = (...args: unknown[]) => {
+          calls.push(name);
+          return original(...args);
+        };
+      }
+      Object.assign(window, { clipCalls: calls, stillHere: true });
+    });
+
+    await expect(inspector(page).getByLabel("X position")).toHaveValue("80");
+    await page.keyboard.press("ControlOrMeta+c");
+    await expect(page.getByText("Copied", { exact: true })).toBeVisible();
+    await expect(shapesOf(canvas)).toHaveCount(1);
+
+    // In-app navigation: the same document, so the page's own state is still there.
+    await page.getByRole("button", { name: "Expand sidebar" }).click();
+    await page.getByRole("link", { name: "Board Beta" }).click();
+    await expect(page.getByRole("textbox", { name: "Board title" })).toHaveValue("Board Beta");
+    await expect(canvas.getByLabel("Card B", { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => (window as unknown as { stillHere?: boolean }).stillHere)).toBe(true);
+    await expect(shapesOf(canvas)).toHaveCount(1);
+
+    await page.keyboard.press("ControlOrMeta+v");
+    await expect(page.getByText("Pasted", { exact: true })).toBeVisible();
+    await expect(shapesOf(canvas)).toHaveCount(2);
+    await expect(canvas.getByLabel("Card A", { exact: true })).toHaveCount(1);
+    await expect(selectedOf(canvas)).toHaveCount(1);
+    await expect(inspector(page).getByLabel("X position")).toHaveValue("90");
+    await expect(inspector(page).getByLabel("Y position")).toHaveValue("90");
+
+    // The system clipboard was never read or written by the page.
+    expect(await page.evaluate(() => (window as unknown as { clipCalls: string[] }).clipCalls)).toEqual([]);
+    expect(await page.evaluate(() => Clipboard.prototype.readText.call(navigator.clipboard))).toBe("sentinel");
+  });
+
+  test("three pastes land 10, 20 and 30 from the original", async ({ page }) => {
+    const { canvas } = await open(page);
+    await page.keyboard.press("ControlOrMeta+c");
+    for (const wanted of ["90", "100", "110"]) {
+      await page.keyboard.press("ControlOrMeta+v");
+      await expect(inspector(page).getByLabel("X position")).toHaveValue(wanted);
+    }
+    await expect(shapesOf(canvas)).toHaveCount(7);
+    // One history step each: three undos take all three away.
+    for (let step = 0; step < 3; step += 1) await page.keyboard.press("ControlOrMeta+z");
+    await expect(shapesOf(canvas)).toHaveCount(4);
+  });
+
+  test("Cmd+D duplicates and selects the copy", async ({ page }) => {
+    const { canvas } = await open(page);
+    await expect(canvas.locator('[data-shape-id="seed-1"]')).toHaveAttribute("data-selected", "true");
+    await page.keyboard.press("ControlOrMeta+d");
+    await expect(shapesOf(canvas)).toHaveCount(5);
+    await expect(selectedOf(canvas)).toHaveCount(1);
+    await expect(canvas.locator('[data-shape-id="seed-1"]')).not.toHaveAttribute("data-selected", "true");
+    await expect(inspector(page).getByLabel("X position")).toHaveValue("90");
+    await expect(inspector(page).getByLabel("Y position")).toHaveValue("90");
+    // No toast for a duplicate.
+    await expect(page.getByText(/^(Copied|Pasted|Cut)$/)).toHaveCount(0);
+    // The original stays put, and the copy is one history step.
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect(shapesOf(canvas)).toHaveCount(4);
+    await expect(canvas.getByLabel("Card A", { exact: true })).toHaveCount(1);
+    await expect(selectedOf(canvas)).toHaveCount(0);
+  });
+
+  test("Cmd+X cuts and Undo restores", async ({ page }) => {
+    const { canvas } = await open(page);
+    await page.keyboard.press("ControlOrMeta+x");
+    await expect(page.getByText("Cut", { exact: true })).toBeVisible();
+    await expect(shapesOf(canvas)).toHaveCount(3);
+    await expect(canvas.getByLabel("Card A", { exact: true })).toHaveCount(0);
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect(shapesOf(canvas)).toHaveCount(4);
+    await expect(canvas.getByLabel("Card A", { exact: true })).toHaveCount(1);
+    // What was cut can be pasted.
+    await page.keyboard.press("ControlOrMeta+Shift+z");
+    await expect(shapesOf(canvas)).toHaveCount(3);
+    await page.keyboard.press("ControlOrMeta+v");
+    await expect(shapesOf(canvas)).toHaveCount(4);
+    await expect(canvas.getByLabel("Card A", { exact: true })).toHaveCount(1);
+  });
+
+  test("pasting a frame keeps its text and survives Save and reload", async ({ page }) => {
+    const { boardId, canvas } = await open(page);
+    await canvas.locator('[data-shape-id="seed-3"]').click({ position: { x: 200, y: 110 } });
+    await expect(canvas.locator('[data-shape-id="seed-3"]')).toHaveAttribute("data-selected", "true");
+    await page.keyboard.press("ControlOrMeta+c");
+    await page.keyboard.press("ControlOrMeta+v");
+    await expect(shapesOf(canvas)).toHaveCount(6);
+    await expect(canvas.getByLabel("Inner note", { exact: true })).toHaveCount(2);
+    await page.getByRole("tab", { name: "Layers" }).click();
+    const layers = page.getByRole("button", { name: /^Layer / });
+    await expect(layers).toHaveCount(6);
+
+    const sent = page.waitForResponse(isBoardPut);
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await sent;
+    await page.reload();
+    await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
+    await page.getByRole("tab", { name: "Layers" }).click();
+    await expect(layers).toHaveCount(6);
+    await expect(shapesOf(canvas)).toHaveCount(6);
+
+    const read = await readBoard(page, boardId);
+    const frames = read.shapes.filter((shape) => shape.kind === "frame");
+    expect(frames).toHaveLength(2);
+    const copy = frames.find((frame) => frame.id !== "seed-3");
+    expect(read.shapes.filter((shape) => shape.parentId === copy?.id)).toHaveLength(1);
+    expect(read.shapes.filter((shape) => shape.parentId === "seed-3")).toHaveLength(1);
+    expect(copy?.x).toBe(90);
+  });
+
+  test("keys do nothing while typing in the Board title", async ({ page }) => {
+    const { canvas } = await open(page);
+    await page.keyboard.press("ControlOrMeta+c");
+    const title = page.getByRole("textbox", { name: "Board title" });
+    await title.focus();
+    for (const key of ["c", "x", "v", "d"]) {
+      const prevented = await title.evaluate((field, letter) => {
+        const event = new KeyboardEvent("keydown", { key: letter, code: `Key${letter.toUpperCase()}`, ctrlKey: true, metaKey: true, bubbles: true, cancelable: true });
+        field.dispatchEvent(event);
+        return event.defaultPrevented;
+      }, key);
+      expect(prevented).toBe(false);
+    }
+    await settle(page);
+    await expect(shapesOf(canvas)).toHaveCount(4);
+    // The same chord on the canvas is taken by the board.
+    const taken = await page.evaluate(() => {
+      const event = new KeyboardEvent("keydown", { key: "d", code: "KeyD", ctrlKey: true, metaKey: true, bubbles: true, cancelable: true });
+      document.body.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+    expect(taken).toBe(true);
+    await expect(shapesOf(canvas)).toHaveCount(5);
+  });
+
+  test("a locked shape is not cut, and its copy stays locked", async ({ page }) => {
+    const { boardId, canvas } = await open(page, [{ x: 80, y: 80, w: 120, h: 80, text: "Locked card", locked: true }]);
+    await page.keyboard.press("ControlOrMeta+x");
+    await settle(page);
+    await expect(shapesOf(canvas)).toHaveCount(1);
+    await expect(page.getByText("Cut", { exact: true })).toHaveCount(0);
+    // Nothing was put on the clipboard, so paste does nothing either.
+    await page.keyboard.press("ControlOrMeta+v");
+    await settle(page);
+    await expect(shapesOf(canvas)).toHaveCount(1);
+    // Copy and paste do work, and the copy is locked too.
+    await page.keyboard.press("ControlOrMeta+c");
+    await page.keyboard.press("ControlOrMeta+v");
+    await expect(shapesOf(canvas)).toHaveCount(2);
+    const sent = page.waitForResponse(isBoardPut);
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await sent;
+    const read = await readBoard(page, boardId);
+    expect(read.shapes.map((shape) => shape.locked)).toEqual([true, true]);
+  });
+
+  test("a slide duplicates in Slides, and a part inside it says to switch", async ({ page }) => {
+    const { canvas } = await open(
+      page,
+      [
+        { kind: "frame", x: 0, y: 0, w: 640, h: 360, text: "" },
+        { kind: "text", parentId: "seed-1", x: 12, y: 12, w: 200, h: 40, text: "Slide text", fill: "transparent" },
+      ],
+      { mode: "slides" },
+    );
+    await expect(canvas.locator('[data-shape-id="seed-1"]')).toHaveAttribute("data-selected", "true");
+    await page.keyboard.press("ControlOrMeta+d");
+    await expect(shapesOf(canvas)).toHaveCount(4);
+    await expect(canvas.getByLabel("Slide text", { exact: true })).toHaveCount(2);
+    await canvas.getByLabel("Slide text", { exact: true }).first().click();
+    await page.keyboard.press("ControlOrMeta+d");
+    await expect(page.getByText("Switch to Freeform to select several, snap, align or group.", { exact: true })).toBeVisible();
+    await expect(shapesOf(canvas)).toHaveCount(4);
+  });
+
+  test("the keys do nothing on a phone", async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    const { canvas } = await open(page);
+    await page.keyboard.press("ControlOrMeta+d");
+    await page.keyboard.press("ControlOrMeta+c");
+    await page.keyboard.press("ControlOrMeta+v");
+    await settle(page);
+    await expect(shapesOf(canvas)).toHaveCount(4);
+  });
+});

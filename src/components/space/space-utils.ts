@@ -38,9 +38,12 @@ export const DRAW_INK = "var(--text-primary)";
 export const MIN_W = 48;
 export const MIN_H = 32;
 
+/** An id for a shape made on the canvas, or copied. */
+export const newShapeId = () => `shape-${crypto.randomUUID().slice(0, 8)}`;
+
 export function newShape(kind: Shape["kind"], x: number, y: number, text = "New frame"): Shape {
   return {
-    id: `shape-${crypto.randomUUID().slice(0, 8)}`,
+    id: newShapeId(),
     kind,
     x,
     y,

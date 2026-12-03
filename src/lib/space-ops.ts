@@ -1,8 +1,18 @@
 import { rotateVec, rotationOf } from "@/lib/space-math";
 import type { Shape } from "@/lib/domain";
-import { flaggedIds, hasFlag, worldBounds } from "@/lib/space-geometry";
+import { flaggedIds, hasFlag, toLocal, worldBounds, worldOf } from "@/lib/space-geometry";
 
 /** Pure edits on the shape list: no React, no store. */
+
+/** Drops an id whose ancestor is also in the list, so a move, copy or delete acts on each subtree once. Keeps order. */
+export function selectionRoots(shapes: Shape[], ids: string[]): string[] {
+  const parentOf = new Map(shapes.map((shape) => [shape.id, shape.parentId]));
+  const picked = new Set(ids);
+  return ids.filter((id) => {
+    for (let parent = parentOf.get(id); parent; parent = parentOf.get(parent)) if (picked.has(parent)) return false;
+    return true;
+  });
+}
 
 /** Locked, here or on any ancestor. An unknown id is false. */
 export const isLocked = (shapes: Shape[], id: string) => hasFlag(shapes, id, "locked");
@@ -144,4 +154,71 @@ export function strokeToShape(points: Point[], width: number): { x: number; y: n
 /** The box-relative size a drawing's points fill, with half the line width past the last point. The polyline scales from it when the shape is resized. */
 export function strokeExtent(points: Point[], width: number): { w: number; h: number } {
   return { w: Math.max(1, ...points.map((p) => p.x)) + width / 2, h: Math.max(1, ...points.map((p) => p.y)) + width / 2 };
+}
+
+/** Float noise from the rotations is not a position: round to a millionth. */
+const tidy = (value: number) => Math.round(value * 1e6) / 1e6;
+
+/**
+ * Copies the subtrees of `ids` (a listed shape whose ancestor is also listed is copied once, through that ancestor) and returns only the copies,
+ * in the order of `shapes`. Every id is new, from `opts.newId` and never one `shapes` already has; the copies' parents are remapped inside the copy.
+ * Each root goes under `opts.parentId` (the top level when it is null or not in `shapes`), moved by `opts.offset` in world pixels, and keeps its
+ * world rotation, so a child cloned alone, or into another parent, stays where it was on the canvas. Descendants keep their local boxes.
+ * Locked and hidden stay as they were. Pure: `shapes` is not changed.
+ */
+export function cloneSubtrees(shapes: Shape[], ids: string[], opts: { offset: { x: number; y: number }; parentId: string | null; newId: () => string }): Shape[] {
+  const roots = new Set(selectionRoots(shapes, ids).filter((id) => shapes.some((shape) => shape.id === id)));
+  if (!roots.size) return [];
+  const byId = new Map(shapes.map((shape) => [shape.id, shape]));
+  // The subtrees: a root, and every shape with a root above it.
+  const inTree = new Set<string>();
+  for (const shape of shapes) {
+    const seen = new Set<string>();
+    for (let step: Shape | undefined = shape; step && !seen.has(step.id); step = step.parentId ? byId.get(step.parentId) : undefined) {
+      if (roots.has(step.id)) {
+        inTree.add(shape.id);
+        break;
+      }
+      seen.add(step.id);
+    }
+  }
+  const issued = new Set(shapes.map((shape) => shape.id));
+  const fresh = () => {
+    for (let tries = 0; tries < 1000; tries += 1) {
+      const id = opts.newId();
+      if (!issued.has(id)) {
+        issued.add(id);
+        return id;
+      }
+    }
+    throw new Error("newId keeps returning ids that are taken");
+  };
+  const made = new Map<string, string>();
+  for (const shape of shapes) if (inTree.has(shape.id)) made.set(shape.id, fresh());
+  const worlds = worldOf(shapes);
+  // A parent inside the copy would make a loop, so it counts as not found.
+  const landing = opts.parentId && !inTree.has(opts.parentId) && byId.has(opts.parentId) ? opts.parentId : undefined;
+  const parentWorld = (landing && worlds.get(landing)) || null;
+  return shapes
+    .filter((shape) => inTree.has(shape.id))
+    .map((shape) => {
+      const id = made.get(shape.id) ?? shape.id;
+      const copy: Shape = { ...shape, id };
+      if (shape.points) copy.points = shape.points.map((point) => ({ ...point }));
+      if (!roots.has(shape.id)) {
+        if (shape.parentId) copy.parentId = made.get(shape.parentId);
+        return copy;
+      }
+      const world = worlds.get(shape.id);
+      if (landing) copy.parentId = landing;
+      else delete copy.parentId;
+      if (!world) return copy;
+      const local = toLocal(parentWorld, { ...world, cx: world.cx + opts.offset.x, cy: world.cy + opts.offset.y }, shape);
+      copy.x = tidy(local.x);
+      copy.y = tidy(local.y);
+      const rotation = tidy(local.rotation);
+      if (rotation) copy.rotation = rotation;
+      else delete copy.rotation;
+      return copy;
+    });
 }

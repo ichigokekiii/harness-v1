@@ -4,14 +4,14 @@ import { create } from "zustand";
 import { type Camera, clampZoom, FIT_PADDING, normalizeDeg, rotationOf, zoomAround } from "@/lib/space-math";
 import type { Board, BoardContent, Shape, Tool } from "@/lib/domain";
 import { fitAllBounds, fitCamera, fitSelectionBounds, scopeOf, selectableChildren } from "@/lib/space-geometry";
-import { fitAllGroups, lockHolders } from "@/lib/space-ops";
+import { fitAllGroups, lockHolders, selectionRoots } from "@/lib/space-ops";
 
 /** What history, save and discard work on: the board without its identity. */
 export type Draft = BoardContent;
 
 const HISTORY_LIMIT = 50;
 
-export { normalizeDeg, rotationOf };
+export { normalizeDeg, rotationOf, selectionRoots };
 
 /** Older boards have no rotation, and a bad value from the server must not reach CSS. */
 function migrateRotation(shape: Shape): Shape {
@@ -21,16 +21,6 @@ function migrateRotation(shape: Shape): Shape {
   if (typeof value === "number" && Number.isFinite(value) && normalizeDeg(value) !== 0) next.rotation = normalizeDeg(value);
   else delete next.rotation;
   return next;
-}
-
-/** Drops an id whose ancestor is also in the list, so a move, copy or delete acts on each subtree once. Keeps order. */
-export function selectionRoots(shapes: Shape[], ids: string[]): string[] {
-  const parentOf = new Map(shapes.map((shape) => [shape.id, shape.parentId]));
-  const picked = new Set(ids);
-  return ids.filter((id) => {
-    for (let parent = parentOf.get(id); parent; parent = parentOf.get(parent)) if (picked.has(parent)) return false;
-    return true;
-  });
 }
 
 /** The object the single-object inspector shows. */
