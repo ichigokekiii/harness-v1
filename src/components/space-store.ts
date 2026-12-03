@@ -4,7 +4,7 @@ import { create } from "zustand";
 import { type Camera, clampZoom, FIT_PADDING, normalizeDeg, rotationOf, zoomAround } from "@/lib/space-math";
 import type { Board, BoardContent, Shape, Tool } from "@/lib/domain";
 import { type SnapLine, fitAllBounds, fitCamera, fitSelectionBounds, scopeOf, selectableChildren } from "@/lib/space-geometry";
-import { type Align, type Arrange, alignShapes, fitAllGroups, groupShapes, isHidden, lockHolders, moveSelection, moveSiblings, selectionRoots, toggleHidden, toggleLocked, ungroupShapes } from "@/lib/space-ops";
+import { type Align, type Arrange, alignShapes, fitAllGroups, groupShapes, isHidden, isLocked, lockHolders, moveSelection, moveSiblings, selectionRoots, toggleHidden, toggleLocked, ungroupShapes } from "@/lib/space-ops";
 import { newShapeId } from "@/components/space/space-utils";
 
 /** What history, save and discard work on: the board without its identity. */
@@ -178,6 +178,8 @@ type SpaceState = {
   toggleLock: () => EditResult;
   /** Hides the selected roots, or shows them when all are hidden. Hidden shapes drop out of the selection. */
   toggleHide: () => EditResult;
+  /** Lock or hide one Layers row, whatever is selected. One step. A flag a parent already imposes cannot be flipped from the child, so that returns `nothing`. */
+  toggleLayerFlag: (id: string, flag: "locked" | "hidden") => EditResult;
   /** Groups the selected roots (two or more, Freeform only) and selects the group. `nothing` when fewer than two can be grouped; `slides` is a refusal. */
   groupSelected: () => GroupResult;
   /** Takes the selected groups apart and selects the freed children. `nothing` when no unlocked group is selected; `slides` is a refusal. */
@@ -384,6 +386,19 @@ export const useSpace = create<SpaceState>((set, get) => ({
     commit((draft) => ({ ...draft, shapes: next }));
     // A hidden shape cannot be picked on the canvas, so it leaves the selection. Showing one keeps it selected.
     select(selectedIds.filter((id) => !isHidden(next, id)));
+    return "done";
+  },
+  toggleLayerFlag: (id, flag) => {
+    const { board, selectedIds, commit, select } = get();
+    if (!board) return "nothing";
+    const shape = board.shapes.find((item) => item.id === id);
+    if (!shape) return "nothing";
+    if (shape.parentId && (flag === "locked" ? isLocked(board.shapes, shape.parentId) : isHidden(board.shapes, shape.parentId))) return "nothing";
+    const next = (flag === "locked" ? toggleLocked : toggleHidden)(board.shapes, [id]);
+    if (next === board.shapes) return "nothing";
+    commit((draft) => ({ ...draft, shapes: next }));
+    // Same rule as the key: a hidden shape cannot be picked on the canvas, so it leaves the selection. Locked ones stay selectable.
+    if (flag === "hidden") select(selectedIds.filter((item) => !isHidden(next, item)));
     return "done";
   },
   groupSelected: () => {

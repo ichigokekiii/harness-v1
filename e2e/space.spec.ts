@@ -1,3 +1,4 @@
+import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Response } from "@playwright/test";
 import type { Shape } from "../src/lib/domain";
 import { login, reset } from "./helpers";
@@ -75,10 +76,11 @@ test.describe("Selection", () => {
     await page.getByRole("tab", { name: "Layers" }).click();
     const rows = page.getByRole("button", { name: /^Layer /, pressed: true });
     await expect(rows).toHaveCount(1);
-    await page.getByRole("button", { name: "Layer rect" }).nth(2).click({ modifiers: ["Shift"] });
+    // Layers lists topmost first, so the third rect is the first row.
+    await page.getByRole("button", { name: "Layer rect" }).nth(0).click({ modifiers: ["Shift"] });
     await expect(rows).toHaveCount(2);
     await expect(page.getByRole("complementary", { name: "Inspector" }).getByText("2 objects selected")).toBeVisible();
-    await page.getByRole("button", { name: "Layer rect" }).nth(2).click({ modifiers: ["Shift"] });
+    await page.getByRole("button", { name: "Layer rect" }).nth(0).click({ modifiers: ["Shift"] });
     await expect(rows).toHaveCount(1);
   });
 
@@ -1285,7 +1287,7 @@ test.describe("Pointer and tools", () => {
     ]);
     // Layers reaches a locked shape; Shift-click on the canvas adds the others.
     await page.getByRole("tab", { name: "Layers" }).click();
-    await page.getByRole("button", { name: "Layer rect" }).nth(2).click();
+    await page.getByRole("button", { name: "Layer rect" }).nth(0).click();
     await canvas.locator('[data-shape-id="seed-1"]').click({ modifiers: ["Shift"] });
     await canvas.locator('[data-shape-id="seed-2"]').click({ modifiers: ["Shift"] });
     await expect(selected(canvas)).toHaveCount(3);
@@ -2309,7 +2311,7 @@ test.describe("Context menu", () => {
     await page.keyboard.press("Escape");
     // Unlock from the menu: pick the locked shape from Layers, right-click it.
     await page.getByRole("tab", { name: "Layers" }).click();
-    await page.getByRole("button", { name: "Layer rect" }).nth(0).click();
+    await page.getByRole("button", { name: "Layer rect" }).nth(2).click();
     await expect(shape(canvas, "seed-1")).toHaveAttribute("data-selected", "true");
     await rightClick(canvas, "seed-1");
     await item(page, /^Unlock/).click();
@@ -2329,7 +2331,7 @@ test.describe("Context menu", () => {
     await expect(canvas.locator('[data-selected="true"]')).toHaveCount(0);
     // A hidden shape cannot be right-clicked, so it is picked from Layers and the menu is opened from the keyboard.
     await page.getByRole("tab", { name: "Layers" }).click();
-    await page.getByRole("button", { name: "Layer rect" }).nth(0).click();
+    await page.getByRole("button", { name: "Layer rect" }).nth(2).click();
     await page.keyboard.press("Shift+F10");
     await expect(menuOf(page)).toBeVisible();
     await expect(item(page, /^Hide/)).toHaveCount(0);
@@ -2837,5 +2839,195 @@ test.describe("Align", () => {
     await alignButton(page, "Align left").click();
     await expect.poll(async () => (await shapeBoxById(page, "seed-2")).x).toBeCloseTo(a.x, 0);
     expect((await shapeBoxById(page, "seed-1")).x).toBeCloseTo(a.x, 0);
+  });
+});
+
+test.describe("Layers", () => {
+  const rows: Partial<Shape>[] = [
+    { kind: "text", x: 80, y: 80, w: 160, h: 80, text: "Card A" },
+    { kind: "text", x: 360, y: 80, w: 160, h: 80, text: "Card B" },
+    { kind: "text", x: 80, y: 260, w: 160, h: 80, text: "Card C" },
+  ];
+  const grouped: Partial<Shape>[] = [
+    { kind: "group", x: 80, y: 80, w: 300, h: 100, text: "" },
+    { kind: "text", parentId: "seed-1", x: 0, y: 0, w: 140, h: 100, text: "Kid A" },
+    { kind: "text", parentId: "seed-1", x: 160, y: 0, w: 140, h: 100, text: "Kid B" },
+    { kind: "text", x: 80, y: 300, w: 160, h: 80, text: "Loose" },
+  ];
+
+  async function open(page: Page, shapes: Partial<Shape>[] = rows) {
+    await login(page, "faculty");
+    const boardId = await seedBoard(page, shapes);
+    await page.goto(`/space/${boardId}`);
+    await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
+    const canvas = page.getByRole("region", { name: "Canvas" });
+    await expect(canvas.locator('[data-shape-id="seed-1"]')).toBeVisible();
+    await page.getByRole("tab", { name: "Layers" }).click();
+    return { boardId, canvas };
+  }
+  const select = (page: Page, name: string) => page.getByRole("button", { name: `Layer ${name}`, exact: true });
+  const lock = (page: Page, name: string) => page.getByRole("button", { name: `Lock ${name}`, exact: true });
+  const hide = (page: Page, name: string) => page.getByRole("button", { name: `Hide ${name}`, exact: true });
+  const order = (page: Page) => page.getByRole("button", { name: /^Layer / }).evaluateAll((nodes) => nodes.map((node) => node.getAttribute("aria-label")));
+
+  test("lock and hide buttons are reached by Tab and named after the layer", async ({ page }) => {
+    await open(page);
+    await select(page, "Card C").focus();
+    await page.keyboard.press("Tab");
+    await expect(lock(page, "Card C")).toBeFocused();
+    await expect(lock(page, "Card C")).toHaveAttribute("aria-pressed", "false");
+    await page.keyboard.press("Tab");
+    await expect(hide(page, "Card C")).toBeFocused();
+    await expect(hide(page, "Card C")).toHaveAttribute("aria-pressed", "false");
+    // Focus shows the pair; the other rows keep theirs out of sight until hover, focus or a pressed state.
+    const opacityOf = (name: string) => lock(page, name).evaluate((node) => getComputedStyle(node).opacity);
+    expect(await opacityOf("Card C")).toBe("1");
+    expect(await opacityOf("Card A")).toBe("0");
+    await page.keyboard.press("Enter");
+    await expect(hide(page, "Card C")).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("Tab");
+    await expect(select(page, "Card B")).toBeFocused();
+    expect(await hide(page, "Card C").evaluate((node) => getComputedStyle(node).opacity)).toBe("1");
+    // Every control is at least 24 by 24.
+    for (const control of [select(page, "Card C"), lock(page, "Card C"), hide(page, "Card C")]) {
+      const box = await control.boundingBox();
+      expect(box?.width ?? 0).toBeGreaterThanOrEqual(24);
+      expect(box?.height ?? 0).toBeGreaterThanOrEqual(24);
+    }
+    // Hovering a row shows its pair.
+    await select(page, "Card A").hover();
+    await expect.poll(() => opacityOf("Card A")).toBe("1");
+  });
+
+  test("Shift+Enter on a row toggles it in the selection", async ({ page }) => {
+    const { canvas } = await open(page);
+    await select(page, "Card A").focus();
+    await page.keyboard.press("Enter");
+    await select(page, "Card B").focus();
+    await page.keyboard.press("Shift+Enter");
+    await expect(canvas.locator('[data-selected="true"]')).toHaveCount(2);
+    await page.keyboard.press("Shift+Enter");
+    await expect(canvas.locator('[data-selected="true"]')).toHaveCount(1);
+    await expect(select(page, "Card A")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("a locked layer's row selects it but canvas clicks do not", async ({ page }) => {
+    const { canvas } = await open(page);
+    await lock(page, "Card A").click();
+    await expect(lock(page, "Card A")).toHaveAttribute("aria-pressed", "true");
+    const a = canvas.locator('[data-shape-id="seed-1"]');
+    const b = canvas.locator('[data-shape-id="seed-2"]');
+    await b.click({ position: { x: 20, y: 20 } });
+    await expect(b).toHaveAttribute("data-selected", "true");
+    await a.click({ position: { x: 20, y: 20 } });
+    await expect(a).not.toHaveAttribute("data-selected", "true");
+    await expect(b).toHaveAttribute("data-selected", "true");
+    // The row still selects it, so it can be unlocked there.
+    await select(page, "Card A").click();
+    await expect(a).toHaveAttribute("data-selected", "true");
+    await expect(select(page, "Card A")).toHaveAttribute("aria-pressed", "true");
+    await lock(page, "Card A").click();
+    await expect(lock(page, "Card A")).toHaveAttribute("aria-pressed", "false");
+    // One step each: Undo puts the lock back.
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect(lock(page, "Card A")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("a hidden layer disappears from the canvas and is dimmed in the list", async ({ page }) => {
+    const { canvas } = await open(page);
+    const nameColor = (name: string) => select(page, name).locator("span.truncate").evaluate((node) => getComputedStyle(node).color);
+    const visible = await nameColor("Card B");
+    await hide(page, "Card B").click();
+    await expect(hide(page, "Card B")).toHaveAttribute("aria-pressed", "true");
+    await expect(canvas.locator('[data-shape-id="seed-2"]')).toHaveCount(0);
+    expect(await nameColor("Card B")).not.toBe(visible);
+    expect(await nameColor("Card A")).toBe(visible);
+    // The row stays, and it still selects the shape so it can be shown again.
+    await select(page, "Card B").click();
+    await expect(select(page, "Card B")).toHaveAttribute("aria-pressed", "true");
+    await hide(page, "Card B").click();
+    await expect(canvas.locator('[data-shape-id="seed-2"]')).toBeVisible();
+    await expect(hide(page, "Card B")).toHaveAttribute("aria-pressed", "false");
+    expect(await nameColor("Card B")).toBe(visible);
+  });
+
+  test("a row inside a group selects that child, and a locked group shows its children as locked", async ({ page }) => {
+    const { canvas } = await open(page, grouped);
+    await select(page, "Kid B").click();
+    await expect(canvas.locator('[data-shape-id="seed-3"]')).toHaveAttribute("data-selected", "true");
+    await expect(canvas.locator('[data-selected="true"]')).toHaveCount(1);
+    await lock(page, "Group").click();
+    for (const kid of ["Kid A", "Kid B"]) {
+      const button = lock(page, kid);
+      await expect(button).toHaveAttribute("aria-pressed", "true");
+      await expect(button).toHaveAttribute("aria-disabled", "true");
+      await expect(button).toHaveAttribute("title", "Locked by its group. Unlock the group first.");
+    }
+    // Pressing it does nothing: no history step and the group stays locked.
+    await lock(page, "Kid A").click({ force: true });
+    await expect(lock(page, "Group")).toHaveAttribute("aria-pressed", "true");
+    await lock(page, "Group").click();
+    await expect(lock(page, "Kid A")).toHaveAttribute("aria-pressed", "false");
+    await expect(lock(page, "Kid A")).not.toHaveAttribute("aria-disabled", "true");
+  });
+
+  test("the list is topmost first", async ({ page }) => {
+    const { canvas } = await open(page);
+    expect(await order(page)).toEqual(["Layer Card C", "Layer Card B", "Layer Card A"]);
+    const stack = () => canvas.locator("[data-shape-id]").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-shape-id")));
+    expect(await stack()).toEqual(["seed-1", "seed-2", "seed-3"]);
+    // Bring to front by chord and from the menu: the row moves to the top.
+    await canvas.locator('[data-shape-id="seed-1"]').click({ position: { x: 20, y: 20 } });
+    await page.keyboard.press("ControlOrMeta+Alt+]");
+    expect(await stack()).toEqual(["seed-2", "seed-3", "seed-1"]);
+    expect(await order(page)).toEqual(["Layer Card A", "Layer Card C", "Layer Card B"]);
+    await canvas.locator('[data-shape-id="seed-2"]').click({ position: { x: 20, y: 20 } });
+    await canvas.locator('[data-shape-id="seed-2"]').click({ button: "right", position: { x: 20, y: 20 } });
+    await page.getByRole("menu", { name: "Canvas menu" }).getByRole("menuitem", { name: /^Bring to front/ }).click();
+    expect(await order(page)).toEqual(["Layer Card B", "Layer Card A", "Layer Card C"]);
+  });
+
+  test("children of a group are listed topmost first too", async ({ page }) => {
+    await open(page, grouped);
+    expect(await order(page)).toEqual(["Layer Loose", "Layer Group", "Layer Kid B", "Layer Kid A"]);
+  });
+
+  test("lock and hide survive autosave and reload", async ({ page }) => {
+    await page.clock.install();
+    await login(page, "faculty");
+    const boardId = await seedBoard(page, rows);
+    const puts = watchPuts(page);
+    await page.goto(`/space/${boardId}`);
+    await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    await page.clock.pauseAt(new Date(Date.now() + 5_000));
+    await page.getByRole("tab", { name: "Layers" }).click();
+    await lock(page, "Card A").click();
+    await hide(page, "Card B").click();
+    await settle(page);
+    await page.clock.runFor(999);
+    expect(puts).toHaveLength(0);
+    const sent = page.waitForResponse(isBoardPut);
+    await page.clock.runFor(1);
+    await sent;
+    expect(puts).toHaveLength(1);
+    const read = await readBoard(page, boardId);
+    expect(read.shapes.find((shape) => shape.id === "seed-1")?.locked).toBe(true);
+    expect(read.shapes.find((shape) => shape.id === "seed-2")?.hidden).toBe(true);
+    await page.clock.resume();
+    await page.reload();
+    await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
+    await page.getByRole("tab", { name: "Layers" }).click();
+    await expect(lock(page, "Card A")).toHaveAttribute("aria-pressed", "true");
+    await expect(hide(page, "Card B")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("region", { name: "Canvas" }).locator('[data-shape-id="seed-2"]')).toHaveCount(0);
+  });
+
+  test("axe finds nothing serious with the Layers tab open", async ({ page }) => {
+    await open(page, [...grouped, { kind: "text", x: 360, y: 300, w: 160, h: 80, text: "Gone", hidden: true }, { kind: "text", x: 360, y: 400, w: 160, h: 80, text: "Fixed", locked: true }]);
+    await lock(page, "Group").click();
+    const results = await new AxeBuilder({ page }).analyze();
+    const serious = results.violations.filter((item) => item.impact === "serious" || item.impact === "critical");
+    expect(serious.map((item) => `${item.id}: ${item.nodes.map((node) => node.target.join(" ")).join(", ")}`)).toEqual([]);
   });
 });

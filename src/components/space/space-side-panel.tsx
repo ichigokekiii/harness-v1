@@ -29,6 +29,7 @@ export function SpaceSidePanel({
   const selectedIds = useSpace((state) => state.selectedIds);
   const select = useSpace((state) => state.select);
   const toggleSelect = useSpace((state) => state.toggleSelect);
+  const toggleLayerFlag = useSpace((state) => state.toggleLayerFlag);
   const addShape = useSpace((state) => state.addShape);
   const tab = useSpace((state) => state.panelTab);
   const setTab = useSpace((state) => state.setPanelTab);
@@ -140,7 +141,7 @@ export function SpaceSidePanel({
           ))}
         </ul>
       ) : null}
-      {tab === "layers" ? <LayerTree shapes={board.shapes} selectedIds={selectedIds} onSelect={(id, additive) => (additive ? toggleSelect(id) : select([id]))} /> : null}
+      {tab === "layers" ? <LayerTree shapes={board.shapes} selectedIds={selectedIds} onSelect={(id, additive) => (additive ? toggleSelect(id) : select([id]))} onToggle={toggleLayerFlag} /> : null}
     </section>
   );
 }

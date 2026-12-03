@@ -1238,6 +1238,19 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   check("lock keeps the selection", [store.getState().toggleLock(), store.getState().selectedIds, isLocked(store.getState().board?.shapes ?? [], "A"), store.getState().past.length], ["done", ["A"], true, 3]);
   check("lock with nothing selected does nothing", [(store.getState().select([]), store.getState().toggleLock()), store.getState().past.length], ["nothing", 3]);
 
+  // P4.15 a Layers row flips its own shape, whatever is selected, as one step. A flag a parent imposes is not the child's to flip.
+  store.getState().load(boardOf(flags));
+  store.getState().select(["B"]);
+  check("a row locks its own shape and leaves the selection", [store.getState().toggleLayerFlag("A", "locked"), store.getState().selectedIds, isLocked(store.getState().board?.shapes ?? [], "A"), store.getState().past.length], ["done", ["B"], true, 1]);
+  check("a row unlocks it again", [store.getState().toggleLayerFlag("A", "locked"), isLocked(store.getState().board?.shapes ?? [], "A"), store.getState().past.length], ["done", false, 2]);
+  store.getState().toggleLayerFlag("C", "locked");
+  check("a child of a locked parent cannot be flipped from its row, and no step is recorded", [store.getState().toggleLayerFlag("C1", "locked"), isLocked(store.getState().board?.shapes ?? [], "C1"), store.getState().past.length], ["nothing", true, 3]);
+  check("an unknown row does nothing", [store.getState().toggleLayerFlag("zz", "hidden"), store.getState().past.length], ["nothing", 3]);
+  store.getState().select(["A", "B"]);
+  check("hiding a row drops that shape from the selection only", [store.getState().toggleLayerFlag("A", "hidden"), store.getState().selectedIds], ["done", ["B"]]);
+  store.getState().undo();
+  check("a row hide undoes in one step", [isHidden(store.getState().board?.shapes ?? [], "A"), store.getState().past.length], [false, 3]);
+
   // The chords: bracket keys by code (Option changes the character on a Mac), no match without Cmd or with a stray Shift, always taken.
   const chord = (init: { key: string; code: string; shiftKey?: boolean; altKey?: boolean }) => shortcutFor({ key: init.key, code: init.code, shiftKey: init.shiftKey ?? false, ctrlKey: false, metaKey: true, altKey: init.altKey ?? false });
   check("Cmd+] is bring forward", chord({ key: "]", code: "BracketRight" }), "bring-forward");
