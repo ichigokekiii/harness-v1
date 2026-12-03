@@ -14,7 +14,7 @@ import { simplifyStroke, strokeToShape } from "@/lib/space-ops";
 /** A press that travels less than this many screen pixels is a click, not a drag. */
 const DRAG_SLOP = 4;
 
-export function SpaceCanvas({ phone, hidden }: { phone: boolean; hidden: boolean }) {
+export function SpaceCanvas({ phone, hidden, onGenerate }: { phone: boolean; hidden: boolean; onGenerate: () => void }) {
   const board = useSpace((state) => state.board)!;
   const tool = useSpace((state) => state.tool);
   const setTool = useSpace((state) => state.setTool);
@@ -279,8 +279,8 @@ export function SpaceCanvas({ phone, hidden }: { phone: boolean; hidden: boolean
         </div>
       </div>
       {marquee ? <div className="pointer-events-none absolute border border-ink bg-ink/5" style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }} data-marquee aria-hidden="true" /> : null}
-      <ZoomControls />
-      <CanvasToolbar />
+      <ZoomControls phone={phone} />
+      <CanvasToolbar phone={phone} onGenerate={onGenerate} />
     </section>
   );
 }

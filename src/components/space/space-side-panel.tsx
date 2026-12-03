@@ -1,16 +1,14 @@
 "use client";
 
 import { ArrowUp, Check } from "@phosphor-icons/react";
-import { useState } from "react";
+import { useEffect, useRef } from "react";
 import { FileCard } from "@/components/file-card";
-import { useSpace } from "@/components/space-store";
+import { type PanelTab, useSpace } from "@/components/space-store";
 import { LayerTree } from "@/components/space/space-layers";
 import { newShape } from "@/components/space/space-utils";
 import { cn } from "@/lib/cn";
 import type { LibraryDocument } from "@/lib/domain";
 import { LOCAL_MODEL } from "@/lib/model";
-
-type Tab = "agent" | "library" | "layers";
 
 export function SpaceSidePanel({
   documents,
@@ -32,7 +30,17 @@ export function SpaceSidePanel({
   const select = useSpace((state) => state.select);
   const toggleSelect = useSpace((state) => state.toggleSelect);
   const addShape = useSpace((state) => state.addShape);
-  const [tab, setTab] = useState<Tab>("agent");
+  const tab = useSpace((state) => state.panelTab);
+  const setTab = useSpace((state) => state.setPanelTab);
+  const agentFocus = useSpace((state) => state.agentFocus);
+  const promptRef = useRef<HTMLTextAreaElement>(null);
+  // `focusAgent()` bumps the counter; the Agent tab is open and the pane shown by the time this runs.
+  const handled = useRef(agentFocus);
+  useEffect(() => {
+    if (agentFocus === handled.current) return;
+    handled.current = agentFocus;
+    promptRef.current?.focus();
+  }, [agentFocus]);
   return (
     <section className={cn("flex min-h-0 flex-col border-r border-line bg-sidebar", hidden && "hidden")}>
       <div className="flex gap-0.5 px-2 pt-2" role="tablist" aria-label="Side panel">
@@ -41,7 +49,7 @@ export function SpaceSidePanel({
             ["agent", "Agent"],
             ["library", "Library"],
             ["layers", "Layers"],
-          ] as const
+          ] as const satisfies readonly (readonly [PanelTab, string])[]
         ).map(([id, label]) => (
           <button
             key={id}
@@ -85,6 +93,7 @@ export function SpaceSidePanel({
             <div className="rounded-xl border border-line bg-panel px-2.5 pb-2 pt-2.5 focus-within:border-ink/25">
               <label className="sr-only" htmlFor="agent-prompt">Agent prompt</label>
               <textarea
+                ref={promptRef}
                 id="agent-prompt"
                 rows={2}
                 className="block max-h-40 w-full resize-none bg-transparent text-13 leading-5 [field-sizing:content] focus-visible:outline-none"

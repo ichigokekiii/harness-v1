@@ -156,6 +156,8 @@ export function useSpaceKeys({ phone, onSave }: { phone: boolean; onSave: () => 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (phone) return;
+      // An open menu (the Shape dropdown, later the context menu) owns its keys: arrows, Esc, Delete and letters must not reach the board.
+      if (event.target instanceof Element && event.target.closest('[role="menu"]')) return;
       const id = shortcutFor(event);
       if (!id) return;
       if (id !== "save" && isTyping(event.target)) return;

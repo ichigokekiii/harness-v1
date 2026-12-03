@@ -1,15 +1,26 @@
+import type { ShortcutId } from "@/components/space/space-shortcuts";
 import type { Shape, Tool } from "@/lib/domain";
 
 export { type Camera, clampZoom, FIT_PADDING, MAX_ZOOM, MIN_ZOOM, normalizeDeg, rotateVec, rotationOf, ZOOM_STEP, zoomAround } from "@/lib/space-math";
 
-export const tools: { id: Tool; label: string }[] = [
-  { id: "select", label: "Select" },
-  { id: "frame", label: "Frame" },
-  { id: "rect", label: "Rectangle" },
-  { id: "text", label: "Text" },
-  { id: "draw", label: "Draw" },
-  { id: "comment", label: "Comment" },
-];
+type ToolButton = { id: Tool; label: string; shortcut: ShortcutId };
+
+/** The pill's tool buttons that stand alone, left to right. Shape is the two below, behind one button. */
+export const moveTool = { id: "select", label: "Move", shortcut: "tool-select" } as const satisfies ToolButton;
+export const frameTool = { id: "frame", label: "Frame", shortcut: "tool-frame" } as const satisfies ToolButton;
+export const textTools = [
+  { id: "text", label: "Text", shortcut: "tool-text" },
+  { id: "draw", label: "Draw", shortcut: "tool-draw" },
+  { id: "comment", label: "Comment", shortcut: "tool-comment" },
+] as const satisfies readonly ToolButton[];
+
+/** What the Shape button and its menu offer. The button shows the last one picked. */
+export const shapeTools = [
+  { id: "rect", label: "Rectangle", shortcut: "tool-rect" },
+  { id: "ellipse", label: "Ellipse", shortcut: "tool-ellipse" },
+] as const satisfies readonly ToolButton[];
+
+export type ShapeToolId = (typeof shapeTools)[number]["id"];
 
 /** What Slides says when someone tries a Freeform-only action: a marquee, snapping, align or group. One string, shared by every place that refuses. */
 export const FREEFORM_ONLY_NOTE = "Switch to Freeform to select several, snap, align or group.";

@@ -104,3 +104,14 @@ export function formatKeys(keys: string, mac: boolean): string {
   }
   return lead + parts.slice(index).join("+");
 }
+
+/** The keys of a row as shown to people: "F", "⌘Z" on macOS, "Ctrl+Z" elsewhere. */
+export function keysFor(id: ShortcutId): string {
+  const row = shortcuts.find((item) => item.id === id);
+  return row ? formatKeys(row.keys, isMacPlatform()) : "";
+}
+
+/** A tooltip for a control: "Frame (F)", "Undo (⌘Z)". */
+export function hintFor(label: string, id: ShortcutId): string {
+  return `${label} (${keysFor(id)})`;
+}

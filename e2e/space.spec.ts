@@ -7,6 +7,9 @@ test.beforeEach(async ({ page }) => {
   await reset(page);
 });
 
+/** The bottom-right cluster: Undo, Redo and the zoom buttons. The Discard toast has an Undo too, so tests reach the toolbar's through this. */
+const history = (page: Page) => page.getByRole("region", { name: "Canvas" }).getByRole("group", { name: "History and zoom" });
+
 test.describe("space harness", () => {
   test("a seeded Freeform board shows both rects and a drag moves one", async ({ page }) => {
     await login(page, "faculty");
@@ -98,7 +101,7 @@ test.describe("Selection", () => {
     await expect(canvas.locator('[data-shape-id="seed-1"]')).toHaveCount(0);
     await expect(canvas.locator('[data-shape-id="seed-2"]')).toHaveCount(0);
     await expect(canvas.locator('[data-shape-id="seed-3"]')).toHaveCount(1);
-    await page.getByRole("toolbar", { name: "Canvas tools" }).getByRole("button", { name: "Undo" }).click();
+    await history(page).getByRole("button", { name: "Undo" }).click();
     await expect(canvas.locator('[data-shape-id="seed-1"]')).toHaveCount(1);
     await expect(canvas.locator('[data-shape-id="seed-2"]')).toHaveCount(1);
   });
@@ -487,7 +490,7 @@ test.describe("Autosave, Save and Discard", () => {
     const inspector = page.getByRole("complementary", { name: "Inspector" });
     await expect(inspector.getByLabel("X position")).toHaveValue("80");
     const undo = async () => {
-      await page.getByRole("toolbar", { name: "Canvas tools" }).getByRole("button", { name: "Undo" }).click();
+      await history(page).getByRole("button", { name: "Undo" }).click();
       await settle(page);
     };
 
@@ -1053,18 +1056,20 @@ test.describe("Pointer and tools", () => {
       ["t", "Text"],
       ["p", "Draw"],
       ["c", "Comment"],
-      ["v", "Select"],
+      ["v", "Move"],
     ];
     await expect(canvas).toHaveAttribute("data-tool", "select");
     for (const [key, name] of tools) {
       await page.keyboard.press(key);
       await expect(pill(page, name)).toHaveAttribute("aria-pressed", "true");
     }
-    // O and H have no pill yet: the canvas says which tool is on.
+    // O is the Shape button showing Ellipse. H has no pill button: nothing in the pill is pressed, and the canvas says which tool is on.
     await page.keyboard.press("o");
     await expect(canvas).toHaveAttribute("data-tool", "ellipse");
+    await expect(pill(page, "Ellipse")).toHaveAttribute("aria-pressed", "true");
     await page.keyboard.press("h");
     await expect(canvas).toHaveAttribute("data-tool", "hand");
+    await expect(page.getByRole("toolbar", { name: "Canvas tools" }).locator('[aria-pressed="true"]')).toHaveCount(0);
     await page.keyboard.press("V");
     await expect(canvas).toHaveAttribute("data-tool", "select");
     // A capital letter is Shift held: not a tool key. Neither is a letter with a modifier.
@@ -1077,7 +1082,7 @@ test.describe("Pointer and tools", () => {
     await page.keyboard.type("rfthoc");
     await expect(title).toHaveValue(/rfthoc$/);
     await expect(canvas).toHaveAttribute("data-tool", "select");
-    await expect(pill(page, "Select")).toHaveAttribute("aria-pressed", "true");
+    await expect(pill(page, "Move")).toHaveAttribute("aria-pressed", "true");
   });
 
   test("dragging on empty canvas draws a marquee that selects three shapes", async ({ page }) => {
@@ -1101,7 +1106,7 @@ test.describe("Pointer and tools", () => {
     // A marquee is not an edit: nothing moved, and there is no history step to undo.
     expect(await shapeBoxById(page, "seed-1")).toEqual(before[0]);
     expect(await shapeBoxById(page, "seed-2")).toEqual(before[1]);
-    await expect(page.getByRole("toolbar", { name: "Canvas tools" }).getByRole("button", { name: "Undo" })).toBeVisible();
+    await expect(history(page).getByRole("button", { name: "Undo" })).toBeVisible();
     await page.keyboard.press("ControlOrMeta+Z");
     expect(await shapeBoxById(page, "seed-1")).toEqual(before[0]);
   });
@@ -1398,7 +1403,7 @@ test.describe("Draw", () => {
     await color.fill("#00aa00");
     await expect(drawings(canvas).locator("polyline")).toHaveCSS("stroke", "rgb(0, 170, 0)");
     // The two edits were one step: one undo is back to the ink default, with the drawing still there. (The field has focus, so the toolbar button undoes.)
-    await page.getByRole("toolbar", { name: "Canvas tools" }).getByRole("button", { name: "Undo", exact: true }).click();
+    await history(page).getByRole("button", { name: "Undo", exact: true }).click();
     await expect(drawings(canvas).locator("polyline")).toHaveCSS("stroke", "rgb(38, 37, 30)");
     await expect(drawings(canvas)).toHaveCount(1);
   });
@@ -1457,5 +1462,253 @@ test.describe("Draw", () => {
     await expect(drawings(canvas)).toHaveCount(0);
     const read = await readBoard(page, (await page.evaluate(() => location.pathname)).split("/").at(-1) ?? "");
     expect(read.shapes.filter((shape) => shape.kind === "draw")).toHaveLength(0);
+  });
+});
+
+test.describe("Toolbar", () => {
+  const texts: Partial<Shape>[] = [
+    { x: 80, y: 80, w: 120, h: 80, text: "Card A" },
+    { x: 260, y: 80, w: 120, h: 80, text: "Card B" },
+    { kind: "frame", x: 80, y: 220, w: 240, h: 140, text: "" },
+    { kind: "text", parentId: "seed-3", x: 12, y: 12, w: 100, h: 30, text: "Inner note", fill: "transparent" },
+    { kind: "text", x: 440, y: 220, w: 160, h: 40, text: "Loose note", fill: "transparent" },
+  ];
+
+  async function open(page: Page, shapes: Partial<Shape>[] = texts) {
+    await login(page, "faculty");
+    const boardId = await seedBoard(page, shapes);
+    await page.goto(`/space/${boardId}`);
+    await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
+    const canvas = page.getByRole("region", { name: "Canvas" });
+    await expect(canvas.locator('[data-shape-id="seed-1"]')).toBeVisible();
+    return canvas;
+  }
+  const pillOf = (canvas: ReturnType<Page["getByRole"]>) => canvas.getByRole("toolbar", { name: "Canvas tools" });
+  const names = (group: ReturnType<Page["getByRole"]>) => group.getByRole("button").evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label") ?? button.textContent?.trim() ?? ""));
+  type Box = { x: number; y: number; width: number; height: number };
+  const inside = (box: Box, outer: Box) => box.x >= outer.x - 0.5 && box.y >= outer.y - 0.5 && box.x + box.width <= outer.x + outer.width + 0.5 && box.y + box.height <= outer.y + outer.height + 0.5;
+  const apart = (a: Box, b: Box) => a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
+
+  test("the pill lists Move, Frame, Shape, Text, Draw, Comment, Chat and Generate in order", async ({ page }) => {
+    const canvas = await open(page);
+    const pill = pillOf(canvas);
+    expect(await names(pill)).toEqual(["Move", "Frame", "Rectangle", "More shapes", "Text", "Draw", "Comment", "Chat", "Generate"]);
+    // Titles come from the shortcut table.
+    await expect(pill.getByRole("button", { name: "Move", exact: true })).toHaveAttribute("title", "Move (V)");
+    await expect(pill.getByRole("button", { name: "Frame", exact: true })).toHaveAttribute("title", "Frame (F)");
+    await expect(pill.getByRole("button", { name: "Rectangle", exact: true })).toHaveAttribute("title", "Rectangle (R)");
+    await expect(pill.getByRole("button", { name: "Text", exact: true })).toHaveAttribute("title", "Text (T)");
+    await expect(pill.getByRole("button", { name: "Draw", exact: true })).toHaveAttribute("title", "Draw (P)");
+    await expect(pill.getByRole("button", { name: "Comment", exact: true })).toHaveAttribute("title", "Comment (C)");
+    await expect(pill.getByRole("button", { name: "Generate", exact: true })).toHaveAttribute("title", "Generate. Sample draft, teacher review required.");
+    await expect(pill.getByRole("button", { name: "Move", exact: true })).toHaveAttribute("aria-pressed", "true");
+    // Undo and Redo are not in the pill.
+    await expect(pill.getByRole("button", { name: "Undo" })).toHaveCount(0);
+    await expect(pill.getByRole("button", { name: "Redo" })).toHaveCount(0);
+  });
+
+  test("Undo and Redo sit bottom-right and disable when empty", async ({ page }) => {
+    const canvas = await open(page);
+    const cluster = canvas.getByRole("group", { name: "History and zoom" });
+    expect(await names(cluster)).toEqual(["Undo", "Redo", "Zoom out", expect.stringMatching(/^Reset zoom from \d+%$/) as unknown as string, "Zoom in"]);
+    const undo = cluster.getByRole("button", { name: "Undo", exact: true });
+    const redo = cluster.getByRole("button", { name: "Redo", exact: true });
+    await expect(undo).toBeDisabled();
+    await expect(redo).toBeDisabled();
+    const stage = await canvas.boundingBox();
+    const box = await cluster.boundingBox();
+    if (!stage || !box) throw new Error("No boxes");
+    expect(box.x).toBeGreaterThan(stage.x + stage.width / 2);
+    expect(box.y).toBeGreaterThan(stage.y + stage.height / 2);
+    const a = await shapeBoxById(page, "seed-1");
+    await dragBy(page, { x: a.x + a.width / 2, y: a.y + a.height / 2 }, { x: a.x + a.width / 2 + 60, y: a.y + a.height / 2 });
+    await expect(undo).toBeEnabled();
+    await expect(redo).toBeDisabled();
+    await undo.click();
+    await expect(undo).toBeDisabled();
+    await expect(redo).toBeEnabled();
+    await redo.click();
+    await expect(undo).toBeEnabled();
+    await expect(redo).toBeDisabled();
+  });
+
+  test("Shape menu picks Ellipse and a click places an ellipse; O does the same", async ({ page }) => {
+    const canvas = await open(page);
+    const pill = pillOf(canvas);
+    const shapes = canvas.locator("[data-shape-id]");
+    const before = await shapes.count();
+    await pill.getByRole("button", { name: "More shapes" }).click();
+    const menu = page.getByRole("menu", { name: "Shape" });
+    await expect(menu).toBeVisible();
+    await expect(menu.getByRole("menuitem")).toHaveText([/^Rectangle\s*R$/, /^Ellipse\s*O$/]);
+    await menu.getByRole("menuitem", { name: /^Ellipse/ }).click();
+    await expect(menu).toBeHidden();
+    // The button now shows the last choice, and the tool is on.
+    await expect(canvas).toHaveAttribute("data-tool", "ellipse");
+    await expect(pill.getByRole("button", { name: "Ellipse", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(pill.getByRole("button", { name: "Rectangle", exact: true })).toHaveCount(0);
+    // A click on empty canvas places an ellipse, selects it and hands the tool back to Move.
+    const stage = await canvas.boundingBox();
+    if (!stage) throw new Error("No canvas box");
+    await page.mouse.click(stage.x + stage.width - 200, stage.y + 120);
+    await expect(shapes).toHaveCount(before + 1);
+    await expect(canvas).toHaveAttribute("data-tool", "select");
+    const placed = canvas.locator('[data-selected="true"]');
+    await expect(placed).toHaveCount(1);
+    expect(await placed.evaluate((node) => getComputedStyle(node).borderRadius)).toBe("50%");
+    expect(await placed.evaluate((node) => getComputedStyle(node).backgroundColor)).toBe("rgb(255, 255, 255)");
+    // The Shape button keeps the last choice but is no longer pressed.
+    await expect(pill.getByRole("button", { name: "Ellipse", exact: true })).toHaveAttribute("aria-pressed", "false");
+    // O does the same.
+    await page.keyboard.press("r");
+    await expect(pill.getByRole("button", { name: "Rectangle", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("o");
+    await expect(pill.getByRole("button", { name: "Ellipse", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await page.mouse.click(stage.x + stage.width - 200, stage.y + 300);
+    await expect(shapes).toHaveCount(before + 2);
+    const again = canvas.locator('[data-selected="true"]');
+    await expect(again).toHaveCount(1);
+    expect(await again.evaluate((node) => getComputedStyle(node).borderRadius)).toBe("50%");
+  });
+
+  test("the Shape menu leaves the board alone: arrows, Esc, Delete and letters belong to the menu", async ({ page }) => {
+    const canvas = await open(page);
+    const pill = pillOf(canvas);
+    const caret = pill.getByRole("button", { name: "More shapes" });
+    const card = await shapeBoxById(page, "seed-1");
+    await expect(canvas.locator('[data-selected="true"]')).toHaveCount(1);
+    await expect(canvas.locator('[data-shape-id="seed-1"]')).toHaveAttribute("data-selected", "true");
+    await caret.focus();
+    await page.keyboard.press("Enter");
+    const menu = page.getByRole("menu", { name: "Shape" });
+    await expect(menu).toBeVisible();
+    await expect(menu.getByRole("menuitem", { name: /^Rectangle/ })).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("f");
+    await page.keyboard.press("Delete");
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await expect(caret).toBeFocused();
+    await expect(canvas).toHaveAttribute("data-tool", "select");
+    await expect(canvas.locator('[data-shape-id="seed-1"]')).toHaveAttribute("data-selected", "true");
+    await expect(canvas.locator('[data-selected="true"]')).toHaveCount(1);
+    expect(await shapeBoxById(page, "seed-1")).toEqual(card);
+    // The caret toggles: a second press while open closes it.
+    await caret.click();
+    await expect(menu).toBeVisible();
+    await caret.click();
+    await expect(menu).toBeHidden();
+  });
+
+  for (const width of [1440, 1000]) {
+    test(`Chat focuses the agent prompt at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      const canvas = await open(page);
+      if (width >= 1024) await page.getByRole("tab", { name: "Layers" }).click();
+      else await expect(page.getByLabel("Agent prompt")).toBeHidden();
+      await pillOf(canvas).getByRole("button", { name: "Chat", exact: true }).click();
+      await expect(page.getByRole("tab", { name: "Agent" })).toHaveAttribute("aria-selected", "true");
+      await expect(page.getByLabel("Agent prompt")).toBeVisible();
+      await expect(page.locator("#agent-prompt")).toBeFocused();
+      // The pane changed with it on a compact screen.
+      if (width < 1024) await expect(canvas).toBeHidden();
+    });
+  }
+
+  test("Generate from the toolbar adds a frame with the sample note and one log line", async ({ page }) => {
+    const canvas = await open(page, texts.slice(0, 2));
+    const drafted = page.getByText("Drafted 1 frame", { exact: true });
+    const notes = page.getByText("Sample draft. No file was read. Teacher review required.", { exact: true });
+    const [draftedBefore, notesBefore] = [await drafted.count(), await notes.count()];
+    await page.getByLabel("Agent prompt").fill("Plan the week");
+    await pillOf(canvas).getByRole("button", { name: "Generate", exact: true }).click();
+    await expect(canvas.getByText("Plan the week")).toHaveCount(1);
+    await expect(drafted).toHaveCount(draftedBefore + 1);
+    await expect(notes).toHaveCount(notesBefore + 1);
+    await expect(page.getByLabel("Agent prompt")).toHaveValue("");
+    // One step: a single Undo takes the frame and the log back.
+    await history(page).getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(canvas.getByText("Plan the week")).toHaveCount(0);
+    await expect(drafted).toHaveCount(draftedBefore);
+  });
+
+  test("Generate with nothing selected and no prompt focuses the prompt", async ({ page }) => {
+    const canvas = await open(page);
+    await page.keyboard.press("Escape");
+    await expect(canvas.locator('[data-selected="true"]')).toHaveCount(0);
+    const notes = page.getByText("Sample draft. No file was read. Teacher review required.", { exact: true });
+    const before = await notes.count();
+    await page.getByRole("tab", { name: "Layers" }).click();
+    await pillOf(canvas).getByRole("button", { name: "Generate", exact: true }).click();
+    await expect(page.locator("#agent-prompt")).toBeFocused();
+    await expect(notes).toHaveCount(before);
+  });
+
+  test("Generate revises the selected frame", async ({ page }) => {
+    const canvas = await open(page);
+    // The frame's padding, clear of its text part, selects the frame itself.
+    const frame = await shapeBoxById(page, "seed-3");
+    await page.mouse.click(frame.x + frame.width - 20, frame.y + frame.height - 20);
+    await expect(canvas.locator('[data-shape-id="seed-3"]')).toHaveAttribute("data-selected", "true");
+    const notes = page.getByText("Sample draft. No file was read. Teacher review required.", { exact: true });
+    const before = await notes.count();
+    await pillOf(canvas).getByRole("button", { name: "Generate", exact: true }).click();
+    await expect(canvas.getByText("Inner note (Sample revision, check before use.)")).toHaveCount(1);
+    await expect(notes).toHaveCount(before + 1);
+  });
+
+  test("Generate revises every selected frame and text in one step", async ({ page }) => {
+    const canvas = await open(page);
+    await canvas.locator('[data-shape-id="seed-4"]').click();
+    await canvas.locator('[data-shape-id="seed-5"]').click({ modifiers: ["Shift"] });
+    await expect(canvas.locator('[data-selected="true"]')).toHaveCount(2);
+    const notes = page.getByText("Sample draft. No file was read. Teacher review required.", { exact: true });
+    const before = await notes.count();
+    await pillOf(canvas).getByRole("button", { name: "Generate", exact: true }).click();
+    await expect(canvas.getByText("Inner note (Sample revision, check before use.)")).toHaveCount(1);
+    await expect(canvas.getByText("Loose note (Sample revision, check before use.)")).toHaveCount(1);
+    await expect(notes).toHaveCount(before + 1);
+    await history(page).getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(canvas.getByText("Inner note", { exact: true })).toHaveCount(1);
+    await expect(canvas.getByText("Loose note", { exact: true })).toHaveCount(1);
+    await expect(notes).toHaveCount(before);
+  });
+
+  for (const [width, height] of [[768, 900], [375, 812]] as const) {
+    test(`the pill fits inside the canvas at ${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      const canvas = await open(page);
+      const stage = await canvas.boundingBox();
+      const pillBox = await pillOf(canvas).boundingBox();
+      const clusterBox = await canvas.getByRole("group", { name: "History and zoom" }).boundingBox();
+      if (!stage || !pillBox || !clusterBox) throw new Error("No boxes");
+      expect(inside(pillBox, stage)).toBe(true);
+      expect(inside(clusterBox, stage)).toBe(true);
+      expect(apart(pillBox, clusterBox)).toBe(true);
+      for (const button of await pillOf(canvas).getByRole("button").all()) {
+        const box = await button.boundingBox();
+        if (!box) throw new Error("No button box");
+        expect(inside(box, stage)).toBe(true);
+      }
+      const cluster = canvas.getByRole("group", { name: "History and zoom" });
+      if (width === 375) {
+        // View-only: Move and Chat in the pill, zoom only in the cluster.
+        expect(await names(pillOf(canvas))).toEqual(["Move", "Chat"]);
+        expect(await names(cluster)).toEqual(["Zoom out", expect.stringMatching(/^Reset zoom from \d+%$/) as unknown as string, "Zoom in"]);
+      } else {
+        expect(await names(pillOf(canvas))).toHaveLength(9);
+        await expect(cluster.getByRole("button", { name: "Undo" })).toBeVisible();
+      }
+    });
+  }
+
+  test("the pill and the zoom cluster stay apart on a narrow desktop", async ({ page }) => {
+    await page.setViewportSize({ width: 1100, height: 800 });
+    const canvas = await open(page);
+    const pillBox = await pillOf(canvas).boundingBox();
+    const clusterBox = await canvas.getByRole("group", { name: "History and zoom" }).boundingBox();
+    if (!pillBox || !clusterBox) throw new Error("No boxes");
+    expect(apart(pillBox, clusterBox)).toBe(true);
   });
 });

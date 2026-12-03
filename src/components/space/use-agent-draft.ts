@@ -1,9 +1,26 @@
 "use client";
 
 import { useState } from "react";
-import { selectPrimary, splitFrame, useSpace, withShape } from "@/components/space-store";
+import { selectionRoots, splitFrame, useSpace, withShape } from "@/components/space-store";
 import type { AgentEntry, Shape } from "@/lib/domain";
+import { lockedIds } from "@/lib/space-ops";
 import { draftedLabel, frameCount } from "@/lib/space-log";
+
+/**
+ * What a revision edits: for each selected top-level frame, its text part (or the frame itself when it has none), and each selected
+ * text shape. Locked shapes and every other kind are left out. Each shape appears once.
+ */
+export function reviseTargets(shapes: Shape[], ids: string[]): Shape[] {
+  const locked = lockedIds(shapes);
+  const targets = new Map<string, Shape>();
+  for (const id of selectionRoots(shapes, ids)) {
+    const shape = shapes.find((item) => item.id === id);
+    if (!shape || locked.has(id) || (shape.kind !== "frame" && shape.kind !== "text")) continue;
+    const target = shape.kind === "frame" ? shapes.find((item) => item.parentId === shape.id && item.kind === "text" && !locked.has(item.id)) ?? shape : shape;
+    targets.set(target.id, target);
+  }
+  return [...targets.values()];
+}
 
 /**
  * The Space agent is still a stub: it adds a sample frame or tags the selection as a sample revision.
@@ -12,12 +29,11 @@ import { draftedLabel, frameCount } from "@/lib/space-log";
 export function useAgentDraft() {
   const [prompt, setPrompt] = useState("");
 
+  /** `revise` edits every selected frame and text in one step; with none selected it drafts a frame, like the side panel's Draft button. */
   function generate(revise = false) {
-    const { board, commit, select } = useSpace.getState();
+    const { board, commit, select, selectedIds } = useSpace.getState();
     if (!board) return;
-    // Several frames selected: only the primary is revised (until the Agent revises every selection).
-    const primary = selectPrimary(useSpace.getState());
-    const selected = board.shapes.find((shape) => shape.id === primary) ?? null;
+    const targets = revise ? reviseTargets(board.shapes, selectedIds) : [];
     const id = () => `log-${crypto.randomUUID().slice(0, 8)}`;
     const logWith = (steps: string[]): AgentEntry[] => [
       ...board.log,
@@ -26,10 +42,12 @@ export function useAgentDraft() {
       { id: id(), kind: "note", text: "Sample draft. No file was read. Teacher review required." },
     ];
     // Each path is one commit, so one Undo takes back the whole draft: the shapes and the log together.
-    if (revise && selected) {
-      const target = selected.kind === "frame" ? board.shapes.find((item) => item.parentId === selected.id && item.kind === "text") ?? selected : selected;
+    if (targets.length) {
       const log = logWith(["Draft section", "Check gaps"]);
-      commit((draft) => ({ ...withShape(draft, target.id, { text: `${target.text} (Sample revision, check before use.)` }), log }));
+      commit((draft) => ({
+        ...targets.reduce((next, target) => withShape(next, target.id, { text: `${target.text} (Sample revision, check before use.)` }), draft),
+        log,
+      }));
     } else {
       const frame: Shape = {
         id: `shape-${crypto.randomUUID().slice(0, 8)}`,
@@ -58,5 +76,14 @@ export function useAgentDraft() {
     setPrompt("");
   }
 
-  return { prompt, setPrompt, generate };
+  /** The toolbar's Generate: revises the selected frames and text; else drafts from the prompt; with no prompt it only focuses it. */
+  function generateFromToolbar() {
+    const { board, selectedIds, focusAgent } = useSpace.getState();
+    if (!board) return;
+    if (reviseTargets(board.shapes, selectedIds).length) generate(true);
+    else if (prompt.trim()) generate(false);
+    else focusAgent();
+  }
+
+  return { prompt, setPrompt, generate, generateFromToolbar };
 }

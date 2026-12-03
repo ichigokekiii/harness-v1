@@ -87,6 +87,9 @@ function pushPast(past: Draft[], step: Draft) {
   return [...past, step].slice(-HISTORY_LIMIT);
 }
 
+/** The side panel's tabs. The tab lives here so the toolbar's Chat button can open the Agent. */
+export type PanelTab = "agent" | "library" | "layers";
+
 export type CommitOptions = {
   /** Repeated commits with the same key make one history step, until `closeEdit()` or any other action. */
   key?: string;
@@ -113,6 +116,10 @@ type SpaceState = {
   /** [] is nothing; order is selection order, and the first id is the primary. */
   selectedIds: string[];
   tool: Tool;
+  /** Which side panel tab is open. Not content. */
+  panelTab: PanelTab;
+  /** Bumped by every `focusAgent()`. The side panel focuses the prompt when it changes, and a compact screen shows the Agent pane. */
+  agentFocus: number;
   /** Space is held: the canvas acts as if the hand tool were on, until the key comes up. Not content. */
   spaceHeld: boolean;
   /** Where the canvas is looking: pan (x, y in stage pixels) and zoom. Not content: never saved, never in history. */
@@ -121,6 +128,9 @@ type SpaceState = {
   viewport: { w: number; h: number };
   load: (board: Board) => void;
   setTool: (tool: Tool) => void;
+  setPanelTab: (tab: PanelTab) => void;
+  /** Opens the Agent tab and asks for the prompt to take focus (and, on a compact screen, for the Agent pane). */
+  focusAgent: () => void;
   setSpaceHeld: (held: boolean) => void;
   setCamera: (camera: Camera) => void;
   setViewport: (viewport: { w: number; h: number }) => void;
@@ -197,6 +207,8 @@ export const useSpace = create<SpaceState>((set, get) => ({
   gesturing: false,
   selectedIds: [],
   tool: "select",
+  panelTab: "agent",
+  agentFocus: 0,
   spaceHeld: false,
   camera: { x: 48, y: 48, z: 1 },
   viewport: { w: 0, h: 0 },
@@ -219,6 +231,8 @@ export const useSpace = create<SpaceState>((set, get) => ({
     }));
   },
   setTool: (tool) => set({ tool }),
+  setPanelTab: (panelTab) => set({ panelTab }),
+  focusAgent: () => set((state) => ({ panelTab: "agent", agentFocus: state.agentFocus + 1 })),
   setSpaceHeld: (spaceHeld) => set((state) => (state.spaceHeld === spaceHeld ? state : { spaceHeld })),
   setCamera: (camera) => set({ camera }),
   setViewport: (viewport) => set((state) => (state.viewport.w === viewport.w && state.viewport.h === viewport.h ? state : { viewport })),

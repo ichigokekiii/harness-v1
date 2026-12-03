@@ -51,6 +51,13 @@ function Workspace({ documents, sync }: { documents: LibraryDocument[]; sync: Bo
   const [mobilePane, setMobilePane] = useState<Pane>("canvas");
   const agent = useAgentDraft();
   useSpaceKeys({ phone, onSave: sync.save });
+  // The toolbar's Chat button asks for the Agent. On a compact screen the Agent pane is shown in the same render, so the prompt can take focus.
+  const agentFocus = useSpace((state) => state.agentFocus);
+  const [seenFocus, setSeenFocus] = useState(agentFocus);
+  if (seenFocus !== agentFocus) {
+    setSeenFocus(agentFocus);
+    if (compact) setMobilePane("agent");
+  }
 
   useEffect(() => {
     const compactMedia = window.matchMedia("(max-width: 1023px)");
@@ -95,7 +102,7 @@ function Workspace({ documents, sync }: { documents: LibraryDocument[]; sync: Bo
           onPromptChange={agent.setPrompt}
           onDraft={() => agent.generate(false)}
         />
-        <SpaceCanvas phone={phone} hidden={compact && mobilePane !== "canvas"} />
+        <SpaceCanvas phone={phone} hidden={compact && mobilePane !== "canvas"} onGenerate={agent.generateFromToolbar} />
         <SpaceInspector hidden={compact && mobilePane !== "inspector"} sync={sync} onRevise={() => agent.generate(true)} />
       </div>
       <PrintDeck />
