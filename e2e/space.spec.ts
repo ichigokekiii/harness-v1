@@ -1703,12 +1703,21 @@ test.describe("Toolbar", () => {
     });
   }
 
-  test("the pill and the zoom cluster stay apart on a narrow desktop", async ({ page }) => {
-    await page.setViewportSize({ width: 1100, height: 800 });
-    const canvas = await open(page);
-    const pillBox = await pillOf(canvas).boundingBox();
-    const clusterBox = await canvas.getByRole("group", { name: "History and zoom" }).boundingBox();
-    if (!pillBox || !clusterBox) throw new Error("No boxes");
-    expect(apart(pillBox, clusterBox)).toBe(true);
-  });
+  // The canvas is the window minus 52 (rail) and 564 (panels): 1380 gives 764 and 1406 gives 790, the range where the two used to overlap.
+  for (const width of [1100, 1380, 1406, 1440]) {
+    test(`the pill and the zoom cluster stay apart at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      const canvas = await open(page);
+      const pillBox = await pillOf(canvas).boundingBox();
+      const clusterBox = await canvas.getByRole("group", { name: "History and zoom" }).boundingBox();
+      const stage = await canvas.boundingBox();
+      if (!pillBox || !clusterBox || !stage) throw new Error("No boxes");
+      expect(apart(pillBox, clusterBox)).toBe(true);
+      expect(inside(pillBox, stage) && inside(clusterBox, stage)).toBe(true);
+      // Side by side they keep a gap of at least 8 px; stacked, the cluster is clear above the pill.
+      const beside = clusterBox.y + clusterBox.height > pillBox.y;
+      if (beside) expect(clusterBox.x - (pillBox.x + pillBox.width)).toBeGreaterThanOrEqual(8);
+      else expect(pillBox.y - (clusterBox.y + clusterBox.height)).toBeGreaterThanOrEqual(8);
+    });
+  }
 });

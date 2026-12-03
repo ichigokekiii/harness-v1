@@ -13,8 +13,16 @@ import type { Tool } from "@/lib/domain";
 const buttonClass = "inline-flex size-9 items-center justify-center rounded-lg transition-colors";
 const quiet = "text-secondary hover:bg-soft hover:text-ink";
 
-/** The cluster sits under the pill's right end until the canvas is too narrow for both side by side (pill about 380 px, cluster about 170 px). */
-const SIDE_BY_SIDE = 752;
+/**
+ * The pill is centered; the cluster sits 16 px from the right edge. They share a row until the gap between them would drop under
+ * CLUSTER_GAP: the canvas needs pill + 2 * (cluster + inset + gap) = 415 + 2 * (172 + 16 + 8) = 807 px. Widths are the rendered ones
+ * (the nine pill buttons, and the five cluster buttons), so change them together with the buttons.
+ */
+const PILL_WIDTH = 415;
+const CLUSTER_WIDTH = 172;
+const CLUSTER_INSET = 16;
+const CLUSTER_GAP = 8;
+const SIDE_BY_SIDE = PILL_WIDTH + 2 * (CLUSTER_WIDTH + CLUSTER_INSET + CLUSTER_GAP);
 
 /**
  * The tool pill: Move, Frame, Shape (with a menu), Text, Draw, Comment, then Chat and Generate. On a phone the board is view-only,
@@ -106,7 +114,7 @@ export function ZoomControls({ phone }: { phone: boolean }) {
   // Too narrow for the pill and the cluster side by side: the cluster lifts above the pill.
   const lifted = !phone && width > 0 && width < SIDE_BY_SIDE;
   return (
-    <div className={cn("absolute right-4 flex items-center gap-0.5 rounded-lg bg-elevated p-0.5 shadow-pop", lifted ? "bottom-16" : "bottom-5")} role="group" aria-label="History and zoom">
+    <div className={cn("absolute right-4 flex items-center gap-0.5 rounded-lg bg-elevated p-0.5 shadow-pop", lifted ? "bottom-18" : "bottom-5")} role="group" aria-label="History and zoom">
       {phone ? null : (
         <>
           <button className={button} type="button" aria-label="Undo" title={hintFor("Undo", "undo")} disabled={!canUndo} onClick={undo}>

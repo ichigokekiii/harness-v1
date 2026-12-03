@@ -34,6 +34,8 @@ export function useAgentDraft() {
     const { board, commit, select, selectedIds } = useSpace.getState();
     if (!board) return;
     const targets = revise ? reviseTargets(board.shapes, selectedIds) : [];
+    // A revision with nothing it may edit (all locked) does nothing; it never turns into a new frame.
+    if (revise && !targets.length) return;
     const id = () => `log-${crypto.randomUUID().slice(0, 8)}`;
     const logWith = (steps: string[]): AgentEntry[] => [
       ...board.log,
