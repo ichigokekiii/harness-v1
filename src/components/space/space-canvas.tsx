@@ -6,6 +6,7 @@ import { ShapeView } from "@/components/space/space-shape";
 import { CanvasToolbar, ZoomControls } from "@/components/space/space-toolbar";
 import { type Camera, clampZoom, newShape, zoomAround } from "@/components/space/space-utils";
 import { cn } from "@/lib/cn";
+import { displayLayout } from "@/lib/space-geometry";
 
 export function SpaceCanvas({ phone, hidden }: { phone: boolean; hidden: boolean }) {
   const board = useSpace((state) => state.board)!;
@@ -77,7 +78,7 @@ export function SpaceCanvas({ phone, hidden }: { phone: boolean; hidden: boolean
     return { x: (event.clientX - rect.left - cam.x) / cam.z, y: (event.clientY - rect.top - cam.y) / cam.z };
   }
 
-  const visible = board.mode === "slides" ? board.shapes.filter((shape) => shape.kind === "frame" && !shape.parentId) : board.shapes.filter((shape) => !shape.parentId);
+  const visible = displayLayout(board.shapes, board.mode).filter((shape) => !shape.parentId);
 
   return (
     <section ref={stageRef} className={cn("relative min-h-[480px] overflow-hidden bg-root", hidden && "hidden")} aria-label="Canvas">
@@ -112,8 +113,8 @@ export function SpaceCanvas({ phone, hidden }: { phone: boolean; hidden: boolean
         }}
       >
         <div style={{ transform: `translate(${cam.x}px, ${cam.y}px) scale(${cam.z})`, transformOrigin: "0 0" }}>
-          {visible.map((shape, index) => (
-            <ShapeView key={shape.id} zoom={cam.z} shape={board.mode === "slides" ? { ...shape, x: 40 + index * 700, y: 40, w: 640, h: 360 } : shape} readOnly={phone} />
+          {visible.map((shape) => (
+            <ShapeView key={shape.id} zoom={cam.z} shape={shape} readOnly={phone} />
           ))}
         </div>
       </div>

@@ -1,6 +1,7 @@
 "use client";
 
 import { create } from "zustand";
+import { normalizeDeg, rotationOf } from "@/components/space/space-utils";
 import type { Board, BoardContent, Shape, Tool } from "@/lib/domain";
 
 /** What history, save and discard work on: the board without its identity. */
@@ -8,16 +9,7 @@ export type Draft = BoardContent;
 
 const HISTORY_LIMIT = 50;
 
-export function normalizeDeg(value: number) {
-  if (!Number.isFinite(value)) return 0;
-  const deg = ((value % 360) + 360) % 360;
-  return Math.round(deg * 10) / 10;
-}
-
-export function rotationOf(shape: Shape) {
-  const value = shape.rotation;
-  return typeof value === "number" ? normalizeDeg(value) : 0;
-}
+export { normalizeDeg, rotationOf };
 
 /** Older boards have no rotation, and a bad value from the server must not reach CSS. */
 function migrateRotation(shape: Shape): Shape {

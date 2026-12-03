@@ -1,5 +1,7 @@
 import { type Draft, nestParts, selectPrimary, selectUnsaved, selectUnsynced, selectionRoots, useSpace } from "../src/components/space-store";
+import { MAX_ZOOM, MIN_ZOOM } from "../src/components/space/space-utils";
 import type { Board, Shape } from "../src/lib/domain";
+import { boundsOf, displayLayout, fitCamera, marqueeHits, resolveTarget, scopeOf, toLocal, toWorld, worldBounds, worldDeltaToLocal, worldOf } from "../src/lib/space-geometry";
 
 // Space checks. Later Phase 4a tasks append blocks below, each marked `// P4.n topic`.
 const check = (label: string, actual: unknown, wanted: unknown) => {
@@ -274,6 +276,173 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   check("load clears a stuck gesture", state().gesturing, false);
   state().endGesture(content());
   check("endGesture with nothing changed records no step", state().past.length, 0);
+}
+
+// P4.3 geometry
+{
+  const EPS = 1e-6;
+  const near = (label: string, actual: number[], wanted: number[]) => {
+    const off = actual.length !== wanted.length || actual.some((value, index) => !(Math.abs(value - wanted[index]) <= EPS));
+    if (off) {
+      console.error(`${label}: expected ${JSON.stringify(wanted)} within ${EPS}, got ${JSON.stringify(actual)}`);
+      process.exit(1);
+    }
+  };
+  // Raw objects, so group, locked and hidden are read exactly as the Shape type will carry them in P4.4.
+  const raw = (id: string, extra: object): Shape => ({ ...shape(id), ...extra }) as Shape;
+  const worldArr = (w: { cx: number; cy: number; w: number; h: number; rot: number }) => [w.cx, w.cy, w.w, w.h, w.rot];
+  const rectArr = (r: { x: number; y: number; w: number; h: number } | null) => (r ? [r.x, r.y, r.w, r.h] : []);
+  const SQ3 = Math.sqrt(3);
+
+  // worldOf. Parent P: box (100,50) 200x100, rotated 90, so its center is (200,100).
+  // Child C: local box (10,20) 40x20, own rotation 15, so its local center is (30,30).
+  // Relative to the parent center (100,50) that is (-70,-20). Turning it 90 degrees clockwise
+  // on screen maps (x,y) to (-y,x) = (20,-70). World center (220,30), total rotation 105.
+  {
+    const tree = [shape("p", { kind: "frame", x: 100, y: 50, w: 200, h: 100, rotation: 90 }), shape("c", { x: 10, y: 20, w: 40, h: 20, rotation: 15, parentId: "p" })];
+    const world = worldOf(tree);
+    near("worldOf root keeps its center and rotation", worldArr(world.get("p") ?? { cx: NaN, cy: NaN, w: NaN, h: NaN, rot: NaN }), [200, 100, 200, 100, 90]);
+    near("worldOf child of a 90 degree parent", worldArr(world.get("c") ?? { cx: NaN, cy: NaN, w: NaN, h: NaN, rot: NaN }), [220, 30, 40, 20, 105]);
+    const loop = [shape("x", { parentId: "y" }), shape("y", { parentId: "x" }), shape("z", { parentId: "nope", x: 5, y: 5, w: 10, h: 10 })];
+    const looped = worldOf(loop);
+    check("worldOf survives a parent cycle", looped.size, 3);
+    near("worldOf treats a missing parent as the root", worldArr(looped.get("z") ?? { cx: NaN, cy: NaN, w: NaN, h: NaN, rot: NaN }), [10, 10, 10, 10, 0]);
+    near("toWorld reads one shape", worldArr(toWorld(tree, "c")), [220, 30, 40, 20, 105]);
+  }
+
+  // worldBounds. A 100x50 box centered (200,100): rotated 90 it is 50 wide and 100 tall, so the
+  // box is x 175..225, y 50..150. Rotated 45 about (0,0): the extent along each axis is
+  // (100 + 50) * sin45 = 75 * sqrt(2) in both directions, so the box is centered on the origin.
+  near("worldBounds with no rotation", rectArr(worldBounds({ cx: 200, cy: 100, w: 100, h: 50, rot: 0 })), [150, 75, 100, 50]);
+  near("worldBounds at 90 degrees swaps the sides about the same center", rectArr(worldBounds({ cx: 200, cy: 100, w: 100, h: 50, rot: 90 })), [175, 50, 50, 100]);
+  near("worldBounds at 45 degrees matches the closed form", rectArr(worldBounds({ cx: 0, cy: 0, w: 100, h: 50, rot: 45 })), [-37.5 * Math.SQRT2, -37.5 * Math.SQRT2, 75 * Math.SQRT2, 75 * Math.SQRT2]);
+  near("worldBounds at 180 degrees is unchanged", rectArr(worldBounds({ cx: 200, cy: 100, w: 100, h: 50, rot: 180 })), [150, 75, 100, 50]);
+
+  // boundsOf: a is x 0..100, y 0..60; b is x 200..300, y 100..160. The union is x 0..300, y 0..160.
+  {
+    const two = [shape("a"), shape("b", { x: 200, y: 100 })];
+    const world = worldOf(two);
+    near("boundsOf is the union", rectArr(boundsOf(["a", "b"], world)), [0, 0, 300, 160]);
+    near("boundsOf skips an unknown id", rectArr(boundsOf(["b", "nope"], world)), [200, 100, 100, 60]);
+    check("boundsOf of nothing is null", boundsOf([], world), null);
+    check("boundsOf of only unknown ids is null", boundsOf(["nope"], world), null);
+  }
+
+  // marqueeHits. The marquee is x 100..150, y 0..50. Shape a spans x 0..100, so it only touches at x = 100.
+  {
+    const set = [
+      shape("a"),
+      raw("hid", { x: 110, y: 10, hidden: true }),
+      raw("lock", { x: 120, y: 20, locked: true }),
+      raw("far", { x: 400, y: 400 }),
+      shape("f", { kind: "frame", x: 100, y: 0, w: 300, h: 300 }),
+      shape("fc", { x: 20, y: 20, parentId: "f" }),
+      raw("hg", { kind: "group", x: 110, y: 30, w: 30, h: 30, hidden: true }),
+      shape("hgc", { x: 0, y: 0, w: 10, h: 10, parentId: "hg" }),
+    ];
+    const box = { x: 100, y: 0, w: 50, h: 50 };
+    check("marqueeHits counts touching, drops hidden and locked, and stays in scope", marqueeHits(box, set, null), ["a", "f"]);
+    check("marqueeHits in a scope returns only that scope's children", marqueeHits({ x: 100, y: 0, w: 300, h: 300 }, set, "f"), ["fc"]);
+    check("marqueeHits drops the children of a hidden parent", marqueeHits({ x: 100, y: 0, w: 300, h: 300 }, set, "hg"), []);
+    check("marqueeHits normalizes a rectangle dragged up and left", marqueeHits({ x: 150, y: 50, w: -50, h: -50 }, set, null), ["a", "f"]);
+    check("marqueeHits misses a shape one unit away", marqueeHits({ x: 100.5, y: 0, w: 50, h: 50 }, [shape("a")], null), []);
+    // A 100x60 box centered (50,30) rotated 90 spans x 20..80, y -20..80, so a marquee at y -15..-10 hits it.
+    check("marqueeHits uses the rotated box", marqueeHits({ x: 40, y: -15, w: 10, h: 5 }, [shape("a", { rotation: 90 })], null), ["a"]);
+  }
+
+  // resolveTarget. g1 > g2 > leaf (groups); fr > fc (frame); r at the root.
+  {
+    const set = [raw("g1", { kind: "group" }), raw("g2", { kind: "group", parentId: "g1" }), shape("leaf", { parentId: "g2" }), shape("fr", { kind: "frame" }), shape("fc", { parentId: "fr" }), shape("r")];
+    check("a click inside a group resolves to the group", resolveTarget(set, "g2", null), "g1");
+    check("a click inside a group inside a group resolves to the outer one", resolveTarget(set, "leaf", null), "g1");
+    check("with the outer group entered it resolves to the inner one", resolveTarget(set, "leaf", "g1"), "g2");
+    check("with both groups entered it resolves to the leaf", resolveTarget(set, "leaf", "g2"), "leaf");
+    check("a frame child resolves to itself", resolveTarget(set, "fc", null), "fc");
+    check("a root shape resolves to itself", resolveTarget(set, "r", null), "r");
+    check("an unknown id comes back unchanged", resolveTarget(set, "nope", null), "nope");
+    check("a cycle does not hang resolveTarget", resolveTarget([shape("x", { parentId: "y" }), shape("y", { parentId: "x" })], "x", null), "x");
+  }
+
+  // scopeOf
+  {
+    const set = [shape("fr", { kind: "frame" }), shape("a", { parentId: "fr" }), shape("b", { parentId: "fr" }), shape("c"), shape("d", { parentId: "other" })];
+    check("scopeOf a common parent", scopeOf(["a", "b"], set), "fr");
+    check("scopeOf one child", scopeOf(["a"], set), "fr");
+    check("scopeOf mixed parents is null", scopeOf(["a", "c"], set), null);
+    check("scopeOf two roots is null", scopeOf(["c", "fr"], set), null);
+    check("scopeOf empty is null", scopeOf([], set), null);
+    check("scopeOf a child of a missing parent is the root", scopeOf(["d"], set), null);
+  }
+
+  // Reparent round trip. F: box (100,50) 400x300, rotated 30, center (300,200).
+  // c2: local box (250,200) 60x60, center (280,230), so relative to F's center (200,150) it is (80,80).
+  // Turning 30 degrees clockwise: x' = 80 cos30 - 80 sin30 = 40 sqrt(3) - 40, y' = 80 sin30 + 80 cos30 = 40 + 40 sqrt(3).
+  // World center (300 + 40 (sqrt(3) - 1), 200 + 40 (1 + sqrt(3))), total rotation 30. Dropped at the root,
+  // its top-left is that center minus (30,30), and its rotation is 30.
+  {
+    const frame = shape("f", { kind: "frame", x: 100, y: 50, w: 400, h: 300, rotation: 30 });
+    const c1 = shape("c1", { x: 20, y: 30, w: 80, h: 40, rotation: 10, parentId: "f" });
+    const c2 = shape("c2", { x: 250, y: 200, w: 60, h: 60, parentId: "f" });
+    const tree = [frame, c1, c2];
+    const w2 = toWorld(tree, "c2");
+    near("toWorld c2 in a 30 degree frame", worldArr(w2), [300 + 40 * (SQ3 - 1), 200 + 40 * (1 + SQ3), 60, 60, 30]);
+    const atRoot = toLocal(null, w2, { w: 60, h: 60 });
+    near("toLocal with no parent is the top-left and the world rotation", [atRoot.x, atRoot.y, atRoot.rotation], [300 + 40 * (SQ3 - 1) - 30, 200 + 40 * (1 + SQ3) - 30, 30]);
+    for (const original of [c1, c2]) {
+      const world = toWorld(tree, original.id);
+      const out = toLocal(null, world, { w: original.w, h: original.h });
+      const moved: Shape = { ...original, parentId: undefined, x: out.x, y: out.y, rotation: out.rotation };
+      const rootWorld = toWorld([frame, moved], original.id);
+      near(`reparenting ${original.id} to the root keeps its world box`, worldArr(rootWorld), worldArr(world));
+      const back = toLocal(toWorld(tree, "f"), rootWorld, { w: original.w, h: original.h });
+      near(`reparenting ${original.id} back returns x, y and rotation`, [back.x, back.y, back.rotation], [original.x, original.y, original.rotation ?? 0]);
+    }
+  }
+
+  // worldDeltaToLocal. Under a parent rotated 90 clockwise, the local +x axis points down the screen
+  // and the local +y axis points left. A world move of (10,0) is local (0,-10); a world move of (0,10) is local (10,0).
+  {
+    const set = [shape("p", { kind: "frame", rotation: 90 }), shape("c", { parentId: "p" }), shape("r")];
+    const a = worldDeltaToLocal(set, "c", 10, 0);
+    near("worldDeltaToLocal sideways under a 90 degree parent", [a.dx, a.dy], [0, -10]);
+    const b = worldDeltaToLocal(set, "c", 0, 10);
+    near("worldDeltaToLocal down under a 90 degree parent", [b.dx, b.dy], [10, 0]);
+    const root = worldDeltaToLocal(set, "r", 7, -3);
+    near("worldDeltaToLocal at the root is the same vector", [root.dx, root.dy], [7, -3]);
+    // 90 inside 90 is a half turn, so the local vector is the world vector reversed.
+    const deep = [shape("g", { kind: "frame", rotation: 90 }), shape("p2", { kind: "frame", rotation: 90, parentId: "g" }), shape("c", { parentId: "p2" })];
+    const d = worldDeltaToLocal(deep, "c", 10, 4);
+    near("worldDeltaToLocal through two rotated parents", [d.dx, d.dy], [-10, -4]);
+  }
+
+  // displayLayout. Slides shows top-level frames only, in a strip: x = 40 + 700 i, y = 40, 640x360.
+  {
+    const set = [shape("f1", { kind: "frame", x: 5, y: 5, w: 10, h: 10 }), shape("t1", { parentId: "f1" }), shape("r"), shape("f2", { kind: "frame", x: 900, y: 900 }), shape("f3", { kind: "frame", parentId: "f1" })];
+    const slides = displayLayout(set, "slides");
+    check("displayLayout slides keeps top-level frames only", slides.map((item) => item.id), ["f1", "f2"]);
+    near("displayLayout slides positions", slides.flatMap((item) => [item.x, item.y, item.w, item.h]), [40, 40, 640, 360, 740, 40, 640, 360]);
+    check("displayLayout slides leaves the input alone", [set[0].x, set[0].y, set[0].w, set[3].x], [5, 5, 10, 900]);
+    check("displayLayout freeform is the identity", displayLayout(set, "freeform") === set, true);
+  }
+
+  // fitCamera. The seed board is 7120 wide. In an 870 stage with 24 padding the room is 870 - 48 = 822,
+  // so the zoom is 822 / 7120 = 0.11545. It must not be clamped to 0.25 when the bounds are widened.
+  // Centering: stage center 435 = x + 3560 z, so x = 435 - 411 = 24. Height 400 * z = 46.18, so y = 300 - 23.09.
+  {
+    const seed = { x: 0, y: 0, w: 7120, h: 400 };
+    const cam = fitCamera(seed, { w: 870, h: 600 }, 24, 0.05, 4);
+    near("fitCamera seed board zoom", [cam.z], [822 / 7120]);
+    check("fitCamera seed board zoom is about 0.12", Math.abs(cam.z - 0.12) < 0.01, true);
+    near("fitCamera centers the bounds", [cam.x, cam.y], [24, 300 - 200 * (822 / 7120)]);
+    near("fitCamera with the current bounds clamps to the minimum", [fitCamera(seed, { w: 870, h: 600 }, 24).z], [MIN_ZOOM]);
+    near("fitCamera clamps a tiny rectangle to the maximum", [fitCamera({ x: 0, y: 0, w: 10, h: 10 }, { w: 870, h: 600 }, 24).z], [MAX_ZOOM]);
+    near("fitCamera allows a wider maximum", [fitCamera({ x: 0, y: 0, w: 10, h: 10 }, { w: 870, h: 600 }, 24, 0.05, 4).z], [4]);
+    const tall = fitCamera({ x: 100, y: 200, w: 400, h: 1000 }, { w: 800, h: 600 }, 50);
+    // Height rules: (600 - 100) / 1000 = 0.5. Center (300,700): x = 400 - 300 * 0.5 = 250, y = 300 - 700 * 0.5 = -50.
+    near("fitCamera is limited by the tighter side", [tall.z, tall.x, tall.y], [0.5, 250, -50]);
+    const empty = fitCamera({ x: 0, y: 0, w: 0, h: 0 }, { w: 870, h: 600 }, 24);
+    near("fitCamera of an empty rectangle is zoom 1 on its center", [empty.z, empty.x, empty.y], [1, 435, 300]);
+  }
 }
 
 console.log("space ok");

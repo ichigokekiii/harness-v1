@@ -1,0 +1,197 @@
+import { type Camera, MAX_ZOOM, MIN_ZOOM, normalizeDeg, rotateVec, rotationOf } from "@/components/space/space-utils";
+import type { Board, Shape } from "@/lib/domain";
+
+/** Pure board geometry: no React, no store. Local coordinates are relative to the parent's unrotated box. */
+
+/** A shape placed in the world: its center, size and total rotation in degrees clockwise. */
+export type World = { cx: number; cy: number; w: number; h: number; rot: number };
+export type Rect = { x: number; y: number; w: number; h: number };
+
+/**
+ * `locked` and `hidden` are read as raw optional fields, and `group` as a plain string,
+ * so this module needs no change when the Shape type grows them.
+ */
+type Flags = { locked?: boolean; hidden?: boolean };
+const flagsOf = (shape: Shape): Shape & Flags => shape;
+const kindOf = (shape: Shape): string => shape.kind;
+
+function indexOf(shapes: Shape[]) {
+  const byId = new Map<string, Shape>();
+  for (const shape of shapes) byId.set(shape.id, shape);
+  return byId;
+}
+
+/** The parent that exists. A missing parent, or one that points at itself, makes the shape a root. */
+function parentOf(byId: Map<string, Shape>, shape: Shape): Shape | null {
+  const parent = shape.parentId ? byId.get(shape.parentId) : undefined;
+  return parent && parent.id !== shape.id ? parent : null;
+}
+
+/** The shape and its ancestors, nearest first. Stops at a cycle. */
+function chainOf(byId: Map<string, Shape>, shape: Shape): Shape[] {
+  const chain: Shape[] = [];
+  const seen = new Set<string>();
+  for (let step: Shape | null = shape; step && !seen.has(step.id); step = parentOf(byId, step)) {
+    seen.add(step.id);
+    chain.push(step);
+  }
+  return chain;
+}
+
+const wrap = (deg: number) => ((deg % 360) + 360) % 360;
+
+function place(shape: Shape, parent: World | null): World {
+  const own = rotationOf(shape);
+  const cx = shape.x + shape.w / 2;
+  const cy = shape.y + shape.h / 2;
+  if (!parent) return { cx, cy, w: shape.w, h: shape.h, rot: own };
+  const offset = rotateVec(cx - parent.w / 2, cy - parent.h / 2, parent.rot);
+  return { cx: parent.cx + offset.x, cy: parent.cy + offset.y, w: shape.w, h: shape.h, rot: wrap(parent.rot + own) };
+}
+
+/** Every shape's world box, through its parents. A missing parent is the root; a cycle is cut where it closes. */
+export function worldOf(shapes: Shape[]): Map<string, World> {
+  const byId = indexOf(shapes);
+  const out = new Map<string, World>();
+  const visiting = new Set<string>();
+  function resolve(shape: Shape): World {
+    const done = out.get(shape.id);
+    if (done) return done;
+    visiting.add(shape.id);
+    const parent = parentOf(byId, shape);
+    const parentWorld = parent && !visiting.has(parent.id) ? resolve(parent) : null;
+    visiting.delete(shape.id);
+    const world = place(shape, parentWorld);
+    out.set(shape.id, world);
+    return world;
+  }
+  for (const shape of shapes) resolve(shape);
+  return out;
+}
+
+/** The axis-aligned box that holds a rotated shape. */
+export function worldBounds(world: World): Rect {
+  const rad = (world.rot * Math.PI) / 180;
+  const cos = Math.abs(Math.cos(rad));
+  const sin = Math.abs(Math.sin(rad));
+  const w = world.w * cos + world.h * sin;
+  const h = world.w * sin + world.h * cos;
+  return { x: world.cx - w / 2, y: world.cy - h / 2, w, h };
+}
+
+/** The union of the shapes' world bounds. Unknown ids are skipped; null when nothing is left. */
+export function boundsOf(ids: string[], world: Map<string, World>): Rect | null {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const id of ids) {
+    const entry = world.get(id);
+    if (!entry) continue;
+    const box = worldBounds(entry);
+    minX = Math.min(minX, box.x);
+    minY = Math.min(minY, box.y);
+    maxX = Math.max(maxX, box.x + box.w);
+    maxY = Math.max(maxY, box.y + box.h);
+  }
+  return minX === Infinity ? null : { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+}
+
+/** Hidden or locked, here or on any ancestor. */
+function inherits(byId: Map<string, Shape>, shape: Shape, flag: keyof Flags) {
+  return chainOf(byId, shape).some((link) => flagsOf(link)[flag] === true);
+}
+
+/** The children of `scopeId` (the top level when null) whose box the rectangle reaches. Touching counts. Hidden and locked are skipped. */
+export function marqueeHits(rect: Rect, shapes: Shape[], scopeId: string | null): string[] {
+  const byId = indexOf(shapes);
+  const world = worldOf(shapes);
+  const left = Math.min(rect.x, rect.x + rect.w);
+  const right = Math.max(rect.x, rect.x + rect.w);
+  const top = Math.min(rect.y, rect.y + rect.h);
+  const bottom = Math.max(rect.y, rect.y + rect.h);
+  const hits: string[] = [];
+  for (const shape of shapes) {
+    if ((parentOf(byId, shape)?.id ?? null) !== scopeId) continue;
+    if (inherits(byId, shape, "hidden") || inherits(byId, shape, "locked")) continue;
+    const entry = world.get(shape.id);
+    if (!entry) continue;
+    const box = worldBounds(entry);
+    if (box.x <= right && box.x + box.w >= left && box.y <= bottom && box.y + box.h >= top) hits.push(shape.id);
+  }
+  return hits;
+}
+
+/** The common parent of the ids: null at the top level, for mixed parents, and for an empty list. Unknown ids are ignored. */
+export function scopeOf(ids: string[], shapes: Shape[]): string | null {
+  const byId = indexOf(shapes);
+  const parents = new Set<string | null>();
+  for (const id of ids) {
+    const shape = byId.get(id);
+    if (shape) parents.add(parentOf(byId, shape)?.id ?? null);
+  }
+  if (parents.size !== 1) return null;
+  const [only] = parents;
+  return only;
+}
+
+/**
+ * What a click on `hitId` selects. A group is opaque: the outermost group above the hit that is not
+ * entered wins. The entered set is the scope and its ancestors. A frame is transparent, so the hit stands.
+ */
+export function resolveTarget(shapes: Shape[], hitId: string, scopeId: string | null): string {
+  const byId = indexOf(shapes);
+  const hit = byId.get(hitId);
+  if (!hit) return hitId;
+  const scope = scopeId ? byId.get(scopeId) : undefined;
+  const entered = new Set((scope ? chainOf(byId, scope) : []).map((link) => link.id));
+  const chain = chainOf(byId, hit);
+  for (let index = chain.length - 1; index >= 0; index -= 1) {
+    const link = chain[index];
+    if (kindOf(link) === "group" && !entered.has(link.id)) return link.id;
+  }
+  return hitId;
+}
+
+const NO_WORLD: World = { cx: 0, cy: 0, w: 0, h: 0, rot: 0 };
+
+/** One shape's world box. An unknown id gives an empty box at the origin. */
+export function toWorld(shapes: Shape[], id: string): World {
+  return worldOf(shapes).get(id) ?? NO_WORLD;
+}
+
+/** The local x, y and rotation that put a box of `size` at `world` under `parentWorld` (null for the top level). */
+export function toLocal(parentWorld: World | null, world: World, size: { w: number; h: number }): { x: number; y: number; rotation: number } {
+  if (!parentWorld) return { x: world.cx - size.w / 2, y: world.cy - size.h / 2, rotation: normalizeDeg(world.rot) };
+  const offset = rotateVec(world.cx - parentWorld.cx, world.cy - parentWorld.cy, -parentWorld.rot);
+  return {
+    x: offset.x + parentWorld.w / 2 - size.w / 2,
+    y: offset.y + parentWorld.h / 2 - size.h / 2,
+    rotation: normalizeDeg(world.rot - parentWorld.rot),
+  };
+}
+
+/** A move of (dx, dy) on screen, as the move to make in the shape's own parent space. */
+export function worldDeltaToLocal(shapes: Shape[], id: string, dx: number, dy: number): { dx: number; dy: number } {
+  const byId = indexOf(shapes);
+  const shape = byId.get(id);
+  const parent = shape ? parentOf(byId, shape) : null;
+  const parentWorld = parent ? worldOf(shapes).get(parent.id) : undefined;
+  if (!parentWorld) return { dx, dy };
+  const local = rotateVec(dx, dy, -parentWorld.rot);
+  return { dx: local.x, dy: local.y };
+}
+
+/** The shapes as the canvas lays them out. Slides is a strip of the top-level frames; Freeform is the board as stored. */
+export function displayLayout(shapes: Shape[], mode: Board["mode"]): Shape[] {
+  if (mode !== "slides") return shapes;
+  return shapes.filter((shape) => shape.kind === "frame" && !shape.parentId).map((shape, index) => ({ ...shape, x: 40 + index * 700, y: 40, w: 640, h: 360 }));
+}
+
+/** The camera that shows `bounds` inside the viewport with `padding` on every side, zoom clamped to the given limits. */
+export function fitCamera(bounds: Rect, viewport: { w: number; h: number }, padding: number, minZoom = MIN_ZOOM, maxZoom = MAX_ZOOM): Camera {
+  const empty = !(bounds.w > 0) || !(bounds.h > 0);
+  const fit = empty ? 1 : Math.min((viewport.w - padding * 2) / bounds.w, (viewport.h - padding * 2) / bounds.h);
+  const z = empty ? 1 : Math.min(maxZoom, Math.max(minZoom, fit));
+  return { z, x: viewport.w / 2 - (bounds.x + bounds.w / 2) * z, y: viewport.h / 2 - (bounds.y + bounds.h / 2) * z };
+}
