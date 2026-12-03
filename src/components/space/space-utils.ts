@@ -14,6 +14,16 @@ export const tools: { id: Tool; label: string }[] = [
 /** What Slides says when someone tries a Freeform-only action: a marquee, snapping, align or group. One string, shared by every place that refuses. */
 export const FREEFORM_ONLY_NOTE = "Switch to Freeform to select several, snap, align or group.";
 
+/** What Slides says when the Draw tool is used there: Slides only shows frames, so a stroke would not appear. */
+export const DRAW_FREEFORM_NOTE = "Switch to Freeform to draw.";
+
+/** Freehand strokes: line width in board pixels, the gap between recorded points in screen pixels, and the most points one stroke keeps. */
+export const STROKE_WIDTH = 3;
+export const STROKE_STEP = 2;
+export const MAX_STROKE_POINTS = 2000;
+/** The default stroke follows the ink token, so it reads in light and dark. */
+export const DRAW_INK = "var(--text-primary)";
+
 export const MIN_W = 48;
 export const MIN_H = 32;
 
@@ -25,15 +35,15 @@ export function newShape(kind: Shape["kind"], x: number, y: number, text = "New 
     y,
     w: kind === "text" || kind === "comment" ? 220 : 320,
     h: kind === "text" || kind === "comment" ? 80 : 180,
-    text: kind === "comment" ? "Note" : text,
-    fill: kind === "rect" ? "#fdcc01" : "#ffffff",
+    text: kind === "comment" ? "Note" : kind === "draw" ? "" : text,
+    fill: kind === "rect" ? "#fdcc01" : kind === "draw" ? "transparent" : "#ffffff",
     color: "#1a1a18",
     fontSize: kind === "frame" ? 24 : 16,
     fontWeight: kind === "frame" ? 600 : 400,
     align: "left",
     opacity: 1,
     radius: 12,
-    stroke: "#e6e4de",
+    stroke: kind === "draw" ? DRAW_INK : "#e6e4de",
     slide: kind === "frame",
     points: kind === "draw" ? [{ x: 0, y: 0 }] : undefined,
   };

@@ -5,7 +5,7 @@ import { FIT_PADDING, MAX_ZOOM, MIN_ZOOM, normalizeDeg } from "../src/components
 import { runShortcut } from "../src/components/space/use-space-keys";
 import type { Board, Shape } from "../src/lib/domain";
 import { boundsOf, displayLayout, fitCamera, marqueeHits, resolveTarget, scopeOf, toLocal, toWorld, visibleShapes, worldBounds, worldDeltaToLocal, worldOf } from "../src/lib/space-geometry";
-import { fitAllGroups, fitGroupBounds, isHidden, isLocked } from "../src/lib/space-ops";
+import { fitAllGroups, fitGroupBounds, isHidden, isLocked, simplifyStroke, strokeExtent, strokeToShape } from "../src/lib/space-ops";
 
 // Space checks. Later Phase 4a tasks append blocks below, each marked `// P4.n topic`.
 const check = (label: string, actual: unknown, wanted: unknown) => {
@@ -789,4 +789,24 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   check("modifier labels on macOS", formatKeys("Mod+Shift+Z", true), "⌘⇧Z");
   check("modifier labels elsewhere", formatKeys("Mod+Shift+Z", false), "Ctrl+Shift+Z");
   check("a lone key is shown as it is", formatKeys("V", true), "V");
+}
+
+// P4.7 draw
+{
+  const line = [0, 1, 2, 3, 4].map((step) => ({ x: step * 10, y: step * 5 }));
+  check("simplifyStroke drops collinear points and keeps both endpoints", simplifyStroke(line, 0.5), [line[0], line[4]]);
+  const bend = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 20, y: 0 }, { x: 20, y: 10 }, { x: 20, y: 20 }];
+  check("simplifyStroke keeps the corner", simplifyStroke(bend, 0.5), [bend[0], bend[2], bend[4]]);
+  check("simplifyStroke keeps a loop that ends where it began", simplifyStroke([{ x: 0, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 0 }], 0.5).length, 3);
+  check("simplifyStroke leaves one or two points alone", [simplifyStroke([{ x: 1, y: 1 }], 1).length, simplifyStroke([{ x: 1, y: 1 }, { x: 2, y: 2 }], 1).length], [1, 2]);
+  check("simplifyStroke with a wide tolerance still keeps the endpoints", simplifyStroke(bend, 100), [bend[0], bend[4]]);
+
+  const curve = [{ x: 100, y: 50 }, { x: 140, y: 20 }, { x: 180, y: 80 }, { x: 160, y: 120 }];
+  const made = strokeToShape(curve, 4);
+  check("strokeToShape yields a box containing every point", curve.every((p) => p.x >= made.x && p.x <= made.x + made.w && p.y >= made.y && p.y <= made.y + made.h), true);
+  check("strokeToShape adds the line width around the bounds", [made.x, made.y, made.w, made.h], [98, 18, 84, 104]);
+  check("strokeToShape stores the points relative to the box", made.points.map((p) => ({ x: made.x + p.x, y: made.y + p.y })), curve);
+  const flat = strokeToShape([{ x: 10, y: 10 }, { x: 60, y: 10 }], 4);
+  check("a flat line still has the line width as its height", [flat.h, flat.points.every((p) => p.y === 2)], [4, true]);
+  check("strokeExtent is the points plus half the width", strokeExtent(made.points, 4), { w: 84, h: 104 });
 }

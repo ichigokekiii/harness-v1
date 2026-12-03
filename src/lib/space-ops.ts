@@ -88,3 +88,60 @@ export function fitAllGroups(shapes: Shape[]): Shape[] {
   const groups = shapes.filter((shape) => shape.kind === "group").sort((a, b) => depth(b) - depth(a));
   return groups.reduce((current, group) => fitGroupBounds(current, group.id), shapes);
 }
+
+type Point = { x: number; y: number };
+
+/** The distance from `p` to the segment `a`..`b`; to `a` when the segment is a point (a loop that ends where it began). */
+function segmentDistance(p: Point, a: Point, b: Point): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const length = dx * dx + dy * dy;
+  if (length === 0) return Math.hypot(p.x - a.x, p.y - a.y);
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / length));
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}
+
+/**
+ * Douglas-Peucker: drops the points that lie within `tolerance` of the line between the ones kept. The first and last point
+ * always stay, so a stroke keeps its ends. One or two points come back as they are.
+ */
+export function simplifyStroke(points: Point[], tolerance: number): Point[] {
+  if (points.length <= 2) return [...points];
+  const keep = new Array<boolean>(points.length).fill(false);
+  keep[0] = true;
+  keep[points.length - 1] = true;
+  const spans: [number, number][] = [[0, points.length - 1]];
+  for (let span = spans.pop(); span; span = spans.pop()) {
+    const [from, to] = span;
+    let far = -1;
+    let farthest = tolerance;
+    for (let index = from + 1; index < to; index += 1) {
+      const distance = segmentDistance(points[index], points[from], points[to]);
+      if (distance > farthest) {
+        farthest = distance;
+        far = index;
+      }
+    }
+    if (far < 0) continue;
+    keep[far] = true;
+    spans.push([from, far], [far, to]);
+  }
+  return points.filter((_, index) => keep[index]);
+}
+
+/** The box for a freehand stroke: the bounds of its points plus the line width (half on each side, for the round caps), and the points relative to that box. */
+export function strokeToShape(points: Point[], width: number): { x: number; y: number; w: number; h: number; points: Point[] } {
+  const half = width / 2;
+  const minX = Math.min(...points.map((p) => p.x));
+  const minY = Math.min(...points.map((p) => p.y));
+  const maxX = Math.max(...points.map((p) => p.x));
+  const maxY = Math.max(...points.map((p) => p.y));
+  const x = minX - half;
+  const y = minY - half;
+  return { x, y, w: maxX - minX + width, h: maxY - minY + width, points: points.map((p) => ({ x: p.x - x, y: p.y - y })) };
+}
+
+/** The box-relative size a drawing's points fill, with half the line width past the last point. The polyline scales from it when the shape is resized. */
+export function strokeExtent(points: Point[], width: number): { w: number; h: number } {
+  return { w: Math.max(1, ...points.map((p) => p.x)) + width / 2, h: Math.max(1, ...points.map((p) => p.y)) + width / 2 };
+}

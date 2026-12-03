@@ -123,6 +123,12 @@ export function SpaceInspector({ hidden, onRevise, sync }: { hidden: boolean; on
               <ColorField label="Fill" value={selected.fill.startsWith("#") ? selected.fill : "#ffffff"} onChange={(value) => edit({ fill: value }, "fill")} onDone={closeEdit} />
             </InspectorGroup>
           ) : null}
+          {selected.kind === "draw" ? (
+            <InspectorGroup title="Stroke">
+              {/* The default stroke is the ink token, which a color input cannot hold; it shows the ink color until one is picked. */}
+              <ColorField label="Stroke" value={selected.stroke.startsWith("#") ? selected.stroke : "#26251e"} onChange={(value) => edit({ stroke: value }, "stroke")} onDone={closeEdit} />
+            </InspectorGroup>
+          ) : null}
           <InspectorGroup title="Effects">
             <label className="block">
               <span className="flex justify-between">

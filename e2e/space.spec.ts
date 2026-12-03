@@ -1325,3 +1325,137 @@ test.describe("Pointer and tools", () => {
     await expect(selected(canvas)).toHaveCount(1);
   });
 });
+
+test.describe("Draw", () => {
+  // One card far from the drawing area, so the stroke starts on empty canvas.
+  const cardOnly: Partial<Shape>[] = [{ x: 80, y: 80, w: 120, h: 80, text: "Card A" }];
+
+  async function open(page: Page, shapes: Partial<Shape>[] = cardOnly, opts: { mode?: "freeform" | "slides" } = {}) {
+    await login(page, "faculty");
+    const boardId = await seedBoard(page, shapes, opts);
+    await page.goto(`/space/${boardId}`);
+    await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
+    const canvas = page.getByRole("region", { name: "Canvas" });
+    await expect(canvas.locator('[data-shape-id="seed-1"]')).toBeVisible();
+    return { boardId, canvas };
+  }
+  const drawings = (canvas: ReturnType<Page["getByRole"]>) => canvas.getByLabel("Drawing", { exact: true });
+  const shapesIn = (canvas: ReturnType<Page["getByRole"]>) => canvas.locator("[data-shape-id]");
+
+  /** A curve in screen pixels with several mouse steps. Leaves the button down when `release` is false. */
+  async function curve(page: Page, canvas: ReturnType<Page["getByRole"]>, opts: { release?: boolean } = {}) {
+    const stage = await canvas.boundingBox();
+    if (!stage) throw new Error("No canvas box");
+    const at = { x: stage.x + stage.width / 2, y: stage.y + stage.height / 2 };
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    await page.mouse.move(at.x + 60, at.y - 40, { steps: 10 });
+    await page.mouse.move(at.x + 120, at.y + 10, { steps: 10 });
+    await page.mouse.move(at.x + 180, at.y - 30, { steps: 10 });
+    if (opts.release !== false) await page.mouse.up();
+    return at;
+  }
+
+  test("Draw makes a stroke that survives Save and reload", async ({ page }) => {
+    const { boardId, canvas } = await open(page);
+    await page.keyboard.press("p");
+    await expect(canvas).toHaveAttribute("data-tool", "draw");
+    const at = await curve(page, canvas);
+    await expect(drawings(canvas)).toHaveCount(1);
+    await expect(shapesIn(canvas)).toHaveCount(2);
+    // The new drawing is the selection, and the polyline is on screen.
+    await expect(canvas.locator('[data-selected="true"]')).toHaveCount(1);
+    await expect(drawings(canvas).locator("polyline")).toHaveCount(1);
+    const box = await drawings(canvas).boundingBox();
+    if (!box) throw new Error("No drawing box");
+    expect(box.x).toBeLessThanOrEqual(at.x);
+    expect(box.x + box.width).toBeGreaterThanOrEqual(at.x + 180);
+    // One history step.
+    await page.keyboard.press("ControlOrMeta+Z");
+    await expect(drawings(canvas)).toHaveCount(0);
+    await page.keyboard.press("ControlOrMeta+Shift+Z");
+    await expect(drawings(canvas)).toHaveCount(1);
+    const sent = page.waitForResponse((response) => response.url().includes(`/boards/${boardId}`) && response.request().method() === "PUT");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await sent;
+    await page.reload();
+    await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
+    await expect(drawings(canvas)).toHaveCount(1);
+    const read = await readBoard(page, boardId);
+    const drawn = read.shapes.filter((shape) => shape.kind === "draw");
+    expect(drawn).toHaveLength(1);
+    expect(drawn[0]?.points?.length ?? 0).toBeGreaterThan(1);
+  });
+
+  test("the Stroke color edits the drawing and undoes as one step", async ({ page }) => {
+    const { canvas } = await open(page);
+    await page.keyboard.press("p");
+    await curve(page, canvas);
+    const inspector = page.getByRole("complementary", { name: "Inspector" });
+    const color = inspector.getByLabel("Stroke", { exact: true });
+    await expect(color).toBeVisible();
+    await color.fill("#ff0000");
+    await color.fill("#00aa00");
+    await expect(drawings(canvas).locator("polyline")).toHaveCSS("stroke", "rgb(0, 170, 0)");
+    // The two edits were one step: one undo is back to the ink default, with the drawing still there. (The field has focus, so the toolbar button undoes.)
+    await page.getByRole("toolbar", { name: "Canvas tools" }).getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(drawings(canvas).locator("polyline")).toHaveCSS("stroke", "rgb(38, 37, 30)");
+    await expect(drawings(canvas)).toHaveCount(1);
+  });
+
+  test("Esc cancels a stroke", async ({ page }) => {
+    const { canvas } = await open(page);
+    await page.keyboard.press("p");
+    await curve(page, canvas, { release: false });
+    await page.keyboard.press("Escape");
+    await page.mouse.move(400, 400, { steps: 3 });
+    await page.mouse.up();
+    await expect(drawings(canvas)).toHaveCount(0);
+    await expect(shapesIn(canvas)).toHaveCount(1);
+  });
+
+  test("a click without movement draws nothing", async ({ page }) => {
+    const { canvas } = await open(page);
+    await page.keyboard.press("p");
+    const stage = await canvas.boundingBox();
+    if (!stage) throw new Error("No canvas box");
+    await page.mouse.click(stage.x + stage.width / 2, stage.y + stage.height / 2);
+    await expect(drawings(canvas)).toHaveCount(0);
+    await expect(shapesIn(canvas)).toHaveCount(1);
+    // A tiny wiggle under the drag slop is a click too.
+    await page.mouse.move(stage.x + stage.width / 2, stage.y + stage.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(stage.x + stage.width / 2 + 2, stage.y + stage.height / 2 + 1);
+    await page.mouse.up();
+    await expect(shapesIn(canvas)).toHaveCount(1);
+  });
+
+  test("the tool returns to Move after one stroke", async ({ page }) => {
+    const { canvas } = await open(page);
+    await page.keyboard.press("p");
+    await expect(canvas).toHaveAttribute("data-tool", "draw");
+    await curve(page, canvas);
+    await expect(drawings(canvas)).toHaveCount(1);
+    await expect(canvas).toHaveAttribute("data-tool", "select");
+  });
+
+  test("a stroke can start over a shape", async ({ page }) => {
+    const { canvas } = await open(page);
+    const card = await shapeBoxById(page, "seed-1");
+    await page.keyboard.press("p");
+    await dragBy(page, { x: card.x + 20, y: card.y + 20 }, { x: card.x + 90, y: card.y + 60 });
+    await expect(drawings(canvas)).toHaveCount(1);
+    // The card did not move.
+    expect(await shapeBoxById(page, "seed-1")).toEqual(card);
+  });
+
+  test("in Slides the Draw tool draws nothing and says to switch to Freeform", async ({ page }) => {
+    const { canvas } = await open(page, [{ kind: "frame", x: 0, y: 0, w: 640, h: 360, text: "", slide: true }], { mode: "slides" });
+    await page.keyboard.press("p");
+    await curve(page, canvas);
+    await expect(page.getByText("Switch to Freeform to draw.")).toBeVisible();
+    await expect(drawings(canvas)).toHaveCount(0);
+    const read = await readBoard(page, (await page.evaluate(() => location.pathname)).split("/").at(-1) ?? "");
+    expect(read.shapes.filter((shape) => shape.kind === "draw")).toHaveLength(0);
+  });
+});

@@ -108,5 +108,6 @@ export function usePointerDrag() {
   );
   return useCallback((handlers: PointerDragHandlers, capture?: { element: Element; pointerId: number }) => {
     active.current = trackPointer(handlers, capture);
+    return active.current;
   }, []);
 }

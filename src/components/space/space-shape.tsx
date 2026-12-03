@@ -2,12 +2,12 @@
 
 import { useRef, useState } from "react";
 import { type Draft, normalizeDeg, rotationOf, selectionRoots, snapshot, useSpace, withShape } from "@/components/space-store";
-import { MIN_H, MIN_W, rotateVec } from "@/components/space/space-utils";
+import { MIN_H, MIN_W, STROKE_WIDTH, rotateVec } from "@/components/space/space-utils";
 import { trackPointer } from "@/components/space/use-pointer-drag";
 import { cn } from "@/lib/cn";
 import type { Shape } from "@/lib/domain";
 import { resolveTarget, scopeOf, worldDeltaToLocal } from "@/lib/space-geometry";
-import { isLocked } from "@/lib/space-ops";
+import { isLocked, strokeExtent } from "@/lib/space-ops";
 
 const corners = ["nw", "ne", "sw", "se"] as const;
 type Corner = (typeof corners)[number];
@@ -64,6 +64,8 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0, lockedAbo
   const locked = lockedAbove || shape.locked === true;
   /** Frames and groups hold other shapes, so they are groups, not buttons (axe nested-interactive). */
   const container = shape.kind === "frame" || shape.kind === "group";
+  /** A drawing is its polyline alone: no border, fill or text. */
+  const drawing = shape.kind === "draw";
 
   /** Screen-pixel pointer delta to the parent's (unrotated, unscaled) coordinate space. */
   function toParent(dx: number, dy: number) {
@@ -127,15 +129,15 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0, lockedAbo
       role={editing || container ? "group" : "button"}
       tabIndex={editing ? -1 : 0}
       // The name carries the full visible text so it matches what is on screen (axe label-content-name-mismatch).
-      aria-label={picture ? "Picture" : (shape.text || (shape.kind === "frame" ? "Frame" : shape.kind)).replace(/\s+/g, " ").trim()}
+      aria-label={picture ? "Picture" : drawing ? "Drawing" : (shape.text || (shape.kind === "frame" ? "Frame" : shape.kind)).replace(/\s+/g, " ").trim()}
       aria-pressed={editing || container ? undefined : selected}
       data-shape-id={shape.id}
       data-selected={selected ? "true" : undefined}
       className={cn(
         "absolute text-left",
         // A group is a transparent container: no border, fill or text of its own.
-        shape.kind !== "group" && "border",
-        shape.kind === "group" ? "overflow-visible" : shape.kind === "frame" ? "overflow-visible shadow-[0_1px_2px_rgb(38_37_30/6%),0_6px_20px_-10px_rgb(38_37_30/18%)]" : selected ? "overflow-visible" : "overflow-hidden",
+        shape.kind !== "group" && !drawing && "border",
+        shape.kind === "group" || drawing ? "overflow-visible" : shape.kind === "frame" ? "overflow-visible shadow-[0_1px_2px_rgb(38_37_30/6%),0_6px_20px_-10px_rgb(38_37_30/18%)]" : selected ? "overflow-visible" : "overflow-hidden",
         selected && "outline outline-2 outline-[#3b82f6]",
         !selected && over && shape.kind !== "frame" && "outline outline-1 outline-[#3b82f6]",
       )}
@@ -145,7 +147,7 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0, lockedAbo
         width: shape.w,
         height: shape.h,
         transform: rotation ? `rotate(${rotation}deg)` : undefined,
-        background: shape.kind === "group" ? undefined : shape.fill,
+        background: shape.kind === "group" || drawing ? undefined : shape.fill,
         color: shape.color,
         fontSize: shape.fontSize,
         fontWeight: shape.fontWeight,
@@ -232,7 +234,7 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0, lockedAbo
         />
       ) : null}
       {textLike && !editing ? <div className="pointer-events-none whitespace-pre-wrap">{shape.text}</div> : null}
-      {shape.kind === "draw" ? <div className="pointer-events-none">Drawing</div> : null}
+      {drawing ? <Polyline shape={shape} /> : null}
       {selected && alone && !readOnly && !locked && !editing ? (
         <>
           {/* A group's size follows its contents, so it has no resize handles. */}
@@ -278,5 +280,24 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0, lockedAbo
         />
       ) : null}
     </>
+  );
+}
+
+/** A drawing's stroke. Its points are relative to the shape's box, and the polyline scales with the box when the shape is resized. */
+function Polyline({ shape }: { shape: Shape }) {
+  const points = shape.points ?? [];
+  const extent = strokeExtent(points, STROKE_WIDTH);
+  return (
+    <svg className="pointer-events-none absolute left-0 top-0 size-full overflow-visible" viewBox={`0 0 ${extent.w} ${extent.h}`} preserveAspectRatio="none" aria-hidden="true">
+      <polyline
+        points={points.map((p) => `${p.x},${p.y}`).join(" ")}
+        fill="none"
+        strokeWidth={STROKE_WIDTH}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        // A style, not an attribute, so the ink token (a CSS variable) resolves.
+        style={{ stroke: shape.stroke }}
+      />
+    </svg>
   );
 }

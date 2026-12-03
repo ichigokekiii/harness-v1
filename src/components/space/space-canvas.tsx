@@ -5,10 +5,11 @@ import { useToast } from "@/components/providers";
 import { useSpace } from "@/components/space-store";
 import { ShapeView } from "@/components/space/space-shape";
 import { CanvasToolbar, ZoomControls } from "@/components/space/space-toolbar";
-import { FREEFORM_ONLY_NOTE, newShape } from "@/components/space/space-utils";
+import { DRAW_FREEFORM_NOTE, FREEFORM_ONLY_NOTE, MAX_STROKE_POINTS, STROKE_STEP, STROKE_WIDTH, newShape } from "@/components/space/space-utils";
 import { usePointerDrag } from "@/components/space/use-pointer-drag";
 import { cn } from "@/lib/cn";
 import { displayLayout, marqueeHits, scopeOf } from "@/lib/space-geometry";
+import { simplifyStroke, strokeToShape } from "@/lib/space-ops";
 
 /** A press that travels less than this many screen pixels is a click, not a drag. */
 const DRAG_SLOP = 4;
@@ -27,6 +28,9 @@ export function SpaceCanvas({ phone, hidden }: { phone: boolean; hidden: boolean
   const toast = useToast();
   /** The Freeform note is said once per canvas, on the first empty drag in Slides. */
   const toldFreeform = useRef(false);
+  const toldDraw = useRef(false);
+  /** The stroke being drawn, in board coordinates, while the Draw tool drags. */
+  const [stroke, setStroke] = useState<{ x: number; y: number }[] | null>(null);
   /** The marquee in stage pixels while one is being dragged. */
   const [marquee, setMarquee] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
 
@@ -139,6 +143,60 @@ export function SpaceCanvas({ phone, hidden }: { phone: boolean; hidden: boolean
     );
   }
 
+  /**
+   * The Draw tool: records the pointer in board space (the camera at each move), one point per STROKE_STEP screen pixels, up to
+   * MAX_STROKE_POINTS. Release makes one drawing and hands the tool back to Move. Esc, a lost pointer or another board drops it.
+   * A press that never travels DRAG_SLOP makes nothing.
+   */
+  function startStroke(event: React.PointerEvent<HTMLDivElement>) {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const world = (x: number, y: number) => {
+      const { camera } = useSpace.getState();
+      return { x: (x - rect.left - camera.x) / camera.z, y: (y - rect.top - camera.y) / camera.z };
+    };
+    const origin = { x: event.clientX, y: event.clientY };
+    let last = origin;
+    let travelled = false;
+    const points = [world(origin.x, origin.y)];
+    const onKey = (key: KeyboardEvent) => {
+      if (key.key === "Escape") cancel();
+    };
+    const clear = () => {
+      window.removeEventListener("keydown", onKey, true);
+      setStroke(null);
+    };
+    const cancel = drag(
+      {
+        onMove: (ev) => {
+          if (Math.hypot(ev.clientX - origin.x, ev.clientY - origin.y) >= DRAG_SLOP) travelled = true;
+          if (Math.hypot(ev.clientX - last.x, ev.clientY - last.y) < STROKE_STEP || points.length >= MAX_STROKE_POINTS) return;
+          last = { x: ev.clientX, y: ev.clientY };
+          points.push(world(ev.clientX, ev.clientY));
+          if (travelled) setStroke([...points]);
+        },
+        onEnd: ({ event: up }) => {
+          clear();
+          if (!travelled) return;
+          // The last bit of the stroke can fall inside the step, so the release point closes it.
+          const end = up ? world(up.clientX, up.clientY) : null;
+          const tail = points[points.length - 1];
+          if (end && tail && (end.x !== tail.x || end.y !== tail.y)) {
+            if (points.length < MAX_STROKE_POINTS) points.push(end);
+            else points[points.length - 1] = end;
+          }
+          const { camera } = useSpace.getState();
+          const box = strokeToShape(simplifyStroke(points, 0.5 / camera.z), STROKE_WIDTH);
+          addShape({ ...newShape("draw", box.x, box.y), w: box.w, h: box.h, points: box.points });
+          setTool("select");
+        },
+        onCancel: clear,
+        onLost: clear,
+      },
+      { element: event.currentTarget, pointerId: event.pointerId },
+    );
+    window.addEventListener("keydown", onKey, true);
+  }
+
   const visible = displayLayout(board.shapes, board.mode).filter((shape) => !shape.parentId);
   const panning = tool === "hand" || spaceHeld;
 
@@ -150,7 +208,24 @@ export function SpaceCanvas({ phone, hidden }: { phone: boolean; hidden: boolean
         onPointerDownCapture={(event) => {
           if (phone) return;
           const now = useSpace.getState();
-          if (event.button !== 1 && !(event.button === 0 && (now.tool === "hand" || now.spaceHeld))) return;
+          if (event.button !== 1 && !(event.button === 0 && (now.tool === "hand" || now.spaceHeld))) {
+            // Draw draws from anywhere, over a shape too. Slides only shows frames, so there the drag pans and says why once.
+            if (event.button !== 0 || now.tool !== "draw") return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (board.mode !== "slides") {
+              startStroke(event);
+              return;
+            }
+            startPan(event, {
+              onTravel: () => {
+                if (toldDraw.current) return;
+                toldDraw.current = true;
+                toast.push(DRAW_FREEFORM_NOTE);
+              },
+            });
+            return;
+          }
           event.preventDefault();
           event.stopPropagation();
           startPan(event);
@@ -162,15 +237,12 @@ export function SpaceCanvas({ phone, hidden }: { phone: boolean; hidden: boolean
         onPointerDown={(event) => {
           if (event.target !== event.currentTarget) return;
           if (phone || event.button !== 0) return;
-          if (tool !== "select" && tool !== "draw" && tool !== "hand") {
+          // Draw and the hand tool start from the capture handler above.
+          if (tool === "draw" || tool === "hand") return;
+          if (tool !== "select") {
             const at = toBoard(event);
             addShape(newShape(tool === "rect" || tool === "ellipse" || tool === "text" || tool === "comment" ? tool : "frame", at.x, at.y));
             setTool("select");
-            return;
-          }
-          if (tool !== "select") {
-            // The Draw tool does not draw yet; it keeps panning.
-            startPan(event);
             return;
           }
           if (board.mode === "slides") {
@@ -199,6 +271,11 @@ export function SpaceCanvas({ phone, hidden }: { phone: boolean; hidden: boolean
           {visible.map((shape) => (
             <ShapeView key={shape.id} zoom={cam.z} shape={shape} readOnly={phone} />
           ))}
+          {stroke ? (
+            <svg className="pointer-events-none absolute left-0 top-0 overflow-visible text-ink" width={1} height={1} aria-hidden="true" data-stroke-preview>
+              <polyline points={stroke.map((p) => `${p.x},${p.y}`).join(" ")} fill="none" stroke="currentColor" strokeWidth={STROKE_WIDTH} strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          ) : null}
         </div>
       </div>
       {marquee ? <div className="pointer-events-none absolute border border-ink bg-ink/5" style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }} data-marquee aria-hidden="true" /> : null}
