@@ -133,6 +133,23 @@ test.describe("library", () => {
     expect(inst.data.documents.some((doc) => doc.id === id)).toBe(true);
   });
 
+  test("a second share while one is waiting or approved is refused", async ({ page }) => {
+    await login(page, "faculty");
+    const uploaded = await api<{ documentId: string }>(page, "POST", "library/upload", { name: "twice-notes.pdf", mime: "application/pdf" });
+    const id = uploaded.data.documentId;
+    await login(page, "admin");
+    const queue = await api<QueueRead>(page, "GET", "queue");
+    const item = queue.data.items.find((entry) => entry.documentId === id);
+    const metadata = { subject: "Science", grade: "Grade 7", type: "pdf", department: "Science", visibility: "institution" };
+    expect((await api(page, "POST", `queue/${item?.id}/review`, { action: "approve", ocrText: "Notes.", metadata })).status).toBe(200);
+    await login(page, "faculty");
+    expect((await api(page, "POST", `library/${id}/share`)).status).toBe(200);
+    expect((await api(page, "POST", `library/${id}/share`)).status).toBe(409);
+    await login(page, "admin");
+    const shares = (await api<QueueRead>(page, "GET", "queue")).data.items.filter((entry) => entry.documentId === id && entry.source === "faculty_share");
+    expect(shares).toHaveLength(1);
+  });
+
   test("a declined share leaves the approved private page approved, and Share is offered again", async ({ page }) => {
     await login(page, "faculty");
     const uploaded = await api<{ documentId: string }>(page, "POST", "library/upload", { name: "declined-notes.pdf", mime: "application/pdf" });

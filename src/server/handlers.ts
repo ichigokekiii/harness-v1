@@ -633,10 +633,16 @@ export async function handle(method: string, parts: string[], request: Request) 
     if (method === "POST" && parts[2] === "share") {
       let missing = false;
       let unapproved = false;
+      let shared = false;
       updateDb((next) => {
         const doc = next.documents.find((item) => item.id === parts[1] && item.ownerId === session.userId);
         if (!doc) {
           missing = true;
+          return;
+        }
+        // One request at a time, and none for a page the school already took: a double click or a script must not queue two.
+        if (doc.shareStatus === "pending" || doc.shareStatus === "approved" || doc.scope !== "personal") {
+          shared = true;
           return;
         }
         // Only a page the school has approved can be offered to the whole school.
@@ -673,6 +679,7 @@ export async function handle(method: string, parts: string[], request: Request) 
         });
       });
       if (missing) return fail("Document not found.", 404);
+      if (shared) return fail("This page is already shared or waiting for review.", 409);
       if (unapproved) return fail("This page can be shared once your school has approved it.", 409);
       return json({ status: "pending" });
     }
