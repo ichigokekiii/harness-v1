@@ -1239,43 +1239,23 @@ test.describe("chat", () => {
   test.describe("Source rail", () => {
     type RailRead = { document: { id: string; pageCount: number }; pages: string[]; citedBy: { threadId: string; title: string }[] };
 
-    test("hovering a marker shows its preview fast", async ({ page }) => {
+    test("hovering a marker shows its preview with no timer delay and no request", async ({ page }) => {
+      // The 150 ms rule is a manual check. Here the clock is stopped, so a tooltip that waited on any timer would never show.
+      await page.clock.install();
       await login(page, "faculty");
       await page.goto("/chat/thread-ecosystems");
       const marker = page.getByRole("button", { name: /^Source 1, / });
       await expect(marker).toBeVisible();
       await page.waitForLoadState("networkidle");
-      await marker.evaluate((element) => {
-        const stamps = window as unknown as { __enter?: number; __shown?: number };
-        element.addEventListener(
-          "pointerenter",
-          () => {
-            stamps.__enter = performance.now();
-            const watch = new MutationObserver(() => {
-              if (document.querySelector('[role="tooltip"]')?.checkVisibility()) {
-                stamps.__shown = performance.now();
-                watch.disconnect();
-              }
-            });
-            watch.observe(document.body, { childList: true, subtree: true, attributes: true });
-          },
-          { once: true },
-        );
-      });
+      await page.clock.pauseAt(new Date(Date.now() + 60_000));
       const requests: string[] = [];
       page.on("request", (request) => requests.push(request.url()));
       await marker.hover();
       const tip = page.getByRole("tooltip");
       await expect(tip).toBeVisible();
-      const waited = await page.evaluate(() => {
-        const stamps = window as unknown as { __enter?: number; __shown?: number };
-        return (stamps.__shown ?? Number.NaN) - (stamps.__enter ?? Number.NaN);
-      });
-      expect(waited).toBeLessThan(150);
       await expect(tip).toContainText("Grade 7 Ecosystems (sample)");
       await expect(tip).toContainText("Page 2");
       await expect(tip).toContainText("A food web shows how energy moves through producers, consumers, and decomposers.");
-      await page.waitForTimeout(200);
       expect(requests).toEqual([]);
       // Esc dismisses it, and leaving the marker would too.
       await page.keyboard.press("Escape");
