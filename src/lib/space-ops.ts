@@ -1,4 +1,4 @@
-import { rotateVec, rotationOf } from "@/components/space/space-utils";
+import { rotateVec, rotationOf } from "@/lib/space-math";
 import type { Shape } from "@/lib/domain";
 import { flaggedIds, hasFlag, worldBounds } from "@/lib/space-geometry";
 
@@ -12,6 +12,21 @@ export const isHidden = (shapes: Shape[], id: string) => hasFlag(shapes, id, "hi
 
 /** Every shape that is locked, itself or through an ancestor, in one pass. */
 export const lockedIds = (shapes: Shape[]) => flaggedIds(shapes, "locked");
+
+/** Every shape that is locked (itself or through an ancestor) or holds a locked shape below it: none of them can be deleted. */
+export function lockHolders(shapes: Shape[]): Set<string> {
+  const held = lockedIds(shapes);
+  const parentOf = new Map(shapes.map((shape) => [shape.id, shape.parentId]));
+  for (const shape of shapes) {
+    if (shape.locked !== true) continue;
+    const seen = new Set<string>();
+    for (let up = parentOf.get(shape.id); up && !seen.has(up); up = parentOf.get(up)) {
+      held.add(up);
+      seen.add(up);
+    }
+  }
+  return held;
+}
 
 /** The shape whose lock applies to `id`: the shape itself, or its nearest locked parent. Null when it is free. */
 export function lockSource(shapes: Shape[], id: string): Shape | null {

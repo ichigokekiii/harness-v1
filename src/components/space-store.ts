@@ -1,10 +1,10 @@
 "use client";
 
 import { create } from "zustand";
-import { normalizeDeg, rotationOf } from "@/components/space/space-utils";
+import { normalizeDeg, rotationOf } from "@/lib/space-math";
 import type { Board, BoardContent, Shape, Tool } from "@/lib/domain";
 import { scopeOf, selectableChildren } from "@/lib/space-geometry";
-import { fitAllGroups, lockedIds } from "@/lib/space-ops";
+import { fitAllGroups, lockHolders } from "@/lib/space-ops";
 
 /** What history, save and discard work on: the board without its identity. */
 export type Draft = BoardContent;
@@ -78,6 +78,11 @@ function sameParts(a: Draft, b: Draft) {
   return a.title === b.title && a.mode === b.mode && a.shapes === b.shapes && a.log === b.log;
 }
 
+/** Equal by value, not only by identity. Serializing is cached per object, so the second look at the same content is free. */
+function sameContent(a: Draft, b: Draft) {
+  return sameParts(a, b) || keyOf(a) === keyOf(b);
+}
+
 function pushPast(past: Draft[], step: Draft) {
   return [...past, step].slice(-HISTORY_LIMIT);
 }
@@ -87,6 +92,8 @@ export type CommitOptions = {
   key?: string;
   /** For a gesture that already changed the board live with `patch`: the content before it, to record as the step. */
   before?: Draft;
+  /** Compare the result with the base by value, so a change that ends where it began records no step. */
+  byValue?: boolean;
 };
 
 type SpaceState = {
@@ -99,6 +106,8 @@ type SpaceState = {
   synced: Draft | null;
   /** The key of the edit that may still coalesce. */
   openKey: string | null;
+  /** Bumped by every `load()`. A pointer gesture that started under an older epoch belongs to another board and does nothing. */
+  epoch: number;
   /** A pointer gesture is changing the board live with `patch`. Autosave waits, and the content counts as changed. */
   gesturing: boolean;
   /** [] is nothing; order is selection order, and the first id is the primary. */
@@ -157,6 +166,7 @@ export const useSpace = create<SpaceState>((set, get) => ({
   saved: null,
   synced: null,
   openKey: null,
+  epoch: 0,
   gesturing: false,
   selectedIds: [],
   tool: "select",
@@ -166,7 +176,8 @@ export const useSpace = create<SpaceState>((set, get) => ({
     // The board keeps its identity only. `saved` lives beside it, so a copy on the board could go stale.
     const identity: Board = { ...incoming, shapes: [], log: [] };
     delete identity.saved;
-    set({
+    set((state) => ({
+      epoch: state.epoch + 1,
       board: { ...identity, ...content },
       past: [],
       future: [],
@@ -175,7 +186,7 @@ export const useSpace = create<SpaceState>((set, get) => ({
       openKey: null,
       gesturing: false,
       selectedIds: content.shapes[0] ? [content.shapes[0].id] : [],
-    });
+    }));
   },
   setTool: (tool) => set({ tool }),
   select: (ids) => set((state) => ({ selectedIds: existing(state.board?.shapes ?? [], ids), openKey: null })),
@@ -206,7 +217,7 @@ export const useSpace = create<SpaceState>((set, get) => ({
       const fitted = fitAllGroups(edited.shapes);
       const next = fitted === edited.shapes ? edited : { ...edited, shapes: fitted };
       const base = opts?.before ?? current;
-      if (sameParts(next, base)) return state;
+      if (opts?.byValue ? sameContent(next, base) : sameParts(next, base)) return state;
       const coalesce = opts?.key !== undefined && opts.before === undefined && opts.key === state.openKey;
       return {
         board: { ...state.board, ...contentOf(next) },
@@ -220,14 +231,14 @@ export const useSpace = create<SpaceState>((set, get) => ({
   beginGesture: () => set((state) => (state.gesturing ? state : { gesturing: true })),
   endGesture: (before) => {
     set({ gesturing: false });
-    get().commit((draft) => draft, { before });
+    get().commit((draft) => draft, { before, byValue: true });
   },
   abortGesture: (before) => set((state) => ({ gesturing: false, board: state.board ? { ...state.board, ...contentOf(before) } : null })),
   markSynced: (content) => set({ synced: content }),
   markSaved: (content) => set({ saved: content, synced: content }),
   discard: () => {
     const { saved, commit } = get();
-    if (saved) commit(() => saved);
+    if (saved) commit(() => saved, { byValue: true });
   },
   addShape: (shape) => {
     if (!get().board) return;
@@ -239,8 +250,9 @@ export const useSpace = create<SpaceState>((set, get) => ({
     if (!board || !selectedIds.length) return;
     // A locked shape is not deleted from the canvas. Unlock it first.
     commit((draft) => {
-      const locked = lockedIds(draft.shapes);
-      return { ...draft, shapes: dropIds(draft.shapes, selectionRoots(draft.shapes, selectedIds).filter((id) => !locked.has(id))) };
+      // A shape that holds a locked one is kept too, or deleting it would take the locked one with it.
+      const kept = lockHolders(draft.shapes);
+      return { ...draft, shapes: dropIds(draft.shapes, selectionRoots(draft.shapes, selectedIds).filter((id) => !kept.has(id))) };
     });
   },
   reorder: (id, direction) =>

@@ -1,4 +1,5 @@
 import { type Draft, nestParts, selectPrimary, selectUnsaved, selectUnsynced, selectionRoots, useSpace } from "../src/components/space-store";
+import { enqueue } from "../src/components/space/save-queue";
 import { MAX_ZOOM, MIN_ZOOM, normalizeDeg } from "../src/components/space/space-utils";
 import type { Board, Shape } from "../src/lib/domain";
 import { boundsOf, displayLayout, fitCamera, marqueeHits, resolveTarget, scopeOf, toLocal, toWorld, visibleShapes, worldBounds, worldDeltaToLocal, worldOf } from "../src/lib/space-geometry";
@@ -629,4 +630,44 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   }
 }
 
-console.log("space ok");
+// Review fixes
+{
+  const store = useSpace;
+  const state = () => store.getState();
+  // removeSelected: a parent that holds a locked child is not deleted, so the locked child is not deleted through it.
+  store.getState().load(boardOf([shape("g", { kind: "group" }), shape("c", { parentId: "g", locked: true }), shape("d", { parentId: "g" }), shape("z")]));
+  store.getState().select(["g", "z"]);
+  store.getState().removeSelected();
+  check("removeSelected keeps an ancestor of a locked shape, with its children", ids(), ["g", "c", "d"]);
+
+  // endGesture records no step when the content ends up equal by value.
+  store.getState().load(boardOf([shape("a"), shape("b")]));
+  const before = { title: "T", mode: "freeform" as const, shapes: state().board!.shapes, log: [] };
+  state().beginGesture();
+  state().patch("a", { x: 30 });
+  state().patch("a", { x: 0 });
+  state().endGesture(before);
+  check("a gesture that ends where it began records no step", state().past.length, 0);
+
+  // discard records no step when the saved copy equals the content by value but is another object.
+  store.getState().load(boardOf([shape("a")]));
+  const copy = JSON.parse(JSON.stringify({ title: state().board!.title, mode: state().board!.mode, shapes: state().board!.shapes, log: state().board!.log })) as Draft;
+  state().markSaved(copy);
+  state().discard();
+  check("discard of equal content records no step", state().past.length, 0);
+
+  // load bumps the epoch a gesture compares against.
+  const epoch = state().epoch;
+  state().load(boardOf([shape("a")]));
+  check("load bumps the store epoch", state().epoch, epoch + 1);
+
+  // The save queue keeps running after a task throws.
+  const order: string[] = [];
+  let chain = Promise.resolve();
+  chain = enqueue(chain, async () => { throw new Error("boom"); }, () => order.push("failed"));
+  chain = enqueue(chain, async () => { order.push("second"); }, () => order.push("failed2"));
+  void chain.then(() => {
+    check("a throwing save does not stop the next one", order, ["failed", "second"]);
+    console.log("space ok");
+  });
+}

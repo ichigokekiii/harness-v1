@@ -1,6 +1,7 @@
 "use client";
 
 import { Export, FilePdf, FloppyDisk } from "@phosphor-icons/react";
+import { useState } from "react";
 import { selectUnsaved, selectUnsynced, useSpace } from "@/components/space-store";
 import type { BoardSync } from "@/components/space/use-board-sync";
 import { frameCopy } from "@/components/space/space-utils";
@@ -21,6 +22,8 @@ export function SpaceHeader({ sync }: { sync: BoardSync }) {
   const closeEdit = useSpace((state) => state.closeEdit);
   const unsaved = useSpace(selectUnsaved);
   const unsynced = useSpace(selectUnsynced);
+  // A board always has a title, so a blank field is only what the teacher is typing. It never reaches the store, and leaving the field puts the last title back.
+  const [typing, setTyping] = useState<string | null>(null);
 
   async function exportPptx() {
     const { default: PptxGenJS } = await import("pptxgenjs");
@@ -40,9 +43,15 @@ export function SpaceHeader({ sync }: { sync: BoardSync }) {
         <input
           className="h-8 min-w-0 flex-1 rounded-md bg-transparent px-2 text-14 font-medium hover:bg-soft/70 focus:bg-soft/70 focus-visible:outline-none"
           aria-label="Board title"
-          value={board.title}
-          onChange={(event) => updateBoard({ title: event.target.value }, { key: "title" })}
-          onBlur={closeEdit}
+          value={typing ?? board.title}
+          onChange={(event) => {
+            setTyping(event.target.value);
+            if (event.target.value.trim()) updateBoard({ title: event.target.value }, { key: "title" });
+          }}
+          onBlur={() => {
+            setTyping(null);
+            closeEdit();
+          }}
         />
         <span className="hidden rounded-full bg-soft px-2 py-0.5 text-11 text-secondary sm:inline" title={SAMPLE_NOTE}>
           Sample frames

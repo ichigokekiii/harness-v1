@@ -708,3 +708,196 @@ test.describe("Autosave, Save and Discard", () => {
     expect((await readBoard(page, boardId)).shapes[0]?.x).toBe(puts[0]?.shapes[0]?.x);
   });
 });
+
+test.describe("Review fixes", () => {
+  test("a blank board title is never sent, and leaving the field puts the last title back", async ({ page }) => {
+    const { boardId, puts } = await openTimed(page);
+    const title = page.getByRole("textbox", { name: "Board title" });
+    await title.fill("");
+    await settle(page);
+    await page.clock.runFor(2000);
+    await settle(page);
+    expect(puts).toHaveLength(0);
+    await title.blur();
+    await expect(title).toHaveValue("Test board");
+    await title.fill("Renamed");
+    await settle(page);
+    const sent = page.waitForResponse(isBoardPut);
+    await page.clock.runFor(1000);
+    await sent;
+    expect((await readBoard(page, boardId)).title).toBe("Renamed");
+    // The server says no to a blank title instead of silently dropping it.
+    const blank = await page.request.put(`/api/harness/boards/${boardId}`, { data: { title: "" } });
+    expect(blank.status()).toBe(400);
+    expect((await page.request.put(`/api/harness/boards/${boardId}`, { data: { title: "   " } })).status()).toBe(400);
+    expect((await readBoard(page, boardId)).title).toBe("Renamed");
+  });
+
+  test("a save that throws after the request still lets the next edit save", async ({ page }) => {
+    const { boardId, puts } = await openTimed(page);
+    // 200 with a body the client cannot read, so the failure happens after the request returned.
+    await page.route(/\/api\/harness\/boards\/[^/]+$/, (route) => (route.request().method() === "PUT" ? route.fulfill({ status: 200, contentType: "application/json", body: "null" }) : route.continue()));
+    await setX(page, 150);
+    const failed = page.waitForResponse(isBoardPut);
+    await page.clock.runFor(1000);
+    await failed;
+    await expect(page.getByText("Could not save the board. Try again.", { exact: true })).toBeVisible();
+    await expect(status(page)).toHaveText("Not saved");
+    await page.unroute(/\/api\/harness\/boards\/[^/]+$/);
+    await setX(page, 160);
+    const sent = page.waitForResponse(isBoardPut);
+    await page.clock.runFor(1000);
+    await sent;
+    await expect(status(page)).toHaveText("Saved");
+    expect(puts).toHaveLength(2);
+    expect((await readBoard(page, boardId)).shapes[0]?.x).toBe(160);
+  });
+
+  test("the toast Undo after Discard does nothing once a newer edit exists", async ({ page }) => {
+    const { boardId, inspector } = await openTimed(page);
+    const x = inspector.getByLabel("X position");
+    await setX(page, 200);
+    const sent = page.waitForResponse(isBoardPut);
+    await page.clock.runFor(1000);
+    await sent;
+    await inspector.getByRole("button", { name: "Discard" }).click();
+    await expect(x).toHaveValue("80");
+    await setX(page, 300);
+    await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
+    await settle(page);
+    await expect(x).toHaveValue("300");
+    expect((await readBoard(page, boardId)).shapes[0]?.x).toBe(200);
+  });
+
+  test("a drag whose release is lost ends on window blur, and autosave resumes", async ({ page }) => {
+    const { boardId, puts } = await openTimed(page);
+    const box = await shapeBoxById(page, "seed-1");
+    const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    await page.mouse.move(at.x + 40, at.y, { steps: 4 });
+    await settle(page);
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    await settle(page);
+    const sent = page.waitForResponse(isBoardPut);
+    await page.clock.runFor(1000);
+    await sent;
+    expect(puts).toHaveLength(1);
+    expect((await readBoard(page, boardId)).shapes[0]?.x).toBeGreaterThan(80);
+    await page.mouse.up();
+  });
+
+  test("a move with no button held ends the gesture", async ({ page }) => {
+    const { puts } = await openTimed(page);
+    const box = await shapeBoxById(page, "seed-1");
+    const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    await page.mouse.move(at.x + 40, at.y, { steps: 4 });
+    await settle(page);
+    await page.evaluate(([x, y]) => window.dispatchEvent(new PointerEvent("pointermove", { buttons: 0, clientX: x, clientY: y })), [at.x + 80, at.y]);
+    await settle(page);
+    const sent = page.waitForResponse(isBoardPut);
+    await page.clock.runFor(1000);
+    await sent;
+    expect(puts).toHaveLength(1);
+    await page.mouse.up();
+  });
+
+  test("a drag that outlives its board changes nothing on the next one", async ({ page }) => {
+    await login(page, "faculty");
+    const alpha = await seedBoard(page, cards.slice(0, 3), { title: "Board Alpha" });
+    await seedBoard(page, cards.slice(0, 3), { title: "Board Bravo" });
+    await page.goto(`/space/${alpha}`);
+    const title = page.getByRole("textbox", { name: "Board title" });
+    await expect(title).toHaveValue("Board Alpha");
+    await page.getByRole("button", { name: "Expand sidebar" }).click();
+    const link = page.getByRole("link", { name: "Board Bravo" });
+    await expect(link).toBeVisible();
+    const box = await shapeBoxById(page, "seed-1");
+    const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    await page.mouse.move(at.x + 40, at.y, { steps: 4 });
+    // A click event, so the pointer stays down on the old board while the router moves on.
+    await link.evaluate((element) => (element as HTMLElement).click());
+    await expect(title).toHaveValue("Board Bravo");
+    await page.mouse.up();
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect(title).toHaveValue("Board Bravo");
+    // Bravo's content is untouched: no step from the other board was recorded on it.
+    await expect(page.getByRole("complementary", { name: "Inspector" }).getByLabel("X position")).toHaveValue("80");
+  });
+
+  test("coming back to a seeded board after a leave-flush keeps its saved version, so Discard works", async ({ page }) => {
+    await page.clock.install();
+    await login(page, "faculty");
+    const other = await seedBoard(page, cards.slice(0, 3), { title: "Board Other" });
+    await page.goto("/space/board-ecosystems");
+    const title = page.getByRole("textbox", { name: "Board title" });
+    const inspector = page.getByRole("complementary", { name: "Inspector" });
+    const x = inspector.getByLabel("X position");
+    await expect(x).toBeVisible();
+    const original = await x.inputValue();
+    await page.waitForLoadState("networkidle");
+    await page.clock.pauseAt(new Date(Date.now() + 5_000));
+    await setX(page, 555);
+    // The flush answers only after the store holds the other board, so the cache cannot borrow `saved` from the store.
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(/\/api\/harness\/boards\/board-ecosystems$/, async (route) => {
+      if (route.request().method() === "PUT") await gate;
+      await route.continue();
+    });
+    const flushed = page.waitForResponse(isBoardPut);
+    await page.getByRole("button", { name: "Expand sidebar" }).click();
+    await page.getByRole("link", { name: "Board Other" }).click();
+    await expect(page).toHaveURL(new RegExp(`/space/${other}$`));
+    await expect(async () => {
+      await page.clock.runFor(50);
+      await expect(title).toHaveValue("Board Other", { timeout: 500 });
+    }).toPass();
+    release();
+    await flushed;
+    await settle(page);
+    await page.getByRole("button", { name: "Expand sidebar" }).click();
+    await page.getByRole("link", { name: "Show, don't tell" }).click();
+    await expect(page).toHaveURL(/\/space\/board-ecosystems$/);
+    await expect(async () => {
+      await page.clock.runFor(50);
+      await expect(x).toHaveValue("555", { timeout: 500 });
+    }).toPass();
+    await expect(badge(page)).toBeVisible();
+    await inspector.getByRole("button", { name: "Discard" }).click();
+    await expect(x).toHaveValue(original);
+  });
+
+  test("the server checks text, parentId, fill and the log", async ({ page }) => {
+    await login(page, "faculty");
+    const boardId = await seedBoard(page, [{ x: 10, y: 10 }]);
+    const put = (data: unknown) => page.request.put(`/api/harness/boards/${boardId}`, { data });
+    const base = { id: "s", kind: "rect", x: 0, y: 0, w: 10, h: 10, text: "", fill: "#fff", color: "#000", fontSize: 16, fontWeight: 400, align: "left", opacity: 1, radius: 0, stroke: "#000", slide: false };
+    expect((await put({ shapes: [{ ...base, text: 5 }] })).status()).toBe(400);
+    expect((await put({ shapes: [{ ...base, fill: 5 }] })).status()).toBe(400);
+    expect((await put({ shapes: [{ ...base, parentId: 5 }] })).status()).toBe(400);
+    expect((await put({ log: "nope" })).status()).toBe(400);
+    expect((await put({ log: [{ id: "l", kind: "other" }] })).status()).toBe(400);
+    expect((await put({ log: [{ id: "l", kind: "user", text: 5, at: "now" }] })).status()).toBe(400);
+    expect((await put({ log: [{ id: "l", kind: "step", label: "Draft" }] })).status()).toBe(400);
+    expect((await put({ log: Array.from({ length: 1001 }, (_, index) => ({ id: `l${index}`, kind: "note", text: "x" })) })).status()).toBe(400);
+    expect((await put({ shapes: [{ ...base, parentId: "p", text: "hi" }] })).status()).toBe(200);
+    expect(
+      (
+        await put({
+          log: [
+            { id: "l1", kind: "user", text: "Make slides", at: "2026-01-01T00:00:00.000Z" },
+            { id: "l2", kind: "step", label: "Draft", state: "done" },
+            { id: "l3", kind: "note", text: "Check it" },
+          ],
+        })
+      ).status(),
+    ).toBe(200);
+  });
+});

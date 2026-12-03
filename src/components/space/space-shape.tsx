@@ -19,18 +19,38 @@ const cornerSign: Record<Corner, { x: -1 | 1; y: -1 | 1 }> = {
   se: { x: 1, y: 1 },
 };
 
+/** The gesture that holds the window listeners now. A new one ends it first, so listeners never pile up. */
+let endActive: (() => void) | null = null;
+
 /**
  * A pointer gesture that changes the board live with `patch`. The first move starts it (autosave waits),
  * pointer-up records one undo step from `before`, and pointer-cancel puts `before` back.
+ * A release can be lost (alt-tab, a drag that leaves the window): a blur, a hidden tab or a move with no button held ends it too.
+ * It belongs to the board it started on: once the store loads another one, its listeners are gone and it does nothing.
  */
 function trackGesture(before: Draft, onMove: (event: PointerEvent) => void) {
+  endActive?.();
+  const epoch = useSpace.getState().epoch;
   let moved = false;
-  const stop = () => {
+  let done = false;
+  const detach = () => {
+    done = true;
     window.removeEventListener("pointermove", move);
     window.removeEventListener("pointerup", up);
     window.removeEventListener("pointercancel", cancel);
+    window.removeEventListener("blur", up);
+    document.removeEventListener("visibilitychange", hide);
+    unsubscribe();
+    if (endActive === up) endActive = null;
   };
+  const unsubscribe = useSpace.subscribe((state) => {
+    if (state.epoch !== epoch) detach();
+  });
   function move(event: PointerEvent) {
+    if (event.buttons === 0) {
+      up();
+      return;
+    }
     if (!moved) {
       moved = true;
       useSpace.getState().beginGesture();
@@ -38,16 +58,24 @@ function trackGesture(before: Draft, onMove: (event: PointerEvent) => void) {
     onMove(event);
   }
   function up() {
-    stop();
+    if (done) return;
+    detach();
     if (moved) useSpace.getState().endGesture(before);
   }
   function cancel() {
-    stop();
+    if (done) return;
+    detach();
     if (moved) useSpace.getState().abortGesture(before);
   }
+  function hide() {
+    if (document.visibilityState === "hidden") up();
+  }
+  endActive = up;
   window.addEventListener("pointermove", move);
   window.addEventListener("pointerup", up);
   window.addEventListener("pointercancel", cancel);
+  window.addEventListener("blur", up);
+  document.addEventListener("visibilitychange", hide);
 }
 
 export function ShapeView({ shape, readOnly, zoom, parentRotation = 0, lockedAbove = false }: { shape: Shape; readOnly: boolean; zoom: number; parentRotation?: number; lockedAbove?: boolean }) {

@@ -172,7 +172,9 @@ function InspectorFooter({ sync }: { sync: BoardSync }) {
         disabled={!unsaved}
         onClick={() => {
           discard();
-          toast.push("Edits discarded", { label: "Undo", onClick: undo });
+          // Undo takes back the Discard only while nothing newer was committed: any later edit, undo or board change replaces the board object.
+          const after = useSpace.getState().board;
+          toast.push("Edits discarded", { label: "Undo", onClick: () => (useSpace.getState().board === after ? undo() : undefined) });
         }}
       >
         Discard

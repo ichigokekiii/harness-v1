@@ -3,9 +3,10 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { call } from "@/api/client";
+import { enqueue } from "@/components/space/save-queue";
 import { useToast } from "@/components/providers";
 import { type Draft, contentOf, selectUnsaved, selectUnsynced, useSpace } from "@/components/space-store";
-import type { Board, LibraryDocument } from "@/lib/domain";
+import type { Board, BoardContent, LibraryDocument } from "@/lib/domain";
 
 /** Autosave waits this long after the last change, so a drag or a burst of typing is one request. */
 export const AUTOSAVE_MS = 1000;
@@ -46,7 +47,7 @@ export function useBoardSync(id: string): BoardSync {
     (checkpoint: boolean, flush?: { content: Draft; titleBefore: string | undefined }) => {
       running.current += 1;
       setSaving(true);
-      const run = chain.current.then(async () => {
+      const run = enqueue(chain.current, async () => {
         // A flush on leaving carries its own copy: by the time this runs, the store may already hold the next board.
         let content = flush?.content;
         let titleBefore = flush?.titleBefore;
@@ -59,13 +60,9 @@ export function useBoardSync(id: string): BoardSync {
           titleBefore = state.synced?.title;
         }
         const body = checkpoint ? { ...content, checkpoint: true } : content;
-        try {
-          await call(`/api/harness/boards/${id}`, { method: "PUT", body, keepalive: flush !== undefined && JSON.stringify(body).length < KEEPALIVE_LIMIT });
-        } catch {
-          setFailed(true);
-          push.current("Could not save the board. Try again.");
-          return;
-        }
+        const result = await call<{ saved?: BoardContent }>(`/api/harness/boards/${id}`, { method: "PUT", body, keepalive: flush !== undefined && JSON.stringify(body).length < KEEPALIVE_LIMIT });
+        // Read the answer before anything is marked as sent: a reply we cannot read counts as a failed save.
+        const serverSaved = result.saved;
         setFailed(false);
         const live = useSpace.getState();
         const here = live.board?.id === id;
@@ -73,10 +70,14 @@ export function useBoardSync(id: string): BoardSync {
           if (checkpoint) live.markSaved(content);
           else live.markSynced(content);
         }
-        const saved = here ? (useSpace.getState().saved ?? undefined) : undefined;
-        client.setQueryData<BoardData>(["board", id], (old) => (old ? { ...old, board: { ...old.board, ...content, saved: saved ?? old.board.saved } } : old));
+        // The cache mirrors the server, so a board opened again later reads the same saved version the server holds.
+        client.setQueryData<BoardData>(["board", id], (old) => (old ? { ...old, board: { ...old.board, ...content, saved: serverSaved ?? old.board.saved } } : old));
         if (content.title !== titleBefore) void client.invalidateQueries({ queryKey: ["boards"] });
         if (checkpoint) push.current("Board saved");
+      }, () => {
+        // Whatever threw, this content may not be on the server: stay unsynced, and the next edit tries again.
+        setFailed(true);
+        push.current("Could not save the board. Try again.");
       });
       chain.current = run.finally(() => {
         running.current -= 1;

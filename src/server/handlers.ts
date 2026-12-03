@@ -107,7 +107,16 @@ const healthSchema = z.object({
 
 const MAX_SHAPES = 2000;
 const MAX_POINTS = 5000;
+const MAX_LOG = 1000;
+const MAX_TEXT = 100_000;
 const finite = z.number().finite();
+
+/** One line of a board's agent log (`AgentEntry`): each kind needs the fields the client reads, and extra fields are kept as sent. */
+const logEntry = z.discriminatedUnion("kind", [
+  z.object({ id: z.string().min(1), kind: z.literal("user"), text: z.string().max(MAX_TEXT), at: z.string().max(100) }).passthrough(),
+  z.object({ id: z.string().min(1), kind: z.literal("step"), label: z.string().max(MAX_TEXT), state: z.enum(["done", "active"]) }).passthrough(),
+  z.object({ id: z.string().min(1), kind: z.literal("note"), text: z.string().max(MAX_TEXT) }).passthrough(),
+]);
 
 /** What a shape must have to be stored. Other fields (text, fill, image) pass through as the editor wrote them. */
 const shapeCheck = z
@@ -121,6 +130,9 @@ const shapeCheck = z
     rotation: finite.optional(),
     locked: z.boolean().optional(),
     hidden: z.boolean().optional(),
+    text: z.string().max(MAX_TEXT).optional(),
+    fill: z.string().max(200).optional(),
+    parentId: z.string().nullable().optional(),
     points: z.array(z.object({ x: finite, y: finite })).max(MAX_POINTS).optional(),
   })
   .passthrough();
@@ -129,10 +141,10 @@ const shapeCheck = z
 const shapeSchema = z.custom<Shape>((value) => shapeCheck.safeParse(value).success, "Not a valid shape.");
 
 const boardSchema = z.object({
-  title: z.string().optional(),
+  title: z.string().refine((value) => value.trim().length > 0, "A board needs a title.").optional(),
   mode: z.enum(["freeform", "slides"]).optional(),
   shapes: z.array(shapeSchema).max(MAX_SHAPES).optional(),
-  log: z.array(z.custom<{ id: string }>()).optional(),
+  log: z.array(logEntry).max(MAX_LOG).optional(),
   /** Space "Save": the new content also becomes the board's saved version. */
   checkpoint: z.boolean().optional(),
 });
@@ -1184,6 +1196,7 @@ export async function handle(method: string, parts: string[], request: Request) 
       const body = boardSchema.safeParse(await request.json().catch(() => ({})));
       if (!body.success) return fail("Could not save the board.", 400);
       let missing = false;
+      let saved: BoardContent | undefined;
       updateDb((next) => {
         const board = next.boards.find((item) => item.id === parts[1] && item.ownerId === session.userId);
         if (!board) {
@@ -1198,9 +1211,11 @@ export async function handle(method: string, parts: string[], request: Request) 
         if (body.data.log) board.log = body.data.log as Board["log"];
         if (body.data.checkpoint) board.saved = contentOf(board);
         board.updatedAt = new Date().toISOString();
+        saved = board.saved;
       });
       if (missing) return fail("Board not found.", 404);
-      return json({ ok: true });
+      // The client mirrors the saved version it did not write itself (the seeded one) into its cache.
+      return json({ ok: true, saved });
     }
   }
 
