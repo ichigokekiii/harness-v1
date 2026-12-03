@@ -34,9 +34,17 @@ export const shortcuts = [
   { id: "duplicate", label: "Duplicate", keys: "Mod+D", group: "Edit" },
   { id: "group", label: "Group", keys: "Mod+G", group: "Edit" },
   { id: "ungroup", label: "Ungroup", keys: "Mod+Shift+G", group: "Edit" },
+  { id: "bring-forward", label: "Bring forward", keys: "Mod+]", group: "Edit" },
+  { id: "send-backward", label: "Send backward", keys: "Mod+[", group: "Edit" },
+  { id: "bring-to-front", label: "Bring to front", keys: "Mod+Alt+]", group: "Edit" },
+  { id: "send-to-back", label: "Send to back", keys: "Mod+Alt+[", group: "Edit" },
+  { id: "lock", label: "Lock", keys: "Mod+Shift+L", group: "Edit" },
+  { id: "hide", label: "Hide", keys: "Mod+Shift+H", group: "Edit" },
   { id: "select-all", label: "Select all", keys: "Mod+A", group: "Edit" },
   { id: "delete", label: "Delete", keys: "Delete", group: "Edit" },
   { id: "deselect", label: "Deselect", keys: "Esc", group: "Edit" },
+  { id: "context-menu", label: "Open the menu for the selection", keys: "Shift+F10", group: "View" },
+  { id: "context-menu-alt", label: "Open the menu for the selection", keys: "ContextMenu", group: "View" },
   { id: "nudge", label: "Nudge the selection, or pan the view when nothing is selected", keys: "Arrows", group: "View" },
   { id: "nudge-large", label: "Nudge by 10, or pan by 200", keys: "Shift+Arrows", group: "View" },
   { id: "pan-hold", label: "Pan while held", keys: "Space+Drag", group: "View" },
@@ -68,6 +76,13 @@ function keyMatches(key: string, event: KeyEvent, mod: boolean) {
       return event.key === "Escape";
     case "Space":
       return event.key === " ";
+    // Brackets by position: under Option a Mac types another character, and other layouts put them elsewhere.
+    case "]":
+      return event.code === "BracketRight" || (!event.altKey && event.key === "]");
+    case "[":
+      return event.code === "BracketLeft" || (!event.altKey && event.key === "[");
+    case "ContextMenu":
+      return event.key === "ContextMenu";
     // Cmd+= and Cmd++ (Shift+= on most keyboards) both zoom in; the typed character covers layouts that put them elsewhere.
     case "=":
       return event.code === "Equal" || event.code === "NumpadAdd" || event.key === "=" || event.key === "+";

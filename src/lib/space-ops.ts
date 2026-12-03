@@ -39,16 +39,96 @@ export function lockHolders(shapes: Shape[]): Set<string> {
   return held;
 }
 
-/** The shape whose lock applies to `id`: the shape itself, or its nearest locked parent. Null when it is free. */
-export function lockSource(shapes: Shape[], id: string): Shape | null {
+/** The shape whose flag applies to `id`: the shape itself, or its nearest ancestor that has it. Null when none does. */
+function flagSource(shapes: Shape[], id: string, flag: "locked" | "hidden"): Shape | null {
   const byId = new Map(shapes.map((shape) => [shape.id, shape]));
   const seen = new Set<string>();
   for (let step = byId.get(id); step && !seen.has(step.id); step = step.parentId ? byId.get(step.parentId) : undefined) {
-    if (step.locked === true) return step;
+    if (step[flag] === true) return step;
     seen.add(step.id);
   }
   return null;
 }
+
+/** The shape whose lock applies to `id`: the shape itself, or its nearest locked parent. Null when it is free. */
+export const lockSource = (shapes: Shape[], id: string): Shape | null => flagSource(shapes, id, "locked");
+
+/**
+ * Flips a flag on the roots of `ids`. When every root has it (itself or through an ancestor) it is cleared, on the shape that holds it, so a child
+ * of a locked parent unlocks the parent (the same as the inspector's Unlock). Otherwise it is set on each root that does not have it yet.
+ * A cleared flag is removed, not set to false, so lock then unlock leaves the shape as it was. Returns `shapes` itself when no id names a shape.
+ */
+function toggleFlag(shapes: Shape[], ids: string[], flag: "locked" | "hidden"): Shape[] {
+  const present = new Set(shapes.map((shape) => shape.id));
+  const roots = selectionRoots(shapes, ids.filter((id) => present.has(id)));
+  if (!roots.length) return shapes;
+  const has = (id: string) => hasFlag(shapes, id, flag);
+  if (roots.every(has)) {
+    const holders = new Set(roots.map((id) => flagSource(shapes, id, flag)?.id));
+    return shapes.map((shape) => {
+      if (!holders.has(shape.id)) return shape;
+      const next = { ...shape };
+      delete next[flag];
+      return next;
+    });
+  }
+  const pick = new Set(roots.filter((id) => !has(id)));
+  return shapes.map((shape) => (pick.has(shape.id) ? { ...shape, [flag]: true } : shape));
+}
+
+/** Locks the selection's roots, or unlocks them when all are locked. */
+export const toggleLocked = (shapes: Shape[], ids: string[]): Shape[] => toggleFlag(shapes, ids, "locked");
+
+/** Hides the selection's roots, or shows them when all are hidden. */
+export const toggleHidden = (shapes: Shape[], ids: string[]): Shape[] => toggleFlag(shapes, ids, "hidden");
+
+export type Arrange = "forward" | "backward" | "front" | "back";
+
+/**
+ * Moves the roots of `ids` in the stacking order of their siblings (the shapes with the same `parentId`) and returns the new list.
+ * Only the array slots the siblings hold are permuted, so children, parents and shapes elsewhere never move. A selected shape never passes
+ * another selected one, so the selection keeps its relative order, and a selection already at the end it is sent to changes nothing.
+ * Returns `shapes` itself when nothing moves. Array order is stacking order: later is on top.
+ */
+export function moveSiblings(shapes: Shape[], ids: string[], op: Arrange): Shape[] {
+  const present = new Set(shapes.map((shape) => shape.id));
+  const roots = new Set(selectionRoots(shapes, ids.filter((id) => present.has(id))));
+  if (!roots.size) return shapes;
+  const levels = new Map<string, number[]>();
+  shapes.forEach((shape, index) => {
+    const key = shape.parentId ?? "";
+    levels.set(key, [...(levels.get(key) ?? []), index]);
+  });
+  let next = shapes;
+  for (const slots of levels.values()) {
+    if (!slots.some((slot) => roots.has(shapes[slot].id))) continue;
+    const order = slots.map((slot) => shapes[slot]);
+    const picked = order.map((shape) => roots.has(shape.id));
+    const moved = order.map((shape, index) => ({ shape, picked: picked[index] }));
+    if (op === "front" || op === "back") {
+      const chosen = moved.filter((entry) => entry.picked);
+      const rest = moved.filter((entry) => !entry.picked);
+      moved.splice(0, moved.length, ...(op === "front" ? [...rest, ...chosen] : [...chosen, ...rest]));
+    } else if (op === "forward") {
+      for (let index = moved.length - 2; index >= 0; index -= 1) {
+        if (moved[index].picked && !moved[index + 1].picked) [moved[index], moved[index + 1]] = [moved[index + 1], moved[index]];
+      }
+    } else {
+      for (let index = 1; index < moved.length; index += 1) {
+        if (moved[index].picked && !moved[index - 1].picked) [moved[index], moved[index - 1]] = [moved[index - 1], moved[index]];
+      }
+    }
+    if (moved.every((entry, index) => entry.shape === order[index])) continue;
+    if (next === shapes) next = [...shapes];
+    slots.forEach((slot, index) => {
+      next[slot] = moved[index].shape;
+    });
+  }
+  return next;
+}
+
+/** `moveSiblings` for one shape. */
+export const moveSibling = (shapes: Shape[], id: string, op: Arrange): Shape[] => moveSiblings(shapes, [id], op);
 
 const SAME = 1e-9;
 

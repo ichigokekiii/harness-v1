@@ -169,6 +169,8 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0, lockedAbo
       onPointerLeave={() => setOver(false)}
       onPointerDown={(event) => {
         if (editing) return;
+        // The right button opens the menu (the canvas handles it); only the primary button selects and drags.
+        if (event.button === 2) return;
         event.stopPropagation();
         if (!board) return;
         // A group is opaque: a hit anywhere inside it is the group, unless the selection is already inside.

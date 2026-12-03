@@ -5,7 +5,7 @@ import { useLayoutEffect, useRef } from "react";
 import { cn } from "@/lib/cn";
 
 export type MenuEntry =
-  | { type: "item"; label: string; shortcut?: string; onSelect: () => void; disabled?: boolean; tone?: "danger"; checked?: boolean }
+  | { type: "item"; label: string; shortcut?: string; onSelect: () => void; disabled?: boolean; tone?: "danger"; checked?: boolean; title?: string }
   | { type: "separator" };
 
 type MenuAt = { x: number; y: number } | { anchor: HTMLElement } | null;
@@ -169,6 +169,7 @@ export function Menu({
             aria-checked={entry.checked}
             aria-disabled={disabled || undefined}
             data-label={entry.label}
+            title={entry.title}
             tabIndex={-1}
             className={cn(
               "flex h-7 w-full items-center gap-2 rounded-lg px-2.5 text-left text-14 focus:bg-soft focus:outline-none",

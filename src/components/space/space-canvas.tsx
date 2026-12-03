@@ -3,18 +3,20 @@
 import { useEffect, useRef, useState } from "react";
 import { useToast } from "@/components/providers";
 import { useSpace } from "@/components/space-store";
+import { focusToReturn } from "@/components/space/space-commands";
+import { SpaceContextMenu } from "@/components/space/space-context-menu";
 import { ShapeView } from "@/components/space/space-shape";
 import { CanvasToolbar, ZoomControls } from "@/components/space/space-toolbar";
 import { DRAW_FREEFORM_NOTE, FREEFORM_ONLY_NOTE, MAX_STROKE_POINTS, STROKE_STEP, STROKE_WIDTH, newShape } from "@/components/space/space-utils";
 import { usePointerDrag } from "@/components/space/use-pointer-drag";
 import { cn } from "@/lib/cn";
-import { displayLayout, marqueeHits, scopeOf } from "@/lib/space-geometry";
-import { simplifyStroke, strokeToShape } from "@/lib/space-ops";
+import { displayLayout, marqueeHits, resolveTarget, scopeOf } from "@/lib/space-geometry";
+import { isLocked, simplifyStroke, strokeToShape } from "@/lib/space-ops";
 
 /** A press that travels less than this many screen pixels is a click, not a drag. */
 const DRAG_SLOP = 4;
 
-export function SpaceCanvas({ phone, hidden, onGenerate }: { phone: boolean; hidden: boolean; onGenerate: () => void }) {
+export function SpaceCanvas({ phone, hidden, onGenerate, onRevise }: { phone: boolean; hidden: boolean; onGenerate: () => void; onRevise: () => void }) {
   const board = useSpace((state) => state.board)!;
   const tool = useSpace((state) => state.tool);
   const setTool = useSpace((state) => state.setTool);
@@ -67,6 +69,8 @@ export function SpaceCanvas({ phone, hidden, onGenerate }: { phone: boolean; hid
     if (!stage) return;
     function onWheel(event: WheelEvent) {
       event.preventDefault();
+      // The view moves under an open menu, so the menu would point at the wrong place: it closes.
+      useSpace.getState().closeContextMenu();
       const { camera, zoomBy, setCamera: pan } = useSpace.getState();
       if (event.ctrlKey) {
         const rect = stage!.getBoundingClientRect();
@@ -201,7 +205,7 @@ export function SpaceCanvas({ phone, hidden, onGenerate }: { phone: boolean; hid
   const panning = tool === "hand" || spaceHeld;
 
   return (
-    <section ref={stageRef} className={cn("relative min-h-[480px] overflow-hidden bg-root", hidden && "hidden")} aria-label="Canvas" data-tool={tool}>
+    <section ref={stageRef} tabIndex={-1} className={cn("relative min-h-[480px] overflow-hidden bg-root focus:outline-none", hidden && "hidden")} aria-label="Canvas" data-tool={tool}>
       <div
         className={cn("dots absolute inset-0 select-none", panning && "cursor-grab")}
         // Middle button, the hand tool and Space-hold pan from anywhere, over a shape too, so this runs before the shape sees the press.
@@ -259,6 +263,24 @@ export function SpaceCanvas({ phone, hidden, onGenerate }: { phone: boolean; hid
           }
           startMarquee(event);
         }}
+        // Right-click: an unselected shape is selected first, like Figma; a shape that is locked, and the empty canvas, get the short menu.
+        onContextMenu={(event) => {
+          if (phone) return;
+          event.preventDefault();
+          const { board: current, selectedIds, select, openContextMenu } = useSpace.getState();
+          if (!current) return;
+          const hit = event.target instanceof Element ? event.target.closest("[data-shape-id]")?.getAttribute("data-shape-id") : null;
+          let onShape = false;
+          if (hit) {
+            const target = resolveTarget(current.shapes, hit, scopeOf(selectedIds, current.shapes));
+            if (selectedIds.includes(target)) onShape = true;
+            else if (!isLocked(current.shapes, target)) {
+              select([target]);
+              onShape = true;
+            }
+          }
+          openContextMenu({ x: event.clientX, y: event.clientY, from: focusToReturn(), onShape });
+        }}
         onDragOver={(event) => event.preventDefault()}
         onDrop={(event) => {
           event.preventDefault();
@@ -281,6 +303,7 @@ export function SpaceCanvas({ phone, hidden, onGenerate }: { phone: boolean; hid
       {marquee ? <div className="pointer-events-none absolute border border-ink bg-ink/5" style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }} data-marquee aria-hidden="true" /> : null}
       <ZoomControls phone={phone} />
       <CanvasToolbar phone={phone} onGenerate={onGenerate} />
+      <SpaceContextMenu onRevise={onRevise} />
     </section>
   );
 }

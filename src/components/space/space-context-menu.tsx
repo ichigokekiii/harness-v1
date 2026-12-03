@@ -1,0 +1,77 @@
+"use client";
+
+import { useToast } from "@/components/providers";
+import { useSpaceClipboard } from "@/components/space-clipboard";
+import { selectionRoots, useSpace } from "@/components/space-store";
+import { type CommandId, noteFor, runCommand } from "@/components/space/space-commands";
+import { isMacPlatform, keysFor } from "@/components/space/space-shortcuts";
+import { FREEFORM_ONLY_NOTE } from "@/components/space/space-utils";
+import { reviseTargets } from "@/components/space/use-agent-draft";
+import { Menu, type MenuEntry } from "@/components/ui/menu";
+import { groupShapes, isHidden, isLocked, lockHolders, moveSiblings, ungroupShapes } from "@/lib/space-ops";
+
+/** The group id used only to ask whether a group could be made: a taken id would refuse, a free one never lands in the board. */
+const PROBE_ID = "group-probe";
+
+/** The right-click menu of the canvas. It shows the selection's actions, or Paste and Select all on the empty canvas. */
+export function SpaceContextMenu({ onRevise }: { onRevise: () => void }) {
+  const menu = useSpace((state) => state.contextMenu);
+  const close = useSpace((state) => state.closeContextMenu);
+  const board = useSpace((state) => state.board);
+  const selectedIds = useSpace((state) => state.selectedIds);
+  const pasteable = useSpaceClipboard((state) => state.roots.length > 0);
+  const toast = useToast();
+  const entries: MenuEntry[] = menu && board ? entriesFor() : [];
+
+  function run(id: CommandId) {
+    const note = noteFor(id, runCommand(id));
+    if (note) toast.push(note);
+  }
+
+  function entriesFor(): MenuEntry[] {
+    if (!menu || !board) return [];
+    const { shapes, mode } = board;
+    const paste: MenuEntry = { type: "item", label: "Paste", shortcut: keysFor("paste"), onSelect: () => run("paste"), disabled: !pasteable };
+    if (!menu.onShape) return [paste, { type: "item", label: "Select all", shortcut: keysFor("select-all"), onSelect: () => run("select-all"), disabled: shapes.length === 0 }];
+    const roots = selectionRoots(shapes, selectedIds);
+    const slides = mode === "slides";
+    const held = lockHolders(shapes);
+    const deletable = roots.some((id) => !held.has(id));
+    const locked = roots.length > 0 && roots.every((id) => isLocked(shapes, id));
+    const hidden = roots.length > 0 && roots.every((id) => isHidden(shapes, id));
+    const item = (label: string, id: CommandId, disabled = false, title?: string, shortcut = keysFor(id)): MenuEntry => ({
+      type: "item",
+      label,
+      shortcut,
+      onSelect: () => run(id),
+      disabled,
+      title,
+    });
+    const separator: MenuEntry = { type: "separator" };
+    const groupable = !slides && groupShapes(shapes, selectedIds, PROBE_ID) !== shapes;
+    const ungroupable = !slides && ungroupShapes(shapes, selectedIds) !== shapes;
+    return [
+      item("Cut", "cut", !deletable),
+      item("Copy", "copy", !roots.length),
+      paste,
+      item("Duplicate", "duplicate", !roots.length),
+      // The key row reads "Delete", but the key people press and expect to see on a Mac is the backspace glyph.
+      item("Delete", "delete", !deletable, undefined, isMacPlatform() ? "⌫" : "Delete"),
+      separator,
+      item("Group", "group", !groupable, slides ? FREEFORM_ONLY_NOTE : undefined),
+      item("Ungroup", "ungroup", !ungroupable, slides ? FREEFORM_ONLY_NOTE : undefined),
+      separator,
+      item("Bring forward", "bring-forward", moveSiblings(shapes, selectedIds, "forward") === shapes),
+      item("Send backward", "send-backward", moveSiblings(shapes, selectedIds, "backward") === shapes),
+      item("Bring to front", "bring-to-front", moveSiblings(shapes, selectedIds, "front") === shapes),
+      item("Send to back", "send-to-back", moveSiblings(shapes, selectedIds, "back") === shapes),
+      separator,
+      item(locked ? "Unlock" : "Lock", "lock", !roots.length),
+      item(hidden ? "Show" : "Hide", "hide", !roots.length),
+      separator,
+      { type: "item", label: "Generate from this", onSelect: onRevise, disabled: reviseTargets(shapes, selectedIds).length === 0 },
+    ];
+  }
+
+  return <Menu label="Canvas menu" at={menu ? { x: menu.x, y: menu.y } : null} entries={entries} onClose={close} restoreFocus={menu?.from ?? null} />;
+}

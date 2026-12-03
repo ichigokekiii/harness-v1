@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { type ClipResult, copySelection, cutSelection, duplicateSelection, pasteClipboard } from "@/components/space-clipboard";
+import type { ClipResult } from "@/components/space-clipboard";
 import { selectionRoots, useSpace } from "@/components/space-store";
+import { DONE_NOTE, openContextMenuAtSelection, runCommand } from "@/components/space/space-commands";
 import { type ShortcutId, shortcutFor } from "@/components/space/space-shortcuts";
 import { FREEFORM_ONLY_NOTE } from "@/components/space/space-utils";
 import { lockedIds } from "@/lib/space-ops";
@@ -106,31 +107,43 @@ export function runShortcut(id: ShortcutId, event: KeyboardEvent, ctx: { onSave:
     // here: a field that takes pasted text is a typing target, which the key handler never lets through. Duplicate always owns its key: the browser's is Bookmark.
     case "copy":
       if (hasTextSelected()) return;
-      reply(event, ctx, copySelection(), "Copied");
+      reply(event, ctx, runCommand(id), DONE_NOTE[id]);
       return;
     case "cut":
       if (hasTextSelected()) return;
-      reply(event, ctx, cutSelection(), "Cut");
+      reply(event, ctx, runCommand(id), DONE_NOTE[id]);
       return;
     case "paste":
-      reply(event, ctx, pasteClipboard(), "Pasted");
+      reply(event, ctx, runCommand(id), DONE_NOTE[id]);
       return;
     case "duplicate":
       event.preventDefault();
-      reply(event, ctx, duplicateSelection(), null);
+      reply(event, ctx, runCommand(id), null);
       return;
     // The browser's own Cmd+G is Find Next, so both keys are always taken. Slides says why it refuses; with fewer than two shapes nothing happens.
     case "group":
-      event.preventDefault();
-      reply(event, ctx, state.groupSelected(), null);
-      return;
     case "ungroup":
       event.preventDefault();
-      reply(event, ctx, state.ungroupSelected(), null);
+      reply(event, ctx, runCommand(id), null);
+      return;
+    // Cmd+] and Cmd+[ are the browser's history, and Cmd+Shift+H its Home: all taken, even at the end of the stack or with nothing selected.
+    case "bring-forward":
+    case "send-backward":
+    case "bring-to-front":
+    case "send-to-back":
+    case "lock":
+    case "hide":
+      event.preventDefault();
+      reply(event, ctx, runCommand(id), null);
+      return;
+    case "context-menu":
+    case "context-menu-alt":
+      event.preventDefault();
+      openContextMenuAtSelection();
       return;
     case "select-all":
       event.preventDefault();
-      state.selectAll();
+      runCommand(id);
       return;
     case "deselect":
       if (!selectedIds.length && state.tool === "select") return;
@@ -142,7 +155,7 @@ export function runShortcut(id: ShortcutId, event: KeyboardEvent, ctx: { onSave:
       // With nothing selected there is nothing to delete, so the key keeps its browser meaning.
       if (!selectedIds.length) return;
       event.preventDefault();
-      state.removeSelected();
+      runCommand(id);
       return;
     case "nudge":
     case "nudge-large": {

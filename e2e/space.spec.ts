@@ -2157,3 +2157,312 @@ test.describe("Groups", () => {
     await expect(shapesOf(canvas)).toHaveCount(3);
   });
 });
+
+test.describe("Context menu", () => {
+  const cards: Partial<Shape>[] = [
+    { x: 80, y: 80, w: 160, h: 80, text: "Card A" },
+    { x: 140, y: 120, w: 160, h: 80, text: "Card B" },
+    { x: 420, y: 80, w: 160, h: 80, text: "Card C" },
+    { kind: "frame", x: 80, y: 300, w: 320, h: 180, text: "" },
+    { kind: "text", parentId: "seed-4", x: 12, y: 12, w: 160, h: 30, text: "Inner note", fill: "transparent" },
+  ];
+
+  async function open(page: Page, shapes: Partial<Shape>[] = cards, opts: { mode?: "freeform" | "slides" } = {}) {
+    await login(page, "faculty");
+    const boardId = await seedBoard(page, shapes, opts);
+    await page.goto(`/space/${boardId}`);
+    await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
+    const canvas = page.getByRole("region", { name: "Canvas" });
+    await expect(canvas.locator('[data-shape-id="seed-1"]')).toBeVisible();
+    return canvas;
+  }
+  const menuOf = (page: Page) => page.getByRole("menu", { name: "Canvas menu" });
+  const shape = (canvas: ReturnType<Page["getByRole"]>, id: string) => canvas.locator(`[data-shape-id="${id}"]`);
+  /** Right-click a shape at a point of its own box that no other shape covers. */
+  const rightClick = (canvas: ReturnType<Page["getByRole"]>, id: string, position = { x: 20, y: 20 }) => shape(canvas, id).click({ button: "right", position });
+  /** Stacking order of the shapes on the canvas: DOM order, bottom first. */
+  const stack = (canvas: ReturnType<Page["getByRole"]>) => canvas.locator("[data-shape-id]").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-shape-id")));
+  const item = (page: Page, name: RegExp | string) => menuOf(page).getByRole("menuitem", { name });
+  const history = (page: Page) => page.getByRole("region", { name: "Canvas" }).getByRole("group", { name: "History and zoom" });
+
+  test("right-click lists every item with its shortcut", async ({ page }) => {
+    const canvas = await open(page);
+    await rightClick(canvas, "seed-1");
+    await expect(menuOf(page)).toBeVisible();
+    const mac = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
+    const mod = mac ? "⌘" : "Ctrl+";
+    const shift = mac ? "⇧" : "Shift+";
+    const alt = mac ? "⌥" : "Alt+";
+    const rows = await menuOf(page).getByRole("menuitem").evaluateAll((buttons) =>
+      buttons.map((button) => {
+        const spans = button.querySelectorAll("span");
+        return [button.getAttribute("data-label"), spans.length > 1 ? (spans[spans.length - 1].textContent ?? "") : ""];
+      }),
+    );
+    expect(rows).toEqual([
+      ["Cut", `${mod}X`],
+      ["Copy", `${mod}C`],
+      ["Paste", `${mod}V`],
+      ["Duplicate", `${mod}D`],
+      ["Delete", mac ? "⌫" : "Delete"],
+      ["Group", `${mod}G`],
+      ["Ungroup", `${mod}${shift}G`],
+      ["Bring forward", `${mod}]`],
+      ["Send backward", `${mod}[`],
+      ["Bring to front", `${mod}${alt}]`],
+      ["Send to back", `${mod}${alt}[`],
+      ["Lock", `${mod}${shift}L`],
+      ["Hide", `${mod}${shift}H`],
+      ["Generate from this", ""],
+    ]);
+    await expect(menuOf(page).getByRole("separator")).toHaveCount(4);
+    // Items that do not apply are disabled: nothing to paste, one shape cannot be grouped, a shape with no group cannot be ungrouped, a plain rect has no text to revise.
+    for (const name of ["Paste", "Group", "Ungroup", "Generate from this"]) await expect(item(page, new RegExp(`^${name}`))).toHaveAttribute("aria-disabled", "true");
+    for (const name of ["Cut", "Copy", "Duplicate", "Delete", "Lock", "Hide"]) await expect(item(page, new RegExp(`^${name}`))).not.toHaveAttribute("aria-disabled", "true");
+  });
+
+  test("a right-click on an unselected shape selects it first, and the empty canvas shows only Paste and Select all", async ({ page }) => {
+    const canvas = await open(page);
+    await expect(shape(canvas, "seed-1")).toHaveAttribute("data-selected", "true");
+    await rightClick(canvas, "seed-3");
+    await expect(menuOf(page)).toBeVisible();
+    await expect(shape(canvas, "seed-3")).toHaveAttribute("data-selected", "true");
+    await expect(canvas.locator('[data-selected="true"]')).toHaveCount(1);
+    // A second right-click reopens the menu at the new point, on the new shape.
+    const first = await menuOf(page).boundingBox();
+    await rightClick(canvas, "seed-2", { x: 100, y: 60 });
+    await expect(canvas.locator('[data-selected="true"]')).toHaveCount(1);
+    await expect(shape(canvas, "seed-2")).toHaveAttribute("data-selected", "true");
+    await expect(menuOf(page)).toBeVisible();
+    const second = await menuOf(page).boundingBox();
+    expect(second?.x).not.toBe(first?.x);
+    // On empty canvas: two items.
+    const stage = await canvas.boundingBox();
+    if (!stage) throw new Error("No canvas box");
+    await page.mouse.click(stage.x + 24, stage.y + 24, { button: "right" });
+    await expect(menuOf(page).getByRole("menuitem")).toHaveCount(2);
+    await expect(item(page, /^Paste/)).toHaveAttribute("aria-disabled", "true");
+    await expect(item(page, /^Select all/)).not.toHaveAttribute("aria-disabled", "true");
+    await item(page, /^Select all/).click();
+    await expect(menuOf(page)).toBeHidden();
+    await expect(canvas.locator('[data-selected="true"]')).toHaveCount(4);
+  });
+
+  test("Bring to front changes the stacking", async ({ page }) => {
+    const canvas = await open(page, cards.slice(0, 3));
+    expect(await stack(canvas)).toEqual(["seed-1", "seed-2", "seed-3"]);
+    await rightClick(canvas, "seed-1");
+    // At the bottom: Send backward and Send to back have nothing to do.
+    await expect(item(page, /^Send backward/)).toHaveAttribute("aria-disabled", "true");
+    await expect(item(page, /^Send to back/)).toHaveAttribute("aria-disabled", "true");
+    await item(page, /^Bring to front/).click();
+    await expect(menuOf(page)).toBeHidden();
+    expect(await stack(canvas)).toEqual(["seed-2", "seed-3", "seed-1"]);
+    await rightClick(canvas, "seed-1");
+    await expect(item(page, /^Bring to front/)).toHaveAttribute("aria-disabled", "true");
+    await item(page, /^Send backward/).click();
+    expect(await stack(canvas)).toEqual(["seed-2", "seed-1", "seed-3"]);
+    await rightClick(canvas, "seed-1");
+    await item(page, /^Bring forward/).click();
+    expect(await stack(canvas)).toEqual(["seed-2", "seed-3", "seed-1"]);
+    await rightClick(canvas, "seed-1");
+    await item(page, /^Send to back/).click();
+    expect(await stack(canvas)).toEqual(["seed-1", "seed-2", "seed-3"]);
+  });
+
+  test("the same chords reorder without the menu", async ({ page }) => {
+    const canvas = await open(page, cards.slice(0, 3));
+    await page.keyboard.press("ControlOrMeta+]");
+    expect(await stack(canvas)).toEqual(["seed-2", "seed-1", "seed-3"]);
+    await page.keyboard.press("ControlOrMeta+Alt+]");
+    expect(await stack(canvas)).toEqual(["seed-2", "seed-3", "seed-1"]);
+    await page.keyboard.press("ControlOrMeta+[");
+    expect(await stack(canvas)).toEqual(["seed-2", "seed-1", "seed-3"]);
+    await page.keyboard.press("ControlOrMeta+Alt+[");
+    expect(await stack(canvas)).toEqual(["seed-1", "seed-2", "seed-3"]);
+  });
+
+  test("Lock then click: the selection does not change", async ({ page }) => {
+    const canvas = await open(page, cards.slice(0, 3));
+    await rightClick(canvas, "seed-1");
+    await item(page, /^Lock/).click();
+    await expect(menuOf(page)).toBeHidden();
+    // The locked shape stays selected so the inspector can offer Unlock.
+    await expect(shape(canvas, "seed-1")).toHaveAttribute("data-selected", "true");
+    const inspector = page.getByRole("complementary", { name: "Inspector" });
+    await expect(inspector.getByText("Locked. Unlock to edit.")).toBeVisible();
+    // Pick another shape, then click the locked one: nothing changes, and a drag does not move it.
+    await shape(canvas, "seed-3").click();
+    await expect(shape(canvas, "seed-3")).toHaveAttribute("data-selected", "true");
+    const box = await shapeBoxById(page, "seed-1");
+    await page.mouse.click(box.x + 20, box.y + 20);
+    await expect(shape(canvas, "seed-3")).toHaveAttribute("data-selected", "true");
+    await expect(canvas.locator('[data-selected="true"]')).toHaveCount(1);
+    await dragBy(page, { x: box.x + 20, y: box.y + 20 }, { x: box.x + 120, y: box.y + 20 });
+    expect(await shapeBoxById(page, "seed-1")).toEqual(box);
+    await expect(shape(canvas, "seed-3")).toHaveAttribute("data-selected", "true");
+    // Right-clicking it gets the short menu and leaves the selection.
+    await rightClick(canvas, "seed-1");
+    await expect(menuOf(page).getByRole("menuitem")).toHaveCount(2);
+    await expect(shape(canvas, "seed-3")).toHaveAttribute("data-selected", "true");
+    await page.keyboard.press("Escape");
+    // Unlock from the menu: pick the locked shape from Layers, right-click it.
+    await page.getByRole("tab", { name: "Layers" }).click();
+    await page.getByRole("button", { name: "Layer rect" }).nth(0).click();
+    await expect(shape(canvas, "seed-1")).toHaveAttribute("data-selected", "true");
+    await rightClick(canvas, "seed-1");
+    await item(page, /^Unlock/).click();
+    await expect(inspector.getByText("Locked. Unlock to edit.")).toHaveCount(0);
+    await shape(canvas, "seed-3").click();
+    await page.mouse.click(box.x + 20, box.y + 20);
+    await expect(shape(canvas, "seed-1")).toHaveAttribute("data-selected", "true");
+    await expect(canvas.locator('[data-selected="true"]')).toHaveCount(1);
+  });
+
+  test("Hide removes it from the canvas and Show returns it", async ({ page }) => {
+    const canvas = await open(page, cards.slice(0, 3));
+    await rightClick(canvas, "seed-1");
+    await item(page, /^Hide/).click();
+    await expect(shape(canvas, "seed-1")).toHaveCount(0);
+    // A hidden shape leaves the selection.
+    await expect(canvas.locator('[data-selected="true"]')).toHaveCount(0);
+    // A hidden shape cannot be right-clicked, so it is picked from Layers and the menu is opened from the keyboard.
+    await page.getByRole("tab", { name: "Layers" }).click();
+    await page.getByRole("button", { name: "Layer rect" }).nth(0).click();
+    await page.keyboard.press("Shift+F10");
+    await expect(menuOf(page)).toBeVisible();
+    await expect(item(page, /^Hide/)).toHaveCount(0);
+    await item(page, /^Show/).click();
+    await expect(shape(canvas, "seed-1")).toBeVisible();
+    // The chord does the same: hide, then show again from Layers.
+    await shape(canvas, "seed-2").click();
+    await page.keyboard.press("ControlOrMeta+Shift+h");
+    await expect(shape(canvas, "seed-2")).toHaveCount(0);
+    await page.getByRole("button", { name: "Layer rect" }).nth(1).click();
+    await page.keyboard.press("ControlOrMeta+Shift+h");
+    await expect(shape(canvas, "seed-2")).toBeVisible();
+  });
+
+  test("Generate from this revises the selected frame with the sample note", async ({ page }) => {
+    const canvas = await open(page);
+    const frame = await shapeBoxById(page, "seed-4");
+    // The frame's padding, clear of its text part, selects the frame itself.
+    await page.mouse.click(frame.x + frame.width - 20, frame.y + frame.height - 20, { button: "right" });
+    await expect(shape(canvas, "seed-4")).toHaveAttribute("data-selected", "true");
+    const notes = page.getByText("Sample draft. No file was read. Teacher review required.", { exact: true });
+    const before = await notes.count();
+    await item(page, /^Generate from this/).click();
+    await expect(canvas.getByText("Inner note (Sample revision, check before use.)")).toHaveCount(1);
+    await expect(notes).toHaveCount(before + 1);
+    // One step.
+    await history(page).getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(canvas.getByText("Inner note", { exact: true })).toHaveCount(1);
+    await expect(notes).toHaveCount(before);
+  });
+
+  test("Shift+F10 opens the menu and Esc returns focus to the shape", async ({ page }) => {
+    const canvas = await open(page, cards.slice(0, 3));
+    await shape(canvas, "seed-3").click();
+    await expect(shape(canvas, "seed-3")).toBeFocused();
+    await page.keyboard.press("Shift+F10");
+    await expect(menuOf(page)).toBeVisible();
+    // Opened at the selection's center.
+    const box = await shapeBoxById(page, "seed-3");
+    const menu = await menuOf(page).boundingBox();
+    if (!menu) throw new Error("No menu box");
+    expect(Math.abs(menu.x - (box.x + box.width / 2))).toBeLessThanOrEqual(2);
+    // The tall menu flips above the point when it does not fit below, so the center lies on its vertical span.
+    const centerY = box.y + box.height / 2;
+    expect(centerY).toBeGreaterThanOrEqual(menu.y - 2);
+    expect(centerY).toBeLessThanOrEqual(menu.y + menu.height + 2);
+    await expect(item(page, /^Cut/)).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(menuOf(page)).toBeHidden();
+    await expect(shape(canvas, "seed-3")).toBeFocused();
+    await expect(shape(canvas, "seed-3")).toHaveAttribute("data-selected", "true");
+    // The ContextMenu key does the same, and the keys inside the menu stay in the menu.
+    await page.keyboard.press("ContextMenu");
+    await expect(menuOf(page)).toBeVisible();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Delete");
+    await expect(shape(canvas, "seed-3")).toBeVisible();
+    await page.keyboard.press("Escape");
+    // With nothing selected the menu opens in the middle of the canvas and holds Paste and Select all.
+    await page.keyboard.press("Escape");
+    await expect(canvas.locator('[data-selected="true"]')).toHaveCount(0);
+    await page.keyboard.press("Shift+F10");
+    await expect(menuOf(page).getByRole("menuitem")).toHaveCount(2);
+  });
+
+  test("a menu action is one undo step", async ({ page }) => {
+    const canvas = await open(page, cards.slice(0, 3));
+    const undo = history(page).getByRole("button", { name: "Undo", exact: true });
+    await expect(undo).toBeDisabled();
+    await rightClick(canvas, "seed-1");
+    await item(page, /^Duplicate/).click();
+    await expect(canvas.locator("[data-shape-id]")).toHaveCount(4);
+    await undo.click();
+    await expect(canvas.locator("[data-shape-id]")).toHaveCount(3);
+    await expect(undo).toBeDisabled();
+    await rightClick(canvas, "seed-1");
+    await item(page, /^Bring to front/).click();
+    expect(await stack(canvas)).toEqual(["seed-2", "seed-3", "seed-1"]);
+    await undo.click();
+    expect(await stack(canvas)).toEqual(["seed-1", "seed-2", "seed-3"]);
+    await expect(undo).toBeDisabled();
+    await rightClick(canvas, "seed-1");
+    await item(page, /^Delete/).click();
+    await expect(shape(canvas, "seed-1")).toHaveCount(0);
+    await undo.click();
+    await expect(shape(canvas, "seed-1")).toBeVisible();
+    await expect(undo).toBeDisabled();
+  });
+
+  test("in Slides view the Freeform-only items are disabled", async ({ page }) => {
+    const canvas = await open(
+      page,
+      [
+        { kind: "frame", x: 0, y: 0, w: 640, h: 360, text: "" },
+        { kind: "frame", x: 700, y: 0, w: 640, h: 360, text: "" },
+      ],
+      { mode: "slides" },
+    );
+    await shape(canvas, "seed-1").click({ position: { x: 20, y: 20 } });
+    await shape(canvas, "seed-1").click({ button: "right", position: { x: 20, y: 20 } });
+    await expect(menuOf(page)).toBeVisible();
+    const note = "Switch to Freeform to select several, snap, align or group.";
+    for (const name of ["Group", "Ungroup"]) {
+      await expect(item(page, new RegExp(`^${name}`))).toHaveAttribute("aria-disabled", "true");
+      await expect(item(page, new RegExp(`^${name}`))).toHaveAttribute("title", note);
+    }
+    // Whole slides still cut, copy, reorder, lock and hide.
+    for (const name of ["Cut", "Copy", "Duplicate", "Delete", "Bring forward", "Lock", "Hide"]) await expect(item(page, new RegExp(`^${name}`))).not.toHaveAttribute("aria-disabled", "true");
+    await item(page, /^Group/).click({ force: true });
+    await expect(canvas.locator("[data-shape-id]")).toHaveCount(2);
+    await page.keyboard.press("Escape");
+    // The chord says why.
+    await page.keyboard.press("ControlOrMeta+g");
+    await expect(page.getByText(note, { exact: true })).toBeVisible();
+  });
+
+  test("the menu closes on wheel", async ({ page }) => {
+    const canvas = await open(page, cards.slice(0, 3));
+    await rightClick(canvas, "seed-1");
+    await expect(menuOf(page)).toBeVisible();
+    const stage = await canvas.boundingBox();
+    if (!stage) throw new Error("No canvas box");
+    await page.mouse.move(stage.x + stage.width / 2, stage.y + stage.height / 2);
+    await page.mouse.wheel(0, 60);
+    await expect(menuOf(page)).toBeHidden();
+  });
+
+  test("on a phone right-click opens nothing", async ({ page }) => {
+    const canvas = await open(page, cards.slice(0, 3));
+    await page.setViewportSize({ width: 375, height: 812 });
+    await expect(shape(canvas, "seed-1")).toBeVisible();
+    await rightClick(canvas, "seed-1");
+    await expect(menuOf(page)).toHaveCount(0);
+    await page.keyboard.press("Shift+F10");
+    await expect(menuOf(page)).toHaveCount(0);
+  });
+});

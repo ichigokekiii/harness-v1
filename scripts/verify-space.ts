@@ -5,7 +5,7 @@ import { FIT_PADDING, MAX_ZOOM, MIN_ZOOM, normalizeDeg } from "../src/components
 import { runShortcut } from "../src/components/space/use-space-keys";
 import type { Board, Shape } from "../src/lib/domain";
 import { boundsOf, displayLayout, fitCamera, marqueeHits, resolveTarget, scopeOf, toLocal, toWorld, visibleShapes, worldBounds, worldDeltaToLocal, worldOf } from "../src/lib/space-geometry";
-import { cloneSubtrees, fitAllGroups, fitGroupBounds, groupShapes, isHidden, isLocked, simplifyStroke, strokeExtent, strokeToShape, ungroupShapes } from "../src/lib/space-ops";
+import { cloneSubtrees, fitAllGroups, fitGroupBounds, groupShapes, isHidden, isLocked, moveSibling, moveSiblings, simplifyStroke, strokeExtent, strokeToShape, toggleHidden, toggleLocked, ungroupShapes } from "../src/lib/space-ops";
 import { copySelection, cutSelection, duplicateSelection, pasteClipboard, useSpaceClipboard } from "../src/components/space-clipboard";
 
 // Space checks. Later Phase 4a tasks append blocks below, each marked `// P4.n topic`.
@@ -1162,4 +1162,112 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   const nested = [shape("G", { kind: "group" }), shape("k1", { parentId: "G", kind: "group" }), shape("k1a", { parentId: "k1" }), shape("k2", { parentId: "G" }), shape("Z")];
   check("a grandchild stays under its own parent", ungroupShapes(nested, ["G"]).filter((item) => item.parentId === "k1").map((item) => item.id), ["k1a"]);
   check("ungrouping several groups keeps each at its own slot", orderOf(ungroupShapes([shape("g1", { kind: "group" }), shape("m"), shape("a1", { parentId: "g1" }), shape("g2", { kind: "group" }), shape("b1", { parentId: "g2" })], ["g1", "g2"])), ["a1", "m", "b1"]);
+
+  // moveSibling: only the slots of the shape's own siblings are permuted.
+  const st = [shape("A"), shape("B"), shape("C"), shape("D")];
+  check("forward swaps with the next sibling", orderOf(moveSibling(st, "B", "forward")), ["A", "C", "B", "D"]);
+  check("backward swaps with the previous sibling", orderOf(moveSibling(st, "C", "backward")), ["A", "C", "B", "D"]);
+  check("front goes to the end", orderOf(moveSibling(st, "B", "front")), ["A", "C", "D", "B"]);
+  check("back goes to the start", orderOf(moveSibling(st, "C", "back")), ["C", "A", "B", "D"]);
+  check("forward at the top changes nothing", moveSibling(st, "D", "forward") === st, true);
+  check("front at the top changes nothing", moveSibling(st, "D", "front") === st, true);
+  check("backward at the bottom changes nothing", moveSibling(st, "A", "backward") === st, true);
+  check("back at the bottom changes nothing", moveSibling(st, "A", "back") === st, true);
+  check("an unknown id changes nothing", moveSibling(st, "nope", "front") === st, true);
+  check("the input is not changed", orderOf(st), ["A", "B", "C", "D"]);
+
+  const tree = [shape("f", { kind: "frame" }), shape("f1", { parentId: "f" }), shape("f2", { parentId: "f" }), shape("o1"), shape("o2")];
+  check("forward swaps with a sibling only, never a non-sibling", orderOf(moveSibling(tree, "f1", "forward")), ["f", "f2", "f1", "o1", "o2"]);
+  check("the last child cannot pass a shape that is not its sibling", moveSibling(tree, "f2", "forward") === tree, true);
+  check("the first child cannot go below its parent", moveSibling(tree, "f1", "backward") === tree, true);
+  const movedParent = moveSibling(tree, "f", "forward");
+  check("a parent passes its sibling and its children stay in their order", [orderOf(movedParent), movedParent.filter((item) => item.parentId === "f").map((item) => item.id)], [["o1", "f1", "f2", "f", "o2"], ["f1", "f2"]]);
+  check("top-level order is the same after a child moves", moveSibling(tree, "f1", "front").filter((item) => !item.parentId).map((item) => item.id), ["f", "o1", "o2"]);
+
+  // A child group's order is independent of the top level.
+  const nest = [shape("a"), shape("G", { kind: "group" }), shape("g1", { parentId: "G" }), shape("g2", { parentId: "G" }), shape("b")];
+  const kidFront = moveSibling(nest, "g1", "front");
+  check("a group's children reorder on their own", [orderOf(kidFront), kidFront.filter((item) => !item.parentId).map((item) => item.id)], [["a", "G", "g2", "g1", "b"], ["a", "G", "b"]]);
+  const groupFront = moveSibling(nest, "G", "front");
+  check("a group goes to the front of its level, its children stay in order", [groupFront.filter((item) => !item.parentId).map((item) => item.id), groupFront.filter((item) => item.parentId === "G").map((item) => item.id)], [["a", "b", "G"], ["g1", "g2"]]);
+
+  // Several selected roots keep their relative order and never pass each other.
+  const five = [shape("A"), shape("B"), shape("C"), shape("D"), shape("E")];
+  check("forward moves each selected shape one step", orderOf(moveSiblings(five, ["B", "D"], "forward")), ["A", "C", "B", "E", "D"]);
+  check("forward ignores the pick order", orderOf(moveSiblings(five, ["D", "B"], "forward")), ["A", "C", "B", "E", "D"]);
+  check("backward moves each selected shape one step", orderOf(moveSiblings(five, ["B", "D"], "backward")), ["B", "A", "D", "C", "E"]);
+  check("front stacks the selection on top in its order", orderOf(moveSiblings(five, ["D", "B"], "front")), ["A", "C", "E", "B", "D"]);
+  check("back stacks the selection at the bottom in its order", orderOf(moveSiblings(five, ["D", "B"], "back")), ["B", "D", "A", "C", "E"]);
+  check("a selected pair at the top cannot go forward", moveSiblings(five, ["D", "E"], "forward") === five, true);
+  check("a selected pair keeps its order going backward", orderOf(moveSiblings(five, ["C", "D"], "backward")), ["A", "C", "D", "B", "E"]);
+  check("a selected parent and its child count once", orderOf(moveSiblings(tree, ["f", "f1"], "forward")), ["o1", "f1", "f2", "f", "o2"]);
+  check("selected roots in different parents each move among their own", orderOf(moveSiblings(tree, ["f1", "o1"], "forward")), ["f", "f2", "f1", "o2", "o1"]);
+  check("nothing selected changes nothing", moveSiblings(five, [], "front") === five, true);
+
+  // The store actions: one step each, none at an end, selection kept.
+  const store = useSpace;
+  store.getState().load(boardOf([shape("A"), shape("B"), shape("C"), shape("D")]));
+  store.getState().select(["B"]);
+  check("the arrange action does the move and is one step", [store.getState().arrange("forward"), ids(), store.getState().past.length, store.getState().selectedIds], ["done", ["A", "C", "B", "D"], 1, ["B"]]);
+  check("to the front, then again at the front", [store.getState().arrange("front"), store.getState().arrange("front"), ids(), store.getState().past.length], ["done", "nothing", ["A", "C", "D", "B"], 2]);
+  check("backward at the bottom records no step", [store.getState().arrange("back"), store.getState().arrange("backward"), store.getState().past.length], ["done", "nothing", 3]);
+  store.getState().undo();
+  check("undo takes one move back", ids(), ["A", "C", "D", "B"]);
+  store.getState().select([]);
+  check("nothing selected, nothing moves", [store.getState().arrange("front"), store.getState().past.length], ["nothing", 2]);
+
+  // Lock and hide toggle the selection's roots.
+  const flags = [shape("A"), shape("B"), shape("C", { kind: "frame" }), shape("C1", { parentId: "C" })];
+  const lockedB = toggleLocked(flags, ["B"]);
+  check("lock sets the flag on the selection", lockedB.map((item) => item.locked === true), [false, true, false, false]);
+  check("lock again unlocks and leaves no flag behind", JSON.stringify(toggleLocked(lockedB, ["B"])), JSON.stringify(flags));
+  check("a mixed selection locks the rest, then unlocks all", [toggleLocked(lockedB, ["A", "B"]).map((item) => item.locked === true), toggleLocked(toggleLocked(lockedB, ["A", "B"]), ["A", "B"]).some((item) => item.locked === true)], [[true, true, false, false], false]);
+  const lockedParent = toggleLocked(flags, ["C"]);
+  check("a locked parent locks its child, and unlocking the child clears the parent", [isLocked(lockedParent, "C1"), toggleLocked(lockedParent, ["C1"]).some((item) => item.locked === true)], [true, false]);
+  check("lock on nothing returns the input", [toggleLocked(flags, []) === flags, toggleLocked(flags, ["nope"]) === flags], [true, true]);
+  const hiddenA = toggleHidden(flags, ["A", "C"]);
+  check("hide sets the flag on every root", hiddenA.map((item) => item.hidden === true), [true, false, true, false]);
+  check("show clears the flag and leaves none behind", JSON.stringify(toggleHidden(hiddenA, ["A", "C"])), JSON.stringify(flags));
+  check("showing a child of a hidden parent clears the parent", toggleHidden(hiddenA, ["C1"]).some((item) => item.id === "C" && item.hidden === true), false);
+
+  store.getState().load(boardOf(flags));
+  store.getState().select(["A", "B"]);
+  check("hide is one step and hidden shapes drop out of the selection", [store.getState().toggleHide(), store.getState().past.length, store.getState().selectedIds, isHidden(store.getState().board?.shapes ?? [], "A")], ["done", 1, [], true]);
+  store.getState().select(["A"]);
+  check("a hidden shape picked in Layers can be shown, and stays selected", [store.getState().toggleHide(), store.getState().selectedIds, isHidden(store.getState().board?.shapes ?? [], "A")], ["done", ["A"], false]);
+  check("lock keeps the selection", [store.getState().toggleLock(), store.getState().selectedIds, isLocked(store.getState().board?.shapes ?? [], "A"), store.getState().past.length], ["done", ["A"], true, 3]);
+  check("lock with nothing selected does nothing", [(store.getState().select([]), store.getState().toggleLock()), store.getState().past.length], ["nothing", 3]);
+
+  // The chords: bracket keys by code (Option changes the character on a Mac), no match without Cmd or with a stray Shift, always taken.
+  const chord = (init: { key: string; code: string; shiftKey?: boolean; altKey?: boolean }) => shortcutFor({ key: init.key, code: init.code, shiftKey: init.shiftKey ?? false, ctrlKey: false, metaKey: true, altKey: init.altKey ?? false });
+  check("Cmd+] is bring forward", chord({ key: "]", code: "BracketRight" }), "bring-forward");
+  check("Cmd+[ is send backward", chord({ key: "[", code: "BracketLeft" }), "send-backward");
+  check("Cmd+Option+] is bring to front even though Option changes the character", chord({ key: "\u2018", code: "BracketRight", altKey: true }), "bring-to-front");
+  check("Cmd+Option+[ is send to back", chord({ key: "\u201c", code: "BracketLeft", altKey: true }), "send-to-back");
+  check("Cmd+Shift+L is lock", chord({ key: "L", code: "KeyL", shiftKey: true }), "lock");
+  check("Cmd+Shift+H is hide, not the Hand tool", chord({ key: "H", code: "KeyH", shiftKey: true }), "hide");
+  check("a bare bracket is not a chord", shortcutFor({ key: "]", code: "BracketRight", shiftKey: false, ctrlKey: false, metaKey: false, altKey: false }), null);
+  check("Cmd+Shift+] is not a chord", chord({ key: "}", code: "BracketRight", shiftKey: true }), null);
+  check("Ctrl works like Cmd", shortcutFor({ key: "]", code: "BracketRight", shiftKey: false, ctrlKey: true, metaKey: false, altKey: false }), "bring-forward");
+  check("Shift+F10 opens the menu", shortcutFor({ key: "F10", code: "F10", shiftKey: true, ctrlKey: false, metaKey: false, altKey: false }), "context-menu");
+  check("the ContextMenu key opens the menu", shortcutFor({ key: "ContextMenu", code: "ContextMenu", shiftKey: false, ctrlKey: false, metaKey: false, altKey: false }), "context-menu-alt");
+  check("the table lists the new rows", ["bring-forward", "send-backward", "bring-to-front", "send-to-back", "lock", "hide"].map((id) => shortcuts.find((row) => row.id === id)?.keys), ["Mod+]", "Mod+[", "Mod+Alt+]", "Mod+Alt+[", "Mod+Shift+L", "Mod+Shift+H"]);
+  check("the keys read as ⌘ on a Mac", ["Mod+]", "Mod+Alt+[", "Mod+Shift+L"].map((keys) => formatKeys(keys, true)), ["⌘]", "⌘⌥[", "⌘⇧L"]);
+
+  store.getState().load(boardOf([shape("A"), shape("B"), shape("C")]));
+  store.getState().select(["A"]);
+  const run = (init: { key: string; code: string; shiftKey?: boolean; altKey?: boolean }) => {
+    let prevented = false;
+    const event = { key: init.key, code: init.code, shiftKey: init.shiftKey ?? false, ctrlKey: false, metaKey: true, altKey: init.altKey ?? false, target: null, preventDefault: () => { prevented = true; } } as unknown as KeyboardEvent;
+    const id = shortcutFor(event);
+    if (id) runShortcut(id, event, { onSave: () => undefined, notify: () => undefined });
+    return [id, prevented];
+  };
+  check("Cmd+] moves the selection and takes the key", [run({ key: "]", code: "BracketRight" }), ids()], [["bring-forward", true], ["B", "A", "C"]]);
+  check("Cmd+Option+] goes to the front", [run({ key: "\u2018", code: "BracketRight", altKey: true }), ids()], [["bring-to-front", true], ["B", "C", "A"]]);
+  store.getState().select(["B"]);
+  check("Cmd+[ at the bottom is taken and changes nothing", [run({ key: "[", code: "BracketLeft" }), ids(), store.getState().past.length], [["send-backward", true], ["B", "C", "A"], 2]);
+  check("Cmd+Shift+L locks through the key table", [run({ key: "L", code: "KeyL", shiftKey: true }), isLocked(store.getState().board?.shapes ?? [], "B")], [["lock", true], true]);
+  check("Cmd+Shift+H hides through the key table", [run({ key: "H", code: "KeyH", shiftKey: true }), isHidden(store.getState().board?.shapes ?? [], "B"), store.getState().selectedIds], [["hide", true], true, []]);
+  check("the chord with nothing selected is still taken", run({ key: "L", code: "KeyL", shiftKey: true }), ["lock", true]);
 }

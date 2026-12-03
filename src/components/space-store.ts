@@ -4,7 +4,7 @@ import { create } from "zustand";
 import { type Camera, clampZoom, FIT_PADDING, normalizeDeg, rotationOf, zoomAround } from "@/lib/space-math";
 import type { Board, BoardContent, Shape, Tool } from "@/lib/domain";
 import { fitAllBounds, fitCamera, fitSelectionBounds, scopeOf, selectableChildren } from "@/lib/space-geometry";
-import { fitAllGroups, groupShapes, lockHolders, selectionRoots, ungroupShapes } from "@/lib/space-ops";
+import { type Arrange, fitAllGroups, groupShapes, isHidden, lockHolders, moveSiblings, selectionRoots, toggleHidden, toggleLocked, ungroupShapes } from "@/lib/space-ops";
 import { newShapeId } from "@/components/space/space-utils";
 
 /** What history, save and discard work on: the board without its identity. */
@@ -93,6 +93,12 @@ export type CommitOptions = {
 /** What group and ungroup did: `nothing` had nothing to act on, `slides` was refused because Slides has no groups. */
 export type GroupResult = "done" | "nothing" | "slides";
 
+/** The right-click menu: where it opens (screen pixels), what had focus (it gets it back), and whether it is for the selection or the empty canvas. */
+export type ContextMenuState = { x: number; y: number; from: HTMLElement | null; onShape: boolean };
+
+/** What an edit that has nothing to refuse did: `nothing` had nothing to act on. */
+export type EditResult = "done" | "nothing";
+
 type SpaceState = {
   board: Board | null;
   past: Draft[];
@@ -110,6 +116,8 @@ type SpaceState = {
   /** [] is nothing; order is selection order, and the first id is the primary. */
   selectedIds: string[];
   tool: Tool;
+  /** The open right-click menu, or null. Not content. */
+  contextMenu: ContextMenuState | null;
   /** Which side panel tab is open. Not content. */
   panelTab: PanelTab;
   /** Bumped by every `focusAgent()`. The side panel focuses the prompt when it changes, and a compact screen shows the Agent pane. */
@@ -122,6 +130,8 @@ type SpaceState = {
   viewport: { w: number; h: number };
   load: (board: Board) => void;
   setTool: (tool: Tool) => void;
+  openContextMenu: (menu: ContextMenuState) => void;
+  closeContextMenu: () => void;
   setPanelTab: (tab: PanelTab) => void;
   /** Opens the Agent tab and asks for the prompt to take focus (and, on a compact screen, for the Agent pane). */
   focusAgent: () => void;
@@ -158,6 +168,12 @@ type SpaceState = {
   addShape: (shape: Shape) => void;
   removeSelected: () => void;
   reorder: (id: string, direction: -1 | 1) => void;
+  /** Moves the selected roots in the stacking order of their siblings. `nothing` when none can move (already at that end), which records no step. */
+  arrange: (op: Arrange) => EditResult;
+  /** Locks the selected roots, or unlocks them when all are locked. The selection stays, so the inspector can offer Unlock. */
+  toggleLock: () => EditResult;
+  /** Hides the selected roots, or shows them when all are hidden. Hidden shapes drop out of the selection. */
+  toggleHide: () => EditResult;
   /** Groups the selected roots (two or more, Freeform only) and selects the group. `nothing` when fewer than two can be grouped; `slides` is a refusal. */
   groupSelected: () => GroupResult;
   /** Takes the selected groups apart and selects the freed children. `nothing` when no unlocked group is selected; `slides` is a refusal. */
@@ -205,6 +221,7 @@ export const useSpace = create<SpaceState>((set, get) => ({
   gesturing: false,
   selectedIds: [],
   tool: "select",
+  contextMenu: null,
   panelTab: "agent",
   agentFocus: 0,
   spaceHeld: false,
@@ -225,10 +242,13 @@ export const useSpace = create<SpaceState>((set, get) => ({
       synced: content,
       openKey: null,
       gesturing: false,
+      contextMenu: null,
       selectedIds: content.shapes[0] ? [content.shapes[0].id] : [],
     }));
   },
   setTool: (tool) => set({ tool }),
+  openContextMenu: (contextMenu) => set({ contextMenu }),
+  closeContextMenu: () => set((state) => (state.contextMenu === null ? state : { contextMenu: null })),
   setPanelTab: (panelTab) => set({ panelTab }),
   focusAgent: () => set((state) => ({ panelTab: "agent", agentFocus: state.agentFocus + 1 })),
   setSpaceHeld: (spaceHeld) => set((state) => (state.spaceHeld === spaceHeld ? state : { spaceHeld })),
@@ -329,6 +349,32 @@ export const useSpace = create<SpaceState>((set, get) => ({
       shapes.splice(next, 0, item);
       return { ...draft, shapes };
     }),
+  arrange: (op) => {
+    const { board, selectedIds, commit } = get();
+    if (!board || !selectedIds.length) return "nothing";
+    const next = moveSiblings(board.shapes, selectedIds, op);
+    if (next === board.shapes) return "nothing";
+    commit((draft) => ({ ...draft, shapes: next }));
+    return "done";
+  },
+  toggleLock: () => {
+    const { board, selectedIds, commit } = get();
+    if (!board || !selectedIds.length) return "nothing";
+    const next = toggleLocked(board.shapes, selectedIds);
+    if (next === board.shapes) return "nothing";
+    commit((draft) => ({ ...draft, shapes: next }));
+    return "done";
+  },
+  toggleHide: () => {
+    const { board, selectedIds, commit, select } = get();
+    if (!board || !selectedIds.length) return "nothing";
+    const next = toggleHidden(board.shapes, selectedIds);
+    if (next === board.shapes) return "nothing";
+    commit((draft) => ({ ...draft, shapes: next }));
+    // A hidden shape cannot be picked on the canvas, so it leaves the selection. Showing one keeps it selected.
+    select(selectedIds.filter((id) => !isHidden(next, id)));
+    return "done";
+  },
   groupSelected: () => {
     const { board, selectedIds, commit, select } = get();
     if (!board || !selectedIds.length) return "nothing";
