@@ -1896,6 +1896,42 @@ test.describe("Clipboard", () => {
     await expect(shapesOf(canvas)).toHaveCount(5);
   });
 
+  test("selected text keeps its native copy, and a shape is copied again once it is clicked", async ({ page }) => {
+    const { canvas } = await open(page);
+    const panel = inspector(page);
+    // Words selected in the inspector, outside the canvas.
+    await panel.evaluate((node) => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    });
+    expect(await page.evaluate(() => window.getSelection()?.toString().trim().length ?? 0)).toBeGreaterThan(0);
+    const prevented = await page.evaluate(() => {
+      const event = new KeyboardEvent("keydown", { key: "c", code: "KeyC", ctrlKey: true, metaKey: true, bubbles: true, cancelable: true });
+      document.body.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+    expect(prevented).toBe(false);
+    await page.keyboard.press("ControlOrMeta+c");
+    await page.keyboard.press("ControlOrMeta+x");
+    await settle(page);
+    await expect(page.getByText(/^(Copied|Cut)$/)).toHaveCount(0);
+    await expect(shapesOf(canvas)).toHaveCount(4);
+    // Nothing reached the board's clipboard: paste does nothing.
+    await page.keyboard.press("ControlOrMeta+v");
+    await settle(page);
+    await expect(shapesOf(canvas)).toHaveCount(4);
+    // Clicking a shape drops the text selection, and the same key copies the shape.
+    await canvas.locator('[data-shape-id="seed-2"]').click();
+    await page.keyboard.press("ControlOrMeta+c");
+    await expect(page.getByText("Copied", { exact: true })).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+v");
+    await expect(shapesOf(canvas)).toHaveCount(5);
+    await expect(canvas.getByLabel("Card B", { exact: true })).toHaveCount(2);
+  });
+
   test("a locked shape is not cut, and its copy stays locked", async ({ page }) => {
     const { boardId, canvas } = await open(page, [{ x: 80, y: 80, w: 120, h: 80, text: "Locked card", locked: true }]);
     await page.keyboard.press("ControlOrMeta+x");

@@ -24,6 +24,11 @@ function isInteractive(target: EventTarget | null) {
   return target.closest("button, a[href], input, select, textarea, summary, [contenteditable]:not([contenteditable='false'])") !== null;
 }
 
+/** Words are selected somewhere on the page: Copy then means those words, not the selected objects. */
+function hasTextSelected() {
+  return typeof window !== "undefined" && (window.getSelection()?.toString().trim() ?? "") !== "";
+}
+
 /** Takes the key and says what happened, unless there was nothing to act on. Slides says why it refused. */
 function reply(event: KeyboardEvent, ctx: { notify: (text: string) => void }, result: ClipResult, done: string | null) {
   if (result === "nothing") return;
@@ -97,11 +102,14 @@ export function runShortcut(id: ShortcutId, event: KeyboardEvent, ctx: { onSave:
       event.preventDefault();
       state.redo();
       return;
-    // With nothing to act on, copy, cut and paste keep their browser meaning (a copied sentence from the log, say). Duplicate always owns its key: the browser's is Bookmark.
+    // With nothing to act on, or text selected on the page (a sentence from the log, say), copy and cut keep their browser meaning. Paste is only ever for the board
+    // here: a field that takes pasted text is a typing target, which the key handler never lets through. Duplicate always owns its key: the browser's is Bookmark.
     case "copy":
+      if (hasTextSelected()) return;
       reply(event, ctx, copySelection(), "Copied");
       return;
     case "cut":
+      if (hasTextSelected()) return;
       reply(event, ctx, cutSelection(), "Cut");
       return;
     case "paste":
@@ -202,11 +210,17 @@ export function useSpaceKeys({ phone, onSave, onNotify }: { phone: boolean; onSa
     function onKeyUp(event: KeyboardEvent) {
       if (event.key === " ") useSpace.getState().setSpaceHeld(false);
     }
+    // Shapes keep a press from selecting text, so words selected elsewhere would stay selected and keep taking Copy. Pressing the canvas puts the board back in charge.
+    function onPress(event: PointerEvent) {
+      if (event.target instanceof Element && event.target.closest('[aria-label="Canvas"]')) window.getSelection()?.removeAllRanges();
+    }
     const release = () => useSpace.getState().setSpaceHeld(false);
+    window.addEventListener("pointerdown", onPress, true);
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("keyup", onKeyUp, true);
     window.addEventListener("blur", release);
     return () => {
+      window.removeEventListener("pointerdown", onPress, true);
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("keyup", onKeyUp, true);
       window.removeEventListener("blur", release);

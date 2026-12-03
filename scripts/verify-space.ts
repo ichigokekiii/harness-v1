@@ -941,6 +941,25 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   store.getState().undo();
   check("undo brings the cut shape back", first().map((item) => item.id), ["c1", "c2"]);
 
+  // Words selected on the page keep their native copy and cut: the board does nothing and leaves the key alone.
+  {
+    store.getState().load(boardOf([shape("w1", { x: 10 }), shape("w2", { x: 200 })]));
+    store.getState().select(["w1"]);
+    clip.setState({ shapes: [], roots: [], pastes: 0 });
+    const holder = globalThis as { window?: unknown };
+    let taken = 0;
+    let said = 0;
+    const key = { preventDefault() { taken += 1; }, shiftKey: false, key: "", code: "", repeat: false, target: null } as unknown as KeyboardEvent;
+    holder.window = { getSelection: () => ({ toString: () => "a sentence from the log" }) };
+    runShortcut("copy", key, { onSave() {}, notify: () => { said += 1; } });
+    runShortcut("cut", key, { onSave() {}, notify: () => { said += 1; } });
+    check("with words selected, copy and cut leave the key and the board alone", [taken, said, clip.getState().roots.length, first().length], [0, 0, 0, 2]);
+    holder.window = { getSelection: () => ({ toString: () => "  " }) };
+    runShortcut("copy", key, { onSave() {}, notify: () => { said += 1; } });
+    check("a selection of only spaces does not count", [taken, said, clip.getState().roots.length], [1, 1, 1]);
+    delete holder.window;
+  }
+
   // Slides: only top-level frames copy; anything else says so.
   store.getState().load(boardOf([shape("s1", { kind: "frame", x: 0, y: 0, w: 640, h: 360 }), shape("s1-text", { kind: "text", parentId: "s1", x: 10, y: 10, w: 100, h: 30 })], "slides"));
   store.getState().select(["s1-text"]);
