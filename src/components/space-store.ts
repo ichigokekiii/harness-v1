@@ -4,7 +4,8 @@ import { create } from "zustand";
 import { type Camera, clampZoom, FIT_PADDING, normalizeDeg, rotationOf, zoomAround } from "@/lib/space-math";
 import type { Board, BoardContent, Shape, Tool } from "@/lib/domain";
 import { fitAllBounds, fitCamera, fitSelectionBounds, scopeOf, selectableChildren } from "@/lib/space-geometry";
-import { fitAllGroups, lockHolders, selectionRoots } from "@/lib/space-ops";
+import { fitAllGroups, groupShapes, lockHolders, selectionRoots, ungroupShapes } from "@/lib/space-ops";
+import { newShapeId } from "@/components/space/space-utils";
 
 /** What history, save and discard work on: the board without its identity. */
 export type Draft = BoardContent;
@@ -89,6 +90,9 @@ export type CommitOptions = {
   byValue?: boolean;
 };
 
+/** What group and ungroup did: `nothing` had nothing to act on, `slides` was refused because Slides has no groups. */
+export type GroupResult = "done" | "nothing" | "slides";
+
 type SpaceState = {
   board: Board | null;
   past: Draft[];
@@ -154,6 +158,10 @@ type SpaceState = {
   addShape: (shape: Shape) => void;
   removeSelected: () => void;
   reorder: (id: string, direction: -1 | 1) => void;
+  /** Groups the selected roots (two or more, Freeform only) and selects the group. `nothing` when fewer than two can be grouped; `slides` is a refusal. */
+  groupSelected: () => GroupResult;
+  /** Takes the selected groups apart and selects the freed children. `nothing` when no unlocked group is selected; `slides` is a refusal. */
+  ungroupSelected: () => GroupResult;
   updateBoard: (partial: Partial<Pick<Board, "title" | "mode" | "log">>, opts?: CommitOptions) => void;
   undo: () => void;
   redo: () => void;
@@ -321,6 +329,32 @@ export const useSpace = create<SpaceState>((set, get) => ({
       shapes.splice(next, 0, item);
       return { ...draft, shapes };
     }),
+  groupSelected: () => {
+    const { board, selectedIds, commit, select } = get();
+    if (!board || !selectedIds.length) return "nothing";
+    if (board.mode === "slides") return "slides";
+    let groupId = newShapeId();
+    while (board.shapes.some((shape) => shape.id === groupId)) groupId = newShapeId();
+    const next = groupShapes(board.shapes, selectedIds, groupId);
+    if (next === board.shapes) return "nothing";
+    commit((draft) => ({ ...draft, shapes: next }));
+    select([groupId]);
+    return "done";
+  },
+  ungroupSelected: () => {
+    const { board, selectedIds, commit, select } = get();
+    if (!board || !selectedIds.length) return "nothing";
+    if (board.mode === "slides") return "slides";
+    const next = ungroupShapes(board.shapes, selectedIds);
+    if (next === board.shapes) return "nothing";
+    // The groups that went are the ids that are no longer there; the freed children are the ones that were inside them.
+    const kept = new Set(next.map((shape) => shape.id));
+    const gone = new Set(board.shapes.filter((shape) => !kept.has(shape.id)).map((shape) => shape.id));
+    const freed = board.shapes.filter((shape) => shape.parentId && gone.has(shape.parentId)).map((shape) => shape.id);
+    commit((draft) => ({ ...draft, shapes: next }));
+    select(freed);
+    return "done";
+  },
   updateBoard: (partial, opts) => get().commit((draft) => ({ ...draft, ...partial }), opts),
   undo: () =>
     set((state) => {

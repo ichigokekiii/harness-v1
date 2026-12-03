@@ -111,6 +111,15 @@ export function runShortcut(id: ShortcutId, event: KeyboardEvent, ctx: { onSave:
       event.preventDefault();
       reply(event, ctx, duplicateSelection(), null);
       return;
+    // The browser's own Cmd+G is Find Next, so both keys are always taken. Slides says why it refuses; with fewer than two shapes nothing happens.
+    case "group":
+      event.preventDefault();
+      reply(event, ctx, state.groupSelected(), null);
+      return;
+    case "ungroup":
+      event.preventDefault();
+      reply(event, ctx, state.ungroupSelected(), null);
+      return;
     case "select-all":
       event.preventDefault();
       state.selectAll();

@@ -1,6 +1,7 @@
-import { rotateVec, rotationOf } from "@/lib/space-math";
+import { normalizeDeg, rotateVec, rotationOf } from "@/lib/space-math";
 import type { Shape } from "@/lib/domain";
 import { flaggedIds, hasFlag, toLocal, worldBounds, worldOf } from "@/lib/space-geometry";
+import type { World } from "@/lib/space-geometry";
 
 /** Pure edits on the shape list: no React, no store. */
 
@@ -221,4 +222,147 @@ export function cloneSubtrees(shapes: Shape[], ids: string[], opts: { offset: { 
       else delete copy.rotation;
       return copy;
     });
+}
+
+/** The ids above `id`, nearest first, ending where the chain stops. Stops at a cycle. */
+function ancestorsOf(byId: Map<string, Shape>, id: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>([id]);
+  for (let up = byId.get(id)?.parentId; up && byId.has(up) && !seen.has(up); up = byId.get(up)?.parentId) {
+    seen.add(up);
+    out.push(up);
+  }
+  return out;
+}
+
+/** `id` and everything below it. */
+function subtreeIds(shapes: Shape[], id: string): Set<string> {
+  const tree = new Set<string>([id]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const shape of shapes) {
+      if (shape.parentId && tree.has(shape.parentId) && !tree.has(shape.id)) {
+        tree.add(shape.id);
+        grew = true;
+      }
+    }
+  }
+  return tree;
+}
+
+const freshGroupId = (shapes: Shape[]) => {
+  const taken = new Set(shapes.map((shape) => shape.id));
+  for (let tries = 0; tries < 1000; tries += 1) {
+    const id = `group-${Math.random().toString(36).slice(2, 10)}`;
+    if (!taken.has(id)) return id;
+  }
+  throw new Error("No free group id");
+};
+
+/** A group shape with nothing of its own to draw. `fitGroupBounds` sizes it. */
+function emptyGroup(id: string): Shape {
+  return { id, kind: "group", x: 0, y: 0, w: 1, h: 1, text: "", fill: "transparent", color: "#1a1a18", fontSize: 16, fontWeight: 400, align: "left", opacity: 1, radius: 0, stroke: "transparent", slide: false };
+}
+
+/**
+ * Puts the selection's roots (two or more, none locked, a locked one is left out and the rest are grouped) into a new group, and returns the new list.
+ * The group goes in the nearest ancestor all of them share (the top level when there is none), at the slot of the topmost member, with the members in
+ * their old order inside it. It starts unrotated in that parent and fits their box, and every member keeps its place and turn on the canvas.
+ * Returns `shapes` itself when fewer than two can be grouped. `groupId` must be new; a taken id also returns `shapes`.
+ */
+export function groupShapes(shapes: Shape[], ids: string[], groupId: string = freshGroupId(shapes)): Shape[] {
+  if (shapes.some((shape) => shape.id === groupId)) return shapes;
+  const locked = lockedIds(shapes);
+  const present = new Set(shapes.map((shape) => shape.id));
+  const picked = new Set(selectionRoots(shapes, ids.filter((id) => present.has(id))).filter((id) => !locked.has(id)));
+  if (picked.size < 2) return shapes;
+  const byId = new Map(shapes.map((shape) => [shape.id, shape]));
+  // The nearest ancestor that every member sits under: walk the first member's ancestors until one is in every other chain.
+  const chains = [...picked].map((id) => new Set(ancestorsOf(byId, id)));
+  const first = ancestorsOf(byId, [...picked][0]);
+  const parentId = first.find((up) => chains.every((chain) => chain.has(up))) ?? null;
+  const worlds = worldOf(shapes);
+  const parentWorld: World | null = parentId ? (worlds.get(parentId) ?? null) : null;
+  const hidden = flaggedIds(shapes, "hidden");
+  const parentHidden = parentId ? hidden.has(parentId) : false;
+  // Each member and what is below it moves into the group. Only the members themselves are re-expressed against the new parent.
+  const moving = new Set<string>();
+  for (const id of picked) for (const inside of subtreeIds(shapes, id)) moving.add(inside);
+  const members = shapes.filter((shape) => picked.has(shape.id));
+  const reparented = new Map<string, Shape>();
+  for (const member of members) {
+    let next: Shape = member;
+    if ((member.parentId ?? null) !== parentId) {
+      const world = worlds.get(member.id);
+      if (world) {
+        const local = toLocal(parentWorld, world, member);
+        next = { ...member, x: local.x, y: local.y };
+        if (local.rotation) next.rotation = local.rotation;
+        else delete next.rotation;
+      }
+    }
+    // A member that was hidden by a parent it leaves would show up: keep it hidden.
+    if (hidden.has(member.id) && !parentHidden && next.hidden !== true) next = { ...next, hidden: true };
+    reparented.set(member.id, { ...next, parentId: groupId });
+  }
+  const group: Shape = parentId ? { ...emptyGroup(groupId), parentId } : emptyGroup(groupId);
+  // Where the group sits: in a member's own slot when it is the topmost and a direct child of the parent, otherwise just above the branch that holds it.
+  const order = new Map(shapes.map((shape, index) => [shape.id, index]));
+  const topmost = members.reduce((best, member) => ((order.get(member.id) ?? 0) > (order.get(best.id) ?? 0) ? member : best));
+  const branch = [topmost.id, ...ancestorsOf(byId, topmost.id)].find((id) => (byId.get(id)?.parentId ?? null) === parentId) ?? topmost.id;
+  const direct = branch === topmost.id;
+  let anchor = order.get(topmost.id) ?? 0;
+  if (!direct) for (const inside of subtreeIds(shapes, branch)) anchor = Math.max(anchor, order.get(inside) ?? 0);
+  const rest: Shape[] = [];
+  let slot = 0;
+  shapes.forEach((shape, index) => {
+    if (moving.has(shape.id)) return;
+    rest.push(shape);
+    if (direct ? index < anchor : index <= anchor) slot = rest.length;
+  });
+  const inside = shapes.filter((shape) => moving.has(shape.id)).map((shape) => reparented.get(shape.id) ?? shape);
+  const next = [...rest.slice(0, slot), group, ...inside, ...rest.slice(slot)];
+  return fitGroupBounds(next, groupId);
+}
+
+/**
+ * Takes each selected group apart: its children go into the group's parent, in the group's slot, with their place and turn on the canvas
+ * kept (the group's own rotation is folded in). The group is removed. A locked group (or one inside a locked parent) stays, and ids that are
+ * not groups are ignored. Returns `shapes` itself when nothing can be ungrouped. A nested group is one level: its children stay grouped.
+ */
+export function ungroupShapes(shapes: Shape[], ids: string[]): Shape[] {
+  const locked = lockedIds(shapes);
+  const byId = new Map(shapes.map((shape) => [shape.id, shape]));
+  const groups = new Map<string, Shape>();
+  for (const id of selectionRoots(shapes, ids.filter((one) => byId.has(one)))) {
+    const shape = byId.get(id);
+    if (shape?.kind === "group" && !locked.has(id)) groups.set(id, shape);
+  }
+  if (!groups.size) return shapes;
+  const hidden = flaggedIds(shapes, "hidden");
+  const out: Shape[] = [];
+  for (const shape of shapes) {
+    if (groups.has(shape.id)) continue;
+    const group = shape.parentId ? groups.get(shape.parentId) : undefined;
+    if (!group) {
+      out.push(shape);
+      continue;
+    }
+    // The child's center, as an offset from the group's center in the group's own axes, turned into the parent's axes.
+    const turn = rotationOf(group);
+    const offset = rotateVec(shape.x + shape.w / 2 - group.w / 2, shape.y + shape.h / 2 - group.h / 2, turn);
+    const cx = group.x + group.w / 2 + offset.x;
+    const cy = group.y + group.h / 2 + offset.y;
+    const rotation = normalizeDeg(rotationOf(shape) + turn);
+    const freed: Shape = { ...shape, x: cx - shape.w / 2, y: cy - shape.h / 2 };
+    if (group.parentId) freed.parentId = group.parentId;
+    else delete freed.parentId;
+    if (rotation) freed.rotation = rotation;
+    else delete freed.rotation;
+    // A group that was hidden hid its children; freed from it they must stay hidden unless the new parent hides them anyway.
+    if (hidden.has(shape.id) && !(group.parentId && hidden.has(group.parentId)) && freed.hidden !== true) freed.hidden = true;
+    out.push(freed);
+  }
+  return out;
 }

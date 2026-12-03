@@ -5,7 +5,7 @@ import { FIT_PADDING, MAX_ZOOM, MIN_ZOOM, normalizeDeg } from "../src/components
 import { runShortcut } from "../src/components/space/use-space-keys";
 import type { Board, Shape } from "../src/lib/domain";
 import { boundsOf, displayLayout, fitCamera, marqueeHits, resolveTarget, scopeOf, toLocal, toWorld, visibleShapes, worldBounds, worldDeltaToLocal, worldOf } from "../src/lib/space-geometry";
-import { cloneSubtrees, fitAllGroups, fitGroupBounds, isHidden, isLocked, simplifyStroke, strokeExtent, strokeToShape } from "../src/lib/space-ops";
+import { cloneSubtrees, fitAllGroups, fitGroupBounds, groupShapes, isHidden, isLocked, simplifyStroke, strokeExtent, strokeToShape, ungroupShapes } from "../src/lib/space-ops";
 import { copySelection, cutSelection, duplicateSelection, pasteClipboard, useSpaceClipboard } from "../src/components/space-clipboard";
 
 // Space checks. Later Phase 4a tasks append blocks below, each marked `// P4.n topic`.
@@ -958,4 +958,174 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   copySelection();
   store.getState().load(boardOf([shape("s2", { kind: "frame", w: 640, h: 360 })], "slides"));
   check("a clipboard holding a rectangle is refused in Slides", [pasteClipboard(), first().length], ["slides", 1]);
+}
+
+// P4.11 group
+{
+  const near = (label: string, actual: number[], wanted: number[]) => {
+    if (actual.length !== wanted.length || actual.some((value, index) => !(Math.abs(value - wanted[index]) <= 1e-6))) {
+      console.error(`${label}: expected ${JSON.stringify(wanted)}, got ${JSON.stringify(actual)}`);
+      process.exit(1);
+    }
+  };
+  const place = (set: Shape[], id: string) => {
+    const entry = toWorld(set, id);
+    return [entry.cx, entry.cy, entry.w, entry.h, entry.rot];
+  };
+  const placesOf = (set: Shape[], list: string[]) => list.flatMap((id) => place(set, id));
+  const sameWorld = (label: string, before: Shape[], after: Shape[], list: string[]) => near(label, placesOf(after, list), placesOf(before, list));
+  const orderOf = (set: Shape[]) => set.map((item) => item.id);
+  const withoutGroup = (set: Shape[], id: string) => set.filter((item) => item.id !== id);
+
+  // Top level, with rotations.
+  const flat = [shape("a", { x: 10, y: 20 }), shape("b", { x: 200, y: 40, w: 80, h: 40, rotation: 17.3 }), shape("c", { x: 90, y: 300, rotation: 45 }), shape("z", { x: 500 })];
+  const grouped = groupShapes(flat, ["a", "b", "c"], "g1");
+  check("grouping three shapes adds one group", [grouped.length, grouped.filter((item) => item.kind === "group").length], [5, 1]);
+  const g1 = grouped.find((item) => item.id === "g1");
+  check("the group has no fill, stroke or text of its own", [g1?.kind, g1?.text, g1?.fill, g1?.stroke, g1?.parentId, g1?.rotation], ["group", "", "transparent", "transparent", undefined, undefined]);
+  check("the members are the group's children", grouped.filter((item) => item.parentId === "g1").map((item) => item.id), ["a", "b", "c"]);
+  sameWorld("group keeps every top-level shape in the world", flat, grouped, ["a", "b", "c", "z"]);
+  check("the group box already fits its members", fitGroupBounds(grouped, "g1") === grouped, true);
+  const g1Box = toWorld(grouped, "g1");
+  check("the group is unrotated", g1Box.rot, 0);
+  const hug = ["a", "b", "c"].map((id) => worldBounds(toWorld(grouped, id)));
+  near("the group box is the members' bounds", [g1Box.cx - g1Box.w / 2, g1Box.cy - g1Box.h / 2, g1Box.cx + g1Box.w / 2, g1Box.cy + g1Box.h / 2], [Math.min(...hug.map((r) => r.x)), Math.min(...hug.map((r) => r.y)), Math.max(...hug.map((r) => r.x + r.w)), Math.max(...hug.map((r) => r.y + r.h))]);
+  const freed = ungroupShapes(grouped, ["g1"]);
+  sameWorld("ungroup returns every top-level shape", flat, freed, ["a", "b", "c", "z"]);
+  check("ungroup removes the group and restores the order", orderOf(freed), ["a", "b", "c", "z"]);
+  check("freed shapes are top level again", freed.filter((item) => item.parentId).length, 0);
+  near("freed rotations are the originals", freed.map((item) => item.rotation ?? 0), flat.map((item) => item.rotation ?? 0));
+
+  // The slot is the topmost member's; the others keep their order inside the group.
+  const stack = [shape("s0"), shape("s1"), shape("s2"), shape("s3"), shape("s4")];
+  check("the group takes the topmost member's slot", orderOf(groupShapes(stack, ["s1", "s3", "s0"], "gs")), ["s2", "gs", "s0", "s1", "s3", "s4"]);
+  check("a member under the topmost one stays below the group", orderOf(groupShapes(stack, ["s0", "s2"], "gs")), ["s1", "gs", "s0", "s2", "s3", "s4"]);
+  check("selection order does not set the inside order", orderOf(groupShapes(stack, ["s2", "s0"], "gs")), ["s1", "gs", "s0", "s2", "s3", "s4"]);
+
+  // Fewer than two returns the input; a taken id too; a child of a selected parent counts once.
+  check("grouping one shape returns the input", groupShapes(flat, ["a"], "gx") === flat, true);
+  check("grouping nothing returns the input", groupShapes(flat, [], "gx") === flat, true);
+  check("grouping unknown ids returns the input", groupShapes(flat, ["nope", "a"], "gx") === flat, true);
+  check("grouping with a taken id returns the input", groupShapes(flat, ["a", "b"], "z") === flat, true);
+  const tree = [shape("f", { kind: "frame", x: 100, y: 100, w: 300, h: 200 }), shape("f1", { parentId: "f", x: 10, y: 10 }), shape("o", { x: 600 })];
+  check("a frame and its own child are one root", groupShapes(tree, ["f", "f1"], "gx") === tree, true);
+  const onlyOne = [shape("l1", { locked: true }), shape("l2")];
+  check("a locked shape and one free shape are not enough", groupShapes(onlyOne, ["l1", "l2"], "gx") === onlyOne, true);
+  const lockedMix = groupShapes([shape("l1", { locked: true }), shape("l2"), shape("l3", { x: 300 })], ["l1", "l2", "l3"], "gx");
+  check("a locked member is skipped and the rest are grouped", [lockedMix.find((item) => item.id === "l1")?.parentId, lockedMix.find((item) => item.id === "l2")?.parentId, lockedMix.find((item) => item.id === "l3")?.parentId], [undefined, "gx", "gx"]);
+
+  // Inside a rotated frame.
+  const frame = [shape("fr", { kind: "frame", x: 100, y: 80, w: 400, h: 300, rotation: 30 }), shape("k1", { parentId: "fr", x: 20, y: 30 }), shape("k2", { parentId: "fr", x: 200, y: 150, rotation: 12.5 }), shape("k3", { parentId: "fr", x: 40, y: 220 })];
+  const inFrame = groupShapes(frame, ["k1", "k2"], "gf");
+  check("the group goes into the frame", inFrame.find((item) => item.id === "gf")?.parentId, "fr");
+  sameWorld("grouping inside a 30 degree frame keeps the world transform", frame, inFrame, ["fr", "k1", "k2", "k3"]);
+  near("the group in the frame turns with the frame, no more", [toWorld(inFrame, "gf").rot], [30]);
+  check("the frame's box is untouched", [inFrame.find((item) => item.id === "fr")?.w, inFrame.find((item) => item.id === "fr")?.rotation], [400, 30]);
+  sameWorld("ungrouping inside the frame returns the world transform", frame, ungroupShapes(inFrame, ["gf"]), ["fr", "k1", "k2", "k3"]);
+  check("ungrouping inside the frame returns the order", orderOf(ungroupShapes(inFrame, ["gf"])), ["fr", "k1", "k2", "k3"]);
+  check("freed children are back in the frame", ungroupShapes(inFrame, ["gf"]).filter((item) => item.parentId === "fr").length, 3);
+
+  // Across two parents: the nearest common ancestor is the top level.
+  const two = [shape("p", { kind: "frame", x: 50, y: 50, w: 300, h: 200, rotation: 30 }), shape("p1", { parentId: "p", x: 30, y: 20, rotation: 7 }), shape("q", { kind: "frame", x: 600, y: 80, w: 300, h: 200, rotation: 90 }), shape("q1", { parentId: "q", x: 60, y: 40 })];
+  const across = groupShapes(two, ["p1", "q1"], "gt");
+  check("shapes under two frames group at the top level", [across.find((item) => item.id === "gt")?.parentId, across.filter((item) => item.parentId === "gt").map((item) => item.id)], [undefined, ["p1", "q1"]]);
+  sameWorld("grouping across two parents keeps the world transform", two, across, ["p", "p1", "q", "q1"]);
+  check("the group is above the later frame's branch", orderOf(across), ["p", "q", "gt", "p1", "q1"]);
+  const back = ungroupShapes(across, ["gt"]);
+  sameWorld("ungrouping returns the shapes to the top level, in the same place", two, back, ["p", "p1", "q", "q1"]);
+  check("they land at the group's slot, not their old parents", [back.find((item) => item.id === "p1")?.parentId, back.find((item) => item.id === "q1")?.parentId], [undefined, undefined]);
+
+  // Mixed depth: a top-level shape and a shape under a frame group at the top level.
+  const mixed = groupShapes(two, ["p1", "q"], "gm");
+  sameWorld("a frame and a child of another frame keep their world transforms", two, mixed, ["p", "p1", "q", "q1"]);
+  const child2 = groupShapes([...frame, shape("n", { x: 900 })], ["k1", "n"], "gc");
+  check("a child and a top-level shape group at the top level", child2.find((item) => item.id === "gc")?.parentId, undefined);
+  sameWorld("child plus top-level keeps the world transform", [...frame, shape("n", { x: 900 })], child2, ["k1", "n", "k2"]);
+
+  // Ungroup of a rotated group keeps the children's world transform.
+  const spun = grouped.map((item) => (item.id === "g1" ? { ...item, rotation: 40.5 } : item));
+  const spunFree = ungroupShapes(spun, ["g1"]);
+  near("ungroup of a rotated group keeps the world transform", placesOf(spunFree, ["a", "b", "c"]), placesOf(spun, ["a", "b", "c"]));
+  near("the freed rotations include the group's turn", [spunFree.find((item) => item.id === "a")?.rotation ?? 0, spunFree.find((item) => item.id === "b")?.rotation ?? 0], [40.5, 57.8]);
+  const spunNested = [shape("o2", { kind: "frame", x: 20, y: 20, w: 500, h: 400, rotation: 15 }), { ...shape("gq", { kind: "group", x: 100, y: 80, w: 220, h: 120, rotation: 30 }), parentId: "o2" }, shape("c1", { parentId: "gq", x: 10, y: 10, rotation: 5 }), shape("c2", { parentId: "gq", x: 120, y: 40 })];
+  near("a rotated group inside a rotated frame ungroups exactly", placesOf(ungroupShapes(spunNested, ["gq"]), ["c1", "c2"]), placesOf(spunNested, ["c1", "c2"]));
+
+  // Nested group inside a group: ungroup one level.
+  const inner = groupShapes(flat, ["a", "b"], "gi");
+  const outer = groupShapes(inner, ["gi", "c"], "go");
+  check("a group can be grouped again", [outer.find((item) => item.id === "gi")?.parentId, outer.find((item) => item.id === "c")?.parentId, outer.find((item) => item.id === "a")?.parentId], ["go", "go", "gi"]);
+  sameWorld("a group of a group keeps the world transform", flat, outer, ["a", "b", "c"]);
+  const level = ungroupShapes(outer, ["go"]);
+  check("ungrouping the outer group keeps the inner one", [level.some((item) => item.id === "go"), level.find((item) => item.id === "gi")?.kind, level.find((item) => item.id === "a")?.parentId, level.find((item) => item.id === "gi")?.parentId], [false, "group", "gi", undefined]);
+  sameWorld("one level of ungroup keeps the world transform", flat, level, ["a", "b", "c"]);
+  const inGroup = ungroupShapes(outer, ["gi"]);
+  check("ungrouping the inner group frees its children into the outer one", [inGroup.find((item) => item.id === "a")?.parentId, inGroup.some((item) => item.id === "gi")], ["go", false]);
+  sameWorld("inner ungroup keeps the world transform", flat, inGroup, ["a", "b", "c"]);
+
+  // Ungroup does nothing it should not.
+  check("ungroup of a plain shape returns the input", ungroupShapes(flat, ["a"]) === flat, true);
+  check("ungroup of nothing returns the input", ungroupShapes(flat, []) === flat, true);
+  check("a locked group is not ungrouped", ungroupShapes(grouped.map((item) => (item.id === "g1" ? { ...item, locked: true } : item)), ["g1"]).length, 5);
+  check("a group inside a locked frame is not ungrouped", ungroupShapes([shape("lf", { kind: "frame", locked: true }), { ...shape("lg", { kind: "group" }), parentId: "lf" }, shape("lc", { parentId: "lg" })], ["lg"]).length, 3);
+  const keepsLocked = ungroupShapes(grouped.map((item) => (item.id === "b" ? { ...item, locked: true } : item)), ["g1"]);
+  check("a group with a locked child ungroups and the child stays locked", [keepsLocked.length, keepsLocked.find((item) => item.id === "b")?.locked], [4, true]);
+  check("a hidden group's children stay hidden when freed", ungroupShapes(grouped.map((item) => (item.id === "g1" ? { ...item, hidden: true } : item)), ["g1"]).filter((item) => item.hidden === true).map((item) => item.id), ["a", "b", "c"]);
+  const hiddenIn = groupShapes([shape("h1"), shape("h2", { x: 300 })], ["h1", "h2"], "gh");
+  check("grouping does not hide anything", hiddenIn.some((item) => item.hidden === true), false);
+  check("the input is not changed", [flat.length, flat[1]?.parentId, flat[1]?.x], [4, undefined, 200]);
+  check("group and ungroup never leave the group id behind", withoutGroup(ungroupShapes(grouped, ["g1"]), "g1").length, 4);
+
+  // The store: one history step each, selection, Slides, keys.
+  const store = useSpace;
+  const base = [shape("a", { x: 10, y: 20 }), shape("b", { x: 200, y: 40 }), shape("c", { x: 90, y: 300 })];
+  store.getState().load(boardOf(base));
+  store.getState().select(["a", "b"]);
+  check("the group key does a group", store.getState().groupSelected(), "done");
+  const made = store.getState().selectedIds;
+  check("the new group is selected, and it is one history step", [made.length, store.getState().board?.shapes.find((item) => item.id === made[0])?.kind, store.getState().past.length], [1, "group", 1]);
+  check("the board holds the group and its children", [store.getState().board?.shapes.length, store.getState().board?.shapes.filter((item) => item.parentId === made[0]).length], [4, 2]);
+  check("grouping the group alone does nothing", [store.getState().groupSelected(), store.getState().past.length], ["nothing", 1]);
+  check("ungroup selects the freed children, one more step", [store.getState().ungroupSelected(), store.getState().selectedIds, store.getState().past.length], ["done", ["a", "b"], 2]);
+  check("the board is back to three top-level shapes", [store.getState().board?.shapes.map((item) => item.id), store.getState().board?.shapes.some((item) => item.parentId)], [["a", "b", "c"], false]);
+  check("ungroup of a plain shape does nothing", [store.getState().ungroupSelected(), store.getState().past.length], ["nothing", 2]);
+  store.getState().undo();
+  store.getState().undo();
+  check("undo restores the shapes after a group", [store.getState().board?.shapes.map((item) => item.id), store.getState().board?.shapes.map((item) => item.x)], [["a", "b", "c"], [10, 200, 90]]);
+  store.getState().select(["a"]);
+  check("one shape selected cannot group", [store.getState().groupSelected(), store.getState().past.length], ["nothing", 0]);
+  store.getState().select([]);
+  check("nothing selected cannot group", store.getState().groupSelected(), "nothing");
+  // A child edit refits the group in the same step.
+  store.getState().select(["a", "b"]);
+  store.getState().groupSelected();
+  const gid = store.getState().selectedIds[0] ?? "";
+  const gBefore = store.getState().board?.shapes.find((item) => item.id === gid);
+  store.getState().commit((draft) => ({ ...draft, shapes: draft.shapes.map((item) => (item.id === "b" ? { ...item, x: item.x + 100 } : item)) }));
+  const gAfter = store.getState().board?.shapes.find((item) => item.id === gid);
+  near("moving a child refits the group box", [gAfter?.w ?? 0, gAfter?.h ?? 0], [(gBefore?.w ?? 0) + 100, gBefore?.h ?? 0]);
+  const worldB = toWorld(store.getState().board?.shapes ?? [], "b");
+  near("the moved child is where the edit put it", [worldB.cx - worldB.w / 2], [300]);
+
+  // Slides refuses and changes nothing.
+  store.getState().load(boardOf([shape("s1", { kind: "frame", w: 640, h: 360 }), shape("s2", { kind: "frame", w: 640, h: 360 })], "slides"));
+  store.getState().select(["s1", "s2"]);
+  const slides = store.getState().board?.shapes;
+  check("group refuses in Slides", [store.getState().groupSelected(), store.getState().ungroupSelected(), store.getState().board?.shapes === slides, store.getState().past.length], ["slides", "slides", true, 0]);
+  const notes: string[] = [];
+  const press = (init: { key: string; code: string; shiftKey?: boolean }) => {
+    let prevented = false;
+    const event = { key: init.key, code: init.code, shiftKey: init.shiftKey ?? false, ctrlKey: false, metaKey: true, altKey: false, target: null, preventDefault: () => { prevented = true; } } as unknown as KeyboardEvent;
+    const id = shortcutFor(event);
+    if (id) runShortcut(id, event, { onSave: () => undefined, notify: (text) => notes.push(text) });
+    return [id, prevented];
+  };
+  check("the group key in Slides says why it refused", [press({ key: "g", code: "KeyG" }), notes], [["group", true], ["Switch to Freeform to select several, snap, align or group."]]);
+  check("the ungroup key is its own chord", press({ key: "G", code: "KeyG", shiftKey: true }), ["ungroup", true]);
+  store.getState().load(boardOf(base));
+  store.getState().select(["a", "c"]);
+  check("Cmd+G groups through the key table", [press({ key: "g", code: "KeyG" }), store.getState().board?.shapes.filter((item) => item.kind === "group").length], [["group", true], 1]);
+  check("Cmd+Shift+G ungroups through the key table", [press({ key: "G", code: "KeyG", shiftKey: true }), store.getState().board?.shapes.filter((item) => item.kind === "group").length], [["ungroup", true], 0]);
+  check("the key still matches on another layout", shortcutFor({ key: "ğ", code: "KeyG", shiftKey: false, ctrlKey: true, metaKey: false, altKey: false }), "group");
+  check("a bare G is not a chord", shortcutFor({ key: "g", code: "KeyG", shiftKey: false, ctrlKey: false, metaKey: false, altKey: false }), null);
+  check("the table lists both keys", [shortcuts.find((row) => row.id === "group")?.keys, shortcuts.find((row) => row.id === "ungroup")?.keys], ["Mod+G", "Mod+Shift+G"]);
 }

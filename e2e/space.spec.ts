@@ -1946,3 +1946,178 @@ test.describe("Clipboard", () => {
     await expect(shapesOf(canvas)).toHaveCount(4);
   });
 });
+
+test.describe("Groups", () => {
+  const cards: Partial<Shape>[] = [
+    { x: 80, y: 80, w: 120, h: 80, text: "Card A" },
+    { x: 300, y: 120, w: 120, h: 80, text: "Card B", rotation: 15 },
+    { x: 180, y: 300, w: 160, h: 60, text: "Card C" },
+  ];
+  const ids = ["seed-1", "seed-2", "seed-3"];
+  const shapesOf = (canvas: ReturnType<Page["getByRole"]>) => canvas.locator("[data-shape-id]");
+
+  async function open(page: Page, shapes: Partial<Shape>[] = cards, opts: { mode?: "freeform" | "slides" } = {}) {
+    await login(page, "faculty");
+    const boardId = await seedBoard(page, shapes, opts);
+    await page.goto(`/space/${boardId}`);
+    await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
+    const canvas = page.getByRole("region", { name: "Canvas" });
+    await expect(canvas.locator('[data-shape-id="seed-1"]')).toBeVisible();
+    return { boardId, canvas };
+  }
+
+  type Box = { x: number; y: number; width: number; height: number };
+  async function boxesOf(page: Page, list: string[]): Promise<Box[]> {
+    const out: Box[] = [];
+    for (const id of list) out.push(await shapeBoxById(page, id));
+    return out;
+  }
+  function expectSame(actual: Box[], wanted: Box[]) {
+    actual.forEach((box, index) => {
+      for (const key of ["x", "y", "width", "height"] as const) expect(Math.abs(box[key] - wanted[index][key])).toBeLessThanOrEqual(0.5);
+    });
+  }
+
+  test("Cmd+G groups and the layers show it nested", async ({ page }) => {
+    const { canvas } = await open(page);
+    await page.keyboard.press("ControlOrMeta+a");
+    await expect(canvas.locator('[data-selected="true"]')).toHaveCount(3);
+    await page.keyboard.press("ControlOrMeta+g");
+    // One selected object, the group, and it holds the three cards.
+    await expect(canvas.locator('[data-selected="true"]')).toHaveCount(1);
+    await expect(canvas.locator('[data-selected="true"] [data-shape-id]')).toHaveCount(3);
+    await page.getByRole("tab", { name: "Layers" }).click();
+    const group = page.getByRole("listitem").filter({ has: page.getByRole("button", { name: "Layer Group", exact: true }) });
+    // Rectangles are named by kind in Layers; the three sit under the Group row.
+    await expect(group.getByRole("button", { name: "Layer rect" })).toHaveCount(3);
+    await expect(page.getByRole("button", { name: "Layer rect" })).toHaveCount(3);
+    await expect(page.getByRole("button", { name: "Layer Group", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("complementary", { name: "Inspector" }).getByText("Group size follows its contents.")).toBeVisible();
+  });
+
+  test("Cmd+Shift+G ungroups and every shape stays put", async ({ page }) => {
+    const { canvas } = await open(page);
+    const before = await boxesOf(page, ids);
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.press("ControlOrMeta+g");
+    await expect(canvas.locator('[data-selected="true"] [data-shape-id]')).toHaveCount(3);
+    expectSame(await boxesOf(page, ids), before);
+    await page.keyboard.press("ControlOrMeta+Shift+g");
+    // The group is gone and the three cards are the selection.
+    await expect(shapesOf(canvas)).toHaveCount(3);
+    await expect(canvas.locator('[data-selected="true"]')).toHaveCount(3);
+    expectSame(await boxesOf(page, ids), before);
+    await page.getByRole("tab", { name: "Layers" }).click();
+    await expect(page.getByRole("button", { name: "Layer Group", exact: true })).toHaveCount(0);
+  });
+
+  test("grouping inside a rotated frame keeps positions", async ({ page }) => {
+    const { canvas } = await open(page, [
+      { kind: "frame", x: 300, y: 100, w: 400, h: 300, text: "", rotation: 30 },
+      { parentId: "seed-1", x: 30, y: 30, w: 100, h: 60, text: "Kid A" },
+      { parentId: "seed-1", x: 200, y: 150, w: 100, h: 60, text: "Kid B", rotation: 12.5 },
+      { parentId: "seed-1", x: 40, y: 220, w: 100, h: 60, text: "Kid C" },
+    ]);
+    const all = ["seed-1", "seed-2", "seed-3", "seed-4"];
+    const before = await boxesOf(page, all);
+    await page.getByRole("tab", { name: "Layers" }).click();
+    await page.getByRole("button", { name: "Layer rect" }).nth(0).click();
+    await page.getByRole("button", { name: "Layer rect" }).nth(1).click({ modifiers: ["Shift"] });
+    await expect(canvas.locator('[data-selected="true"]')).toHaveCount(2);
+    await page.keyboard.press("ControlOrMeta+g");
+    await expect(canvas.locator('[data-selected="true"] [data-shape-id]')).toHaveCount(2);
+    // The group sits inside the frame, and the frame still holds all three kids.
+    await expect(canvas.locator('[data-shape-id="seed-1"] [data-shape-id]')).toHaveCount(4);
+    const frameGroup = page.getByRole("listitem").filter({ has: page.getByRole("button", { name: "Layer Frame", exact: true }) }).first();
+    await expect(frameGroup.getByRole("button", { name: "Layer Group", exact: true })).toBeVisible();
+    expectSame(await boxesOf(page, all), before);
+    await page.keyboard.press("ControlOrMeta+Shift+g");
+    await expect(canvas.locator('[data-selected="true"]')).toHaveCount(2);
+    await expect(shapesOf(canvas)).toHaveCount(4);
+    expectSame(await boxesOf(page, all), before);
+  });
+
+  test("a Layers row selects a child inside a group", async ({ page }) => {
+    const { canvas } = await open(page);
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.press("ControlOrMeta+g");
+    await page.getByRole("tab", { name: "Layers" }).click();
+    await page.getByRole("button", { name: "Layer rect" }).nth(1).click();
+    await expect(canvas.locator('[data-selected="true"]')).toHaveCount(1);
+    await expect(canvas.locator('[data-shape-id="seed-2"]')).toHaveAttribute("data-selected", "true");
+    const inspector = page.getByRole("complementary", { name: "Inspector" });
+    await expect(inspector.getByText("Group size follows its contents.")).toHaveCount(0);
+    // Moving the child refits the group box, so the other cards stay where they are.
+    const before = await boxesOf(page, ["seed-1", "seed-3"]);
+    const moved = await shapeBoxById(page, "seed-2");
+    await page.keyboard.press("Shift+ArrowRight");
+    await expect.poll(async () => (await shapeBoxById(page, "seed-2")).x).toBeGreaterThan(moved.x + 5);
+    expectSame(await boxesOf(page, ["seed-1", "seed-3"]), before);
+    await expect(canvas.locator('[data-selected="true"]')).toHaveCount(1);
+  });
+
+  test("a group moves its children together", async ({ page }) => {
+    const { canvas } = await open(page);
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.press("ControlOrMeta+g");
+    // A click on any card selects the group, and a drag moves all three.
+    const before = await boxesOf(page, ids);
+    const grab = before[2];
+    await dragBy(page, { x: grab.x + grab.width / 2, y: grab.y + grab.height / 2 }, { x: grab.x + grab.width / 2 + 70, y: grab.y + grab.height / 2 + 40 });
+    await expect.poll(async () => (await shapeBoxById(page, "seed-1")).x).toBeGreaterThan(before[0].x + 60);
+    const after = await boxesOf(page, ids);
+    after.forEach((box, index) => {
+      expect(Math.abs(box.x - before[index].x - 70)).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(box.y - before[index].y - 40)).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(box.width - before[index].width)).toBeLessThanOrEqual(0.5);
+    });
+    await expect(canvas.locator('[data-selected="true"] [data-shape-id]')).toHaveCount(3);
+  });
+
+  test("Undo restores the shapes after a group", async ({ page }) => {
+    const { canvas } = await open(page);
+    const before = await boxesOf(page, ids);
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.press("ControlOrMeta+g");
+    await page.getByRole("tab", { name: "Layers" }).click();
+    await expect(page.getByRole("button", { name: "Layer Group", exact: true })).toBeVisible();
+    await history(page).getByRole("button", { name: "Undo" }).click();
+    await expect(page.getByRole("button", { name: "Layer Group", exact: true })).toHaveCount(0);
+    await expect(shapesOf(canvas)).toHaveCount(3);
+    expectSame(await boxesOf(page, ids), before);
+    await history(page).getByRole("button", { name: "Redo" }).click();
+    await expect(page.getByRole("button", { name: "Layer Group", exact: true })).toBeVisible();
+    expectSame(await boxesOf(page, ids), before);
+  });
+
+  test("in Slides view group refuses with the Freeform note", async ({ page }) => {
+    const { canvas } = await open(
+      page,
+      [
+        { kind: "frame", x: 0, y: 0, w: 640, h: 360, text: "" },
+        { kind: "frame", x: 700, y: 0, w: 640, h: 360, text: "" },
+      ],
+      { mode: "slides" },
+    );
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.press("ControlOrMeta+g");
+    await expect(page.getByText("Switch to Freeform to select several, snap, align or group.", { exact: true })).toBeVisible();
+    await expect(shapesOf(canvas)).toHaveCount(2);
+    await page.getByRole("tab", { name: "Layers" }).click();
+    await expect(page.getByRole("button", { name: "Layer Group", exact: true })).toHaveCount(0);
+  });
+
+  test("the group keys do nothing while typing or on a phone", async ({ page }) => {
+    const { canvas } = await open(page);
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.getByRole("textbox", { name: "Board title" }).focus();
+    await page.keyboard.press("ControlOrMeta+g");
+    await settle(page);
+    await expect(shapesOf(canvas)).toHaveCount(3);
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.locator("body").click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press("ControlOrMeta+g");
+    await settle(page);
+    await expect(shapesOf(canvas)).toHaveCount(3);
+  });
+});

@@ -32,6 +32,8 @@ export const shortcuts = [
   { id: "cut", label: "Cut", keys: "Mod+X", group: "Edit" },
   { id: "paste", label: "Paste", keys: "Mod+V", group: "Edit" },
   { id: "duplicate", label: "Duplicate", keys: "Mod+D", group: "Edit" },
+  { id: "group", label: "Group", keys: "Mod+G", group: "Edit" },
+  { id: "ungroup", label: "Ungroup", keys: "Mod+Shift+G", group: "Edit" },
   { id: "select-all", label: "Select all", keys: "Mod+A", group: "Edit" },
   { id: "delete", label: "Delete", keys: "Delete", group: "Edit" },
   { id: "deselect", label: "Deselect", keys: "Esc", group: "Edit" },
