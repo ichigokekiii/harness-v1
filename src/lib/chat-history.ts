@@ -1,7 +1,7 @@
 import type { Thread } from "./domain";
 import { stripMarkers } from "./markdown-citations";
 
-export type HistoryGroup = "Pinned" | "Today" | "Yesterday" | "Previous 7 days" | "Previous 30 days" | "Older";
+type HistoryGroup = "Pinned" | "Today" | "Yesterday" | "Previous 7 days" | "Previous 30 days" | "Older";
 
 const ORDER: HistoryGroup[] = ["Pinned", "Today", "Yesterday", "Previous 7 days", "Previous 30 days", "Older"];
 const MATCH_MAX = 120;

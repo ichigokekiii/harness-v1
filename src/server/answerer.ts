@@ -85,7 +85,6 @@ export function questionTopic(text: string) {
   return text.trim().slice(0, 64);
 }
 
-
 /**
  * The question each canned chat answers, in the order the chat home offers them. Kept here, not read back from the chat,
  * so an owner who edits the chat's first question cannot change what the home offers. `routeQuestion` sends each to its chat.
@@ -282,7 +281,7 @@ async function fetchLive(question: string, session: Session, signal: AbortSignal
 }
 
 /** B1 swaps this body for a streaming FastAPI call. Nothing outside this object changes. */
-export const liveAnswerer: Answerer = {
+const liveAnswerer: Answerer = {
   async *answer(question, ctx) {
     const data = await fetchLive(question, ctx.session, ctx.signal);
     if (ctx.signal.aborted) return;

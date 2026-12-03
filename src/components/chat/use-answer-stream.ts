@@ -14,7 +14,7 @@ type ThreadResponse = { thread: Thread; health: Health };
  * The answer being written on this screen. It lives here, not in the query cache, until the server has saved it:
  * a new thread is not saved before its answer ends, and a stopped answer is saved a moment after the hang-up.
  */
-export type LiveTurn = {
+type LiveTurn = {
   question: string;
   threadId: string | null;
   /** Known once the stream starts. A turn without one was never saved by the server. */

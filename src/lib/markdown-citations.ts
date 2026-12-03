@@ -9,7 +9,7 @@ export type MdNode = {
   children?: MdNode[];
   data?: { hName?: string; hProperties?: Record<string, string | number> };
 };
-export type Root = MdNode;
+type Root = MdNode;
 
 /** The end of a sentence inside a run of text: `.`, `!` or `?` (and closing marks) followed by a space and more text. */
 const SENTENCE_END = /[.!?]["')\]]*(?=\s+\S)/g;

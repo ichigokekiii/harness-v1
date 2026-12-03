@@ -9,8 +9,8 @@ import { addAudit, nid, updateDb } from "@/server/db";
  * turn exactly once when the stream ends, is stopped, fails, or the client hangs up.
  */
 
-export type TurnEnd = { status: Exclude<MessageStatus, "streaming">; message: ChatMessage };
-export type TurnMode = "new" | "regenerate" | "edit";
+type TurnEnd = { status: Exclude<MessageStatus, "streaming">; message: ChatMessage };
+type TurnMode = "new" | "regenerate" | "edit";
 
 type FinishInput = {
   session: Session;
@@ -236,7 +236,7 @@ export type Turn = {
   abort: () => void;
 };
 
-export type BeganTurn = { ok: true; turn: Turn } | { ok: false; status: 409 | 502; error: string };
+type BeganTurn = { ok: true; turn: Turn } | { ok: false; status: 409 | 502; error: string };
 
 const BUSY = "An answer is still being written.";
 const FAILED = "The answer could not be finished.";
