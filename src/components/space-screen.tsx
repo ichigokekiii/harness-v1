@@ -4,12 +4,13 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { call } from "@/api/client";
 import { Shell, StateMessage } from "@/components/shell";
-import { useSpace } from "@/components/space-store";
+import { shouldLoad, useSpace } from "@/components/space-store";
 import { SpaceCanvas } from "@/components/space/space-canvas";
 import { PrintDeck, SpaceHeader } from "@/components/space/space-header";
 import { SpaceInspector } from "@/components/space/space-inspector";
 import { SpaceSidePanel } from "@/components/space/space-side-panel";
 import { useAgentDraft } from "@/components/space/use-agent-draft";
+import { type BoardSync, useBoardSync } from "@/components/space/use-board-sync";
 import { useSpaceKeys } from "@/components/space/use-space-keys";
 import type { Board, LibraryDocument } from "@/lib/domain";
 import { cn } from "@/lib/cn";
@@ -20,27 +21,23 @@ export function SpaceBoard({ id }: { id: string }) {
   const query = useQuery({
     queryKey: ["board", id],
     queryFn: () => call<{ board: Board; documents: LibraryDocument[] }>(`/api/harness/boards/${id}`),
+    // The store holds the live copy. A refetch on focus or reconnect could only replace it with an older one.
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   });
   const load = useSpace((state) => state.load);
   const board = useSpace((state) => state.board);
+  const sync = useBoardSync(id);
   useEffect(() => {
-    if (query.data?.board) load(query.data.board);
+    const incoming = query.data?.board;
+    if (incoming && shouldLoad(useSpace.getState(), incoming)) load(incoming);
   }, [load, query.data?.board]);
-  useEffect(() => {
-    if (!board || board.id !== id) return;
-    const timer = window.setTimeout(() => {
-      void call(`/api/harness/boards/${board.id}`, {
-        method: "PUT",
-        body: { title: board.title, mode: board.mode, shapes: board.shapes, log: board.log },
-      });
-    }, 500);
-    return () => window.clearTimeout(timer);
-  }, [board, id]);
   return (
     <Shell>
       {query.isLoading || !board ? <p className="p-8 text-sm" role="status">Loading the board</p> : null}
       {query.isError ? <StateMessage title="Board missing" body="It may have been removed." /> : null}
-      {board && board.id === id ? <Workspace documents={query.data?.documents ?? []} /> : null}
+      {board && board.id === id ? <Workspace documents={query.data?.documents ?? []} sync={sync} /> : null}
     </Shell>
   );
 }
@@ -48,12 +45,12 @@ export function SpaceBoard({ id }: { id: string }) {
 type Pane = "agent" | "canvas" | "inspector";
 
 /** Three-column board: side panel (agent, library, layers), canvas, inspector. Below 1024px the columns become panes. */
-function Workspace({ documents }: { documents: LibraryDocument[] }) {
+function Workspace({ documents, sync }: { documents: LibraryDocument[]; sync: BoardSync }) {
   const [compact, setCompact] = useState(false);
   const [phone, setPhone] = useState(false);
   const [mobilePane, setMobilePane] = useState<Pane>("canvas");
   const agent = useAgentDraft();
-  useSpaceKeys({ phone });
+  useSpaceKeys({ phone, onSave: sync.save });
 
   useEffect(() => {
     const compactMedia = window.matchMedia("(max-width: 1023px)");
@@ -73,7 +70,7 @@ function Workspace({ documents }: { documents: LibraryDocument[] }) {
 
   return (
     <div className="flex h-[calc(100dvh-48px)] min-h-0 flex-col md:h-dvh md:min-h-[600px]">
-      <SpaceHeader />
+      <SpaceHeader sync={sync} />
       {compact ? (
         <div className="flex gap-0.5 border-b border-line p-1.5">
           {(["agent", "canvas", "inspector"] as const).map((pane) => (
@@ -99,7 +96,7 @@ function Workspace({ documents }: { documents: LibraryDocument[] }) {
           onDraft={() => agent.generate(false)}
         />
         <SpaceCanvas phone={phone} hidden={compact && mobilePane !== "canvas"} />
-        <SpaceInspector hidden={compact && mobilePane !== "inspector"} onRevise={() => agent.generate(true)} />
+        <SpaceInspector hidden={compact && mobilePane !== "inspector"} sync={sync} onRevise={() => agent.generate(true)} />
       </div>
       <PrintDeck />
     </div>

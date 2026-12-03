@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Response } from "@playwright/test";
 import type { Shape } from "../src/lib/domain";
 import { login, reset } from "./helpers";
 import { dragBy, seedBoard, shapeBox, shapeBoxById } from "./space-helpers";
@@ -110,6 +110,8 @@ test.describe("space selection", () => {
     await dragBy(page, { x: a.x + a.width / 2, y: a.y + a.height / 2 }, { x: a.x + a.width / 2 + 60, y: a.y + a.height / 2 });
     await expect(page.getByRole("complementary", { name: "Inspector" }).getByLabel("X position")).not.toHaveValue("80");
     await page.setViewportSize({ width: 375, height: 812 });
+    // The pane tabs appear in the same render that turns the phone gate on. Measure only after it.
+    await expect(page.getByRole("button", { name: "canvas", exact: true })).toBeVisible();
     await expect(canvas.locator('[data-shape-id="seed-1"]')).toBeVisible();
 
     const before = { a: await shapeBoxById(page, "seed-1"), b: await shapeBoxById(page, "seed-2") };
@@ -134,4 +136,347 @@ test.describe("space selection", () => {
   });
 });
 test.describe("space keys", () => {});
-test.describe("space save", () => {});
+
+type BoardRead = { board: { title: string; mode: string; shapes: Shape[]; log: unknown[]; saved?: { title: string; mode: string; shapes: Shape[]; log: unknown[] } } };
+type PutBody = { checkpoint?: boolean; title?: string; mode?: string; shapes: Shape[] };
+
+const isBoardPut = (response: Response) => response.request().method() === "PUT" && /\/api\/harness\/boards\/[^/]+$/.test(response.url());
+
+/** Every PUT the page itself sends to a board. The seeding helper uses the API context, so it is not counted. */
+function watchPuts(page: Page): PutBody[] {
+  const puts: PutBody[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "PUT" && /\/api\/harness\/boards\/[^/]+$/.test(request.url())) puts.push(request.postDataJSON() as PutBody);
+  });
+  return puts;
+}
+
+/** One macrotask on a channel the fake clock does not touch, so React has committed and run its effects. */
+async function settle(page: Page) {
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        const channel = new MessageChannel();
+        channel.port1.onmessage = () => resolve();
+        channel.port2.postMessage(0);
+      }),
+  );
+}
+
+async function readBoard(page: Page, id: string) {
+  const response = await page.request.get(`/api/harness/boards/${id}`);
+  expect(response.ok()).toBeTruthy();
+  return ((await response.json()) as BoardRead).board;
+}
+
+/** Fake clock installed before the first load, then stopped, so only `runFor` moves time (P3-R10). */
+async function openTimed(page: Page, shapes: Partial<Shape>[] = cards.slice(0, 3)) {
+  await page.clock.install();
+  await login(page, "faculty");
+  const boardId = await seedBoard(page, shapes);
+  const puts = watchPuts(page);
+  await page.goto(`/space/${boardId}`);
+  await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Inspector" }).getByLabel("X position")).toHaveValue("80");
+  await page.waitForLoadState("networkidle");
+  await page.clock.pauseAt(new Date(Date.now() + 5_000));
+  return { boardId, puts, inspector: page.getByRole("complementary", { name: "Inspector" }) };
+}
+
+async function setX(page: Page, value: number) {
+  await page.getByRole("complementary", { name: "Inspector" }).getByLabel("X position").fill(String(value));
+  await settle(page);
+}
+
+const status = (page: Page) => page.getByRole("status").filter({ hasText: /^(Saved|Saving)$/ });
+const badge = (page: Page) => page.getByText("Edits since last save", { exact: true });
+const headerSave = (page: Page) => page.getByRole("button", { name: "Save", exact: true });
+
+test.describe("Autosave, Save and Discard", () => {
+  test("opening a board sends no request", async ({ page }) => {
+    // The seed board is stored unsplit and the page works on the split form. That is not an edit.
+    await page.clock.install();
+    await login(page, "faculty");
+    const puts = watchPuts(page);
+    await page.goto("/space/board-ecosystems");
+    await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
+    await expect(page.getByRole("complementary", { name: "Inspector" }).getByLabel("X position")).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    await page.clock.pauseAt(new Date(Date.now() + 1_000));
+    await page.clock.runFor(5000);
+    expect(puts).toEqual([]);
+    await expect(badge(page)).toHaveCount(0);
+    await expect(headerSave(page)).toBeDisabled();
+  });
+
+  test("an edit autosaves once, 1000 ms after the last change", async ({ page }) => {
+    const { boardId, puts } = await openTimed(page);
+    await setX(page, 100);
+    await page.clock.runFor(200);
+    await setX(page, 120);
+    await page.clock.runFor(200);
+    await setX(page, 140);
+    await page.clock.runFor(999);
+    expect(puts).toHaveLength(0);
+    const sent = page.waitForResponse(isBoardPut);
+    await page.clock.runFor(1);
+    await sent;
+    expect(puts).toHaveLength(1);
+    expect(puts[0]?.checkpoint).toBeUndefined();
+    expect(puts[0]?.shapes[0]?.x).toBe(140);
+    await expect(status(page)).toHaveText("Saved");
+    await expect(badge(page)).toBeVisible();
+    await page.clock.runFor(5000);
+    expect(puts).toHaveLength(1);
+    const read = await readBoard(page, boardId);
+    expect(read.shapes[0]?.x).toBe(140);
+    expect(read.saved?.shapes[0]?.x).toBe(80);
+  });
+
+  test("Save records the saved version", async ({ page }) => {
+    const { boardId, puts, inspector } = await openTimed(page);
+    await setX(page, 140);
+    await expect(headerSave(page)).toBeEnabled();
+    await expect(inspector.getByRole("button", { name: "Save edits" })).toBeEnabled();
+    await expect(inspector.getByRole("button", { name: "Discard" })).toBeEnabled();
+    const sent = page.waitForResponse(isBoardPut);
+    await headerSave(page).click();
+    await sent;
+    expect(puts).toHaveLength(1);
+    expect(puts[0]?.checkpoint).toBe(true);
+    await expect(page.getByText("Board saved", { exact: true })).toBeVisible();
+    await expect(badge(page)).toHaveCount(0);
+    await expect(headerSave(page)).toBeDisabled();
+    await expect(inspector.getByRole("button", { name: "Save edits" })).toBeDisabled();
+    await expect(inspector.getByRole("button", { name: "Discard" })).toBeDisabled();
+    // The autosave timer of that edit has nothing left to send.
+    await page.clock.runFor(5000);
+    expect(puts).toHaveLength(1);
+    const read = await readBoard(page, boardId);
+    expect(read.saved).toEqual({ title: read.title, mode: read.mode, shapes: read.shapes, log: read.log });
+    expect(read.saved?.shapes[0]?.x).toBe(140);
+  });
+
+  test("Save edits in the inspector saves too, and a failed save says so", async ({ page }) => {
+    const { puts, inspector } = await openTimed(page);
+    await setX(page, 150);
+    await page.route(/\/api\/harness\/boards\/[^/]+$/, (route) => (route.request().method() === "PUT" ? route.fulfill({ status: 500, json: { error: "Nope." } }) : route.continue()));
+    const failed = page.waitForResponse(isBoardPut);
+    await inspector.getByRole("button", { name: "Save edits" }).click();
+    await failed;
+    await expect(page.getByText("Could not save the board. Try again.", { exact: true })).toBeVisible();
+    await expect(badge(page)).toBeVisible();
+    await expect(headerSave(page)).toBeEnabled();
+    await page.unroute(/\/api\/harness\/boards\/[^/]+$/);
+    const sent = page.waitForResponse(isBoardPut);
+    await inspector.getByRole("button", { name: "Save edits" }).click();
+    await sent;
+    expect(puts.map((put) => put.checkpoint)).toEqual([true, true]);
+    await expect(badge(page)).toHaveCount(0);
+  });
+
+  test("Discard returns to the saved version and Undo brings the edits back", async ({ page }) => {
+    const { boardId, inspector } = await openTimed(page);
+    const x = inspector.getByLabel("X position");
+    await setX(page, 200);
+    const sent = page.waitForResponse(isBoardPut);
+    await page.clock.runFor(1000);
+    await sent;
+    expect((await readBoard(page, boardId)).shapes[0]?.x).toBe(200);
+    await expect(badge(page)).toBeVisible();
+
+    await inspector.getByRole("button", { name: "Discard" }).click();
+    await expect(x).toHaveValue("80");
+    await expect(page.getByText("Edits discarded", { exact: true })).toBeVisible();
+    await expect(badge(page)).toHaveCount(0);
+    await expect(inspector.getByRole("button", { name: "Discard" })).toBeDisabled();
+
+    await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
+    await expect(x).toHaveValue("200");
+    await expect(badge(page)).toBeVisible();
+  });
+
+  test("a reload after Discard keeps the saved content", async ({ page }) => {
+    const { boardId, inspector } = await openTimed(page);
+    await setX(page, 200);
+    let sent = page.waitForResponse(isBoardPut);
+    await page.clock.runFor(1000);
+    await sent;
+    await inspector.getByRole("button", { name: "Discard" }).click();
+    await expect(inspector.getByLabel("X position")).toHaveValue("80");
+    sent = page.waitForResponse(isBoardPut);
+    await page.clock.runFor(1000);
+    await sent;
+    expect((await readBoard(page, boardId)).shapes[0]?.x).toBe(80);
+    await page.clock.resume();
+    await page.reload();
+    await expect(page.getByRole("complementary", { name: "Inspector" }).getByLabel("X position")).toHaveValue("80");
+    await expect(badge(page)).toHaveCount(0);
+  });
+
+  test("undo covers fill, opacity, font size, weight, align, text color, text, title and mode", async ({ page }) => {
+    await login(page, "faculty");
+    const boardId = await seedBoard(page, [
+      { kind: "text", x: 80, y: 80, w: 200, h: 60, text: "Hello", fill: "transparent" },
+      { kind: "rect", x: 360, y: 80, w: 160, h: 100, text: "" },
+    ]);
+    await page.goto(`/space/${boardId}`);
+    const inspector = page.getByRole("complementary", { name: "Inspector" });
+    await expect(inspector.getByLabel("X position")).toHaveValue("80");
+    const undo = async () => {
+      await page.getByRole("toolbar", { name: "Canvas tools" }).getByRole("button", { name: "Undo" }).click();
+      await settle(page);
+    };
+
+    await inspector.getByLabel("Size").fill("30");
+    await expect(inspector.getByLabel("Size")).toHaveValue("30");
+    await undo();
+    await expect(inspector.getByLabel("Size")).toHaveValue("16");
+
+    await inspector.getByLabel("Weight").selectOption("700");
+    await undo();
+    await expect(inspector.getByLabel("Weight")).toHaveValue("400");
+
+    await inspector.getByLabel("Align").selectOption("center");
+    await undo();
+    await expect(inspector.getByLabel("Align")).toHaveValue("left");
+
+    const color = inspector.locator('input[type="color"][aria-label="Color"]');
+    await color.fill("#ff0000");
+    await expect(color).toHaveValue("#ff0000");
+    await undo();
+    await expect(color).toHaveValue("#1a1a18");
+
+    const opacity = inspector.locator('input[type="range"]');
+    await opacity.fill("0.5");
+    await expect(opacity).toHaveValue("0.5");
+    await undo();
+    await expect(opacity).toHaveValue("1");
+
+    const text = inspector.getByRole("textbox", { name: "Text", exact: true });
+    await text.fill("Changed words");
+    await expect(page.getByRole("region", { name: "Canvas" }).locator('[data-shape-id="seed-1"]')).toContainText("Changed words");
+    await undo();
+    await expect(text).toHaveValue("Hello");
+
+    await page.getByRole("region", { name: "Canvas" }).locator('[data-shape-id="seed-2"]').click();
+    const fill = inspector.locator('input[type="color"][aria-label="Fill"]');
+    await fill.fill("#00aa00");
+    await expect(fill).toHaveValue("#00aa00");
+    await undo();
+    await expect(fill).toHaveValue("#ffffff");
+
+    const title = page.getByRole("textbox", { name: "Board title" });
+    await title.fill("Renamed");
+    await undo();
+    await expect(title).toHaveValue("Test board");
+
+    await page.getByRole("button", { name: "slides" }).click();
+    await expect(page.getByRole("button", { name: "slides" })).toHaveAttribute("aria-pressed", "true");
+    await undo();
+    await expect(page.getByRole("button", { name: "freeform" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("a window focus does not replace unsynced edits", async ({ page }) => {
+    const { boardId, inspector } = await openTimed(page);
+    await setX(page, 200);
+    const reads: string[] = [];
+    page.on("request", (request) => {
+      if (request.method() === "GET" && request.url().endsWith(`/api/harness/boards/${boardId}`)) reads.push(request.url());
+    });
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("focus"));
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("online"));
+    });
+    await page.clock.runFor(100);
+    await settle(page);
+    expect(reads).toEqual([]);
+    await expect(inspector.getByLabel("X position")).toHaveValue("200");
+    await expect(badge(page)).toBeVisible();
+  });
+
+  test("leaving the board flushes a pending autosave", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const { boardId, puts } = await openTimed(page);
+    const dialogs: string[] = [];
+    page.on("dialog", (dialog) => {
+      dialogs.push(dialog.type());
+      void dialog.dismiss();
+    });
+    await setX(page, 222);
+    expect(puts).toHaveLength(0);
+    await page.getByRole("navigation", { name: "Chat or Space" }).getByRole("link", { name: "Chat" }).click();
+    await expect(page).toHaveURL(/\/chat/);
+    await expect.poll(async () => (await readBoard(page, boardId)).shapes[0]?.x).toBe(222);
+    expect(dialogs).toEqual([]);
+  });
+
+  test("a reload with a pending autosave warns, and a synced board does not", async ({ page }) => {
+    const { puts, inspector } = await openTimed(page);
+    const dialogs: string[] = [];
+    page.on("dialog", (dialog) => {
+      dialogs.push(dialog.type());
+      void dialog.accept();
+    });
+    // A click first: Chromium only shows the prompt after a user gesture.
+    await inspector.getByRole("heading", { name: "Inspector" }).click();
+    await setX(page, 150);
+    expect(puts).toHaveLength(0);
+    await page.clock.resume();
+    await page.reload();
+    expect(dialogs).toEqual(["beforeunload"]);
+
+    await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
+    await expect(inspector.getByLabel("X position")).toHaveValue("80");
+    await page.waitForLoadState("networkidle");
+    await page.clock.pauseAt(new Date(Date.now() + 5_000));
+    await inspector.getByRole("heading", { name: "Inspector" }).click();
+    await setX(page, 160);
+    const sent = page.waitForResponse(isBoardPut);
+    await page.clock.runFor(1000);
+    await sent;
+    await expect(status(page)).toHaveText("Saved");
+    await page.clock.resume();
+    await page.reload();
+    await expect(inspector.getByLabel("X position")).toHaveValue("160");
+    expect(dialogs).toEqual(["beforeunload"]);
+  });
+
+  test("the server seeds saved on the first plain PUT and sets it on a checkpoint", async ({ page }) => {
+    await login(page, "faculty");
+    const first = await readBoard(page, "board-ecosystems");
+    expect(first.saved).toBeUndefined();
+    const put = (data: object) => page.request.put("/api/harness/boards/board-ecosystems", { data });
+
+    expect((await put({ title: "Plain edit" })).ok()).toBeTruthy();
+    const afterPlain = await readBoard(page, "board-ecosystems");
+    expect(afterPlain.title).toBe("Plain edit");
+    expect(afterPlain.saved).toEqual({ title: first.title, mode: first.mode, shapes: first.shapes, log: first.log });
+
+    expect((await put({ title: "Plain edit two" })).ok()).toBeTruthy();
+    expect((await readBoard(page, "board-ecosystems")).saved?.title).toBe(first.title);
+
+    expect((await put({ title: "Checkpoint", mode: "freeform", checkpoint: true })).ok()).toBeTruthy();
+    const afterCheckpoint = await readBoard(page, "board-ecosystems");
+    expect(afterCheckpoint.saved).toEqual({ title: "Checkpoint", mode: "freeform", shapes: first.shapes, log: first.log });
+
+    const made = await page.request.post("/api/harness/boards", { data: { title: "Fresh", prompt: "A short lesson." } });
+    const { boardId } = (await made.json()) as { boardId: string };
+    const fresh = await readBoard(page, boardId);
+    expect(fresh.saved).toEqual({ title: fresh.title, mode: fresh.mode, shapes: fresh.shapes, log: fresh.log });
+  });
+
+  test("a rename refreshes the sidebar boards list", async ({ page }) => {
+    const { puts } = await openTimed(page);
+    await page.getByRole("textbox", { name: "Board title" }).fill("Renamed board");
+    await settle(page);
+    const sent = page.waitForResponse(isBoardPut);
+    await page.clock.runFor(1000);
+    await sent;
+    expect(puts).toHaveLength(1);
+    await page.clock.resume();
+    await page.getByRole("button", { name: "Expand sidebar" }).click();
+    await expect(page.getByRole("link", { name: "Renamed board" })).toBeVisible();
+  });
+});

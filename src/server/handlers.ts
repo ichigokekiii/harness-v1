@@ -3,6 +3,7 @@ import { z } from "zod";
 import type {
   Account,
   Board,
+  BoardContent,
   DB,
   FeedbackReason,
   LibraryDocument,
@@ -109,7 +110,13 @@ const boardSchema = z.object({
   mode: z.enum(["freeform", "slides"]).optional(),
   shapes: z.array(z.custom<Shape>()).optional(),
   log: z.array(z.custom<{ id: string }>()).optional(),
+  /** Space "Save": the new content also becomes the board's saved version. */
+  checkpoint: z.boolean().optional(),
 });
+
+function contentOf(board: Board): BoardContent {
+  return structuredClone({ title: board.title, mode: board.mode, shapes: board.shapes, log: board.log });
+}
 
 function json(data: unknown, status = 200) {
   return NextResponse.json(data, { status });
@@ -1145,6 +1152,7 @@ export async function handle(method: string, parts: string[], request: Request) 
           ],
           shapes,
         };
+        board.saved = contentOf(board);
         next.boards.unshift(board);
       });
       return json({ boardId: id });
@@ -1159,10 +1167,13 @@ export async function handle(method: string, parts: string[], request: Request) 
           missing = true;
           return;
         }
+        // Discard needs a target, so the first plain write keeps what the board held before it.
+        if (!body.data.checkpoint && !board.saved) board.saved = contentOf(board);
         if (body.data.title) board.title = body.data.title;
         if (body.data.mode) board.mode = body.data.mode;
         if (body.data.shapes) board.shapes = body.data.shapes as Shape[];
         if (body.data.log) board.log = body.data.log as Board["log"];
+        if (body.data.checkpoint) board.saved = contentOf(board);
         board.updatedAt = new Date().toISOString();
       });
       if (missing) return fail("Board not found.", 404);

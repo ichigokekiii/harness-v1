@@ -1,9 +1,12 @@
 "use client";
 
 import { create } from "zustand";
-import type { AgentEntry, Board, Shape, Tool } from "@/lib/domain";
+import type { Board, BoardContent, Shape, Tool } from "@/lib/domain";
 
-type Snap = { shapes: Shape[]; log: AgentEntry[] };
+/** What history, save and discard work on: the board without its identity. */
+export type Draft = BoardContent;
+
+const HISTORY_LIMIT = 50;
 
 export function normalizeDeg(value: number) {
   if (!Number.isFinite(value)) return 0;
@@ -45,10 +48,63 @@ function existing(shapes: Shape[], ids: string[]) {
   return ids.filter((id, index) => known.has(id) && ids.indexOf(id) === index);
 }
 
+/** A new object that holds only the editable parts of a board. Shapes and log are shared, so every edit must build new ones. */
+export function contentOf(source: BoardContent): Draft {
+  return { title: source.title, mode: source.mode, shapes: source.shapes, log: source.log };
+}
+
+/** The history snapshot of a board: the same as its content, taken before a gesture changes it live. */
+export function snapshot(board: Board): Draft {
+  return contentOf(board);
+}
+
+/** Clones the content and puts it in the shape the editor works on: frames split into parts, rotations clean. */
+function normalizeContent(source: BoardContent): Draft {
+  const copy = structuredClone(contentOf(source));
+  return { ...copy, shapes: nestParts(copy.shapes).map(migrateRotation) };
+}
+
+function sortKeys(_key: string, value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  return Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+}
+
+const keys = new WeakMap<object, string>();
+
+/** A stable serialization of the content, remembered per object, so comparing on every store update stays cheap. */
+function keyOf(source: BoardContent): string {
+  const known = keys.get(source);
+  if (known !== undefined) return known;
+  const text = JSON.stringify([source.title, source.mode, source.shapes, source.log], sortKeys);
+  keys.set(source, text);
+  return text;
+}
+
+function sameParts(a: Draft, b: Draft) {
+  return a.title === b.title && a.mode === b.mode && a.shapes === b.shapes && a.log === b.log;
+}
+
+function pushPast(past: Draft[], step: Draft) {
+  return [...past, step].slice(-HISTORY_LIMIT);
+}
+
+export type CommitOptions = {
+  /** Repeated commits with the same key make one history step, until `closeEdit()` or any other action. */
+  key?: string;
+  /** For a gesture that already changed the board live with `patch`: the content before it, to record as the step. */
+  before?: Draft;
+};
+
 type SpaceState = {
   board: Board | null;
-  past: Snap[];
-  future: Snap[];
+  past: Draft[];
+  future: Draft[];
+  /** The last explicit save, normalized like `load()` does. Null only before a board is loaded. */
+  saved: Draft | null;
+  /** The content last persisted, by autosave or Save. */
+  synced: Draft | null;
+  /** The key of the edit that may still coalesce. */
+  openKey: string | null;
   /** [] is nothing; order is selection order, and the first id is the primary. */
   selectedIds: string[];
   tool: Tool;
@@ -57,32 +113,69 @@ type SpaceState = {
   select: (ids: string[]) => void;
   toggleSelect: (id: string) => void;
   selectAll: () => void;
+  /** Live preview while a pointer drags. The gesture records its step on pointer-up with `commit(..., { before })`. */
   patch: (id: string, partial: Partial<Shape>) => void;
-  remember: (before: Snap) => void;
+  /** The only way to change the board with an undo step. */
+  commit: (mutator: (draft: Draft) => Draft, opts?: CommitOptions) => void;
+  closeEdit: () => void;
+  markSynced: (content: Draft) => void;
+  markSaved: (content: Draft) => void;
+  discard: () => void;
   addShape: (shape: Shape) => void;
   removeSelected: () => void;
   reorder: (id: string, direction: -1 | 1) => void;
-  updateBoard: (partial: Partial<Pick<Board, "title" | "mode" | "log">>) => void;
+  updateBoard: (partial: Partial<Pick<Board, "title" | "mode" | "log">>, opts?: CommitOptions) => void;
   undo: () => void;
   redo: () => void;
 };
 
-export const useSpace = create<SpaceState>((set) => ({
+/** The content differs from what was last persisted. Selection, tool and camera never count. */
+export const selectUnsynced = (state: SpaceState) => Boolean(state.board && state.synced && keyOf(state.board) !== keyOf(state.synced));
+
+/** The content differs from the last explicit save. */
+export const selectUnsaved = (state: SpaceState) => Boolean(state.board && state.saved && keyOf(state.board) !== keyOf(state.saved));
+
+/**
+ * False while this board holds edits the server has not seen, and when the incoming copy is what the store already holds
+ * (a remount, or the cache the autosave just wrote). A refetch must never replace a draft or wipe its history.
+ */
+export function shouldLoad(state: SpaceState, incoming: Board) {
+  if (!state.board || state.board.id !== incoming.id || !state.synced) return true;
+  if (selectUnsynced(state)) return false;
+  return keyOf(normalizeContent(incoming)) !== keyOf(state.synced);
+}
+
+export const useSpace = create<SpaceState>((set, get) => ({
   board: null,
   past: [],
   future: [],
+  saved: null,
+  synced: null,
+  openKey: null,
   selectedIds: [],
   tool: "select",
-  load: (board) => {
-    const shapes = nestParts(structuredClone(board.shapes)).map(migrateRotation);
-    set({ board: { ...structuredClone(board), shapes }, past: [], future: [], selectedIds: shapes[0] ? [shapes[0].id] : [] });
+  load: (incoming) => {
+    const content = normalizeContent(incoming);
+    const saved = incoming.saved ? normalizeContent(incoming.saved) : content;
+    // The board keeps its identity only. `saved` lives beside it, so a copy on the board could go stale.
+    const identity: Board = { ...incoming, shapes: [], log: [] };
+    delete identity.saved;
+    set({
+      board: { ...identity, ...content },
+      past: [],
+      future: [],
+      saved,
+      synced: content,
+      openKey: null,
+      selectedIds: content.shapes[0] ? [content.shapes[0].id] : [],
+    });
   },
   setTool: (tool) => set({ tool }),
-  select: (ids) => set((state) => ({ selectedIds: existing(state.board?.shapes ?? [], ids) })),
+  select: (ids) => set((state) => ({ selectedIds: existing(state.board?.shapes ?? [], ids), openKey: null })),
   toggleSelect: (id) =>
     set((state) => {
       if (!state.board?.shapes.some((shape) => shape.id === id)) return state;
-      return { selectedIds: state.selectedIds.includes(id) ? state.selectedIds.filter((item) => item !== id) : [...state.selectedIds, id] };
+      return { openKey: null, selectedIds: state.selectedIds.includes(id) ? state.selectedIds.filter((item) => item !== id) : [...state.selectedIds, id] };
     }),
   // The children of the selection's common parent (the top level when nothing is selected or the parents differ).
   selectAll: () =>
@@ -91,7 +184,7 @@ export const useSpace = create<SpaceState>((set) => ({
       const { shapes } = state.board;
       const parents = new Set(state.selectedIds.map((id) => shapes.find((shape) => shape.id === id)?.parentId));
       const scope = parents.size === 1 ? [...parents][0] : undefined;
-      return { selectedIds: shapes.filter((shape) => shape.parentId === scope).map((shape) => shape.id) };
+      return { openKey: null, selectedIds: shapes.filter((shape) => shape.parentId === scope).map((shape) => shape.id) };
     }),
   patch: (id, partial) =>
     set((state) => ({
@@ -99,75 +192,87 @@ export const useSpace = create<SpaceState>((set) => ({
         ? { ...state.board, shapes: state.board.shapes.map((shape) => (shape.id === id ? { ...shape, ...partial } : shape)) }
         : null,
     })),
-  remember: (before) => set((state) => ({ past: [...state.past, before].slice(-50), future: [] })),
-  addShape: (shape) =>
+  commit: (mutator, opts) =>
     set((state) => {
       if (!state.board) return state;
-      const before = { shapes: structuredClone(state.board.shapes), log: structuredClone(state.board.log) };
-      const pieces = splitFrame(shape);
+      const current = contentOf(state.board);
+      const next = mutator(current);
+      const base = opts?.before ?? current;
+      if (sameParts(next, base)) return state;
+      const coalesce = opts?.key !== undefined && opts.before === undefined && opts.key === state.openKey;
       return {
-        past: [...state.past, before].slice(-50),
+        board: { ...state.board, ...contentOf(next) },
+        past: coalesce ? state.past : pushPast(state.past, base),
         future: [],
-        selectedIds: [shape.id],
-        board: { ...state.board, shapes: [...state.board.shapes, ...pieces] },
+        openKey: opts?.key ?? null,
+        selectedIds: existing(next.shapes, state.selectedIds),
       };
     }),
-  removeSelected: () =>
-    set((state) => {
-      if (!state.board || !state.selectedIds.length) return state;
-      const before = { shapes: structuredClone(state.board.shapes), log: structuredClone(state.board.log) };
-      return {
-        past: [...state.past, before].slice(-50),
-        future: [],
-        selectedIds: [],
-        board: { ...state.board, shapes: dropIds(state.board.shapes, selectionRoots(state.board.shapes, state.selectedIds)) },
-      };
-    }),
+  closeEdit: () => set((state) => (state.openKey === null ? state : { openKey: null })),
+  markSynced: (content) => set({ synced: content }),
+  markSaved: (content) => set({ saved: content, synced: content }),
+  discard: () => {
+    const { saved, commit } = get();
+    if (saved) commit(() => saved);
+  },
+  addShape: (shape) => {
+    if (!get().board) return;
+    get().commit((draft) => ({ ...draft, shapes: [...draft.shapes, ...splitFrame(shape)] }));
+    get().select([shape.id]);
+  },
+  removeSelected: () => {
+    const { board, selectedIds, commit } = get();
+    if (!board || !selectedIds.length) return;
+    commit((draft) => ({ ...draft, shapes: dropIds(draft.shapes, selectionRoots(draft.shapes, selectedIds)) }));
+  },
   reorder: (id, direction) =>
-    set((state) => {
-      if (!state.board) return state;
-      const index = state.board.shapes.findIndex((shape) => shape.id === id);
+    get().commit((draft) => {
+      const index = draft.shapes.findIndex((shape) => shape.id === id);
       const next = index + direction;
-      if (index < 0 || next < 0 || next >= state.board.shapes.length) return state;
-      const shapes = [...state.board.shapes];
+      if (index < 0 || next < 0 || next >= draft.shapes.length) return draft;
+      const shapes = [...draft.shapes];
       const [item] = shapes.splice(index, 1);
-      if (!item) return state;
+      if (!item) return draft;
       shapes.splice(next, 0, item);
-      const before = { shapes: structuredClone(state.board.shapes), log: structuredClone(state.board.log) };
-      return { past: [...state.past, before].slice(-50), future: [], board: { ...state.board, shapes } };
+      return { ...draft, shapes };
     }),
-  updateBoard: (partial) => set((state) => ({ board: state.board ? { ...state.board, ...partial } : null })),
+  updateBoard: (partial, opts) => get().commit((draft) => ({ ...draft, ...partial }), opts),
   undo: () =>
     set((state) => {
       const previous = state.past.at(-1);
       if (!previous || !state.board) return state;
-      const current = { shapes: structuredClone(state.board.shapes), log: structuredClone(state.board.log) };
       return {
         past: state.past.slice(0, -1),
-        future: [current, ...state.future],
+        future: [contentOf(state.board), ...state.future],
+        openKey: null,
         selectedIds: existing(previous.shapes, state.selectedIds),
-        board: { ...state.board, shapes: previous.shapes, log: previous.log },
+        board: { ...state.board, ...contentOf(previous) },
       };
     }),
   redo: () =>
     set((state) => {
       const next = state.future[0];
       if (!next || !state.board) return state;
-      const current = { shapes: structuredClone(state.board.shapes), log: structuredClone(state.board.log) };
       return {
-        past: [...state.past, current],
+        past: pushPast(state.past, contentOf(state.board)),
         future: state.future.slice(1),
+        openKey: null,
         selectedIds: existing(next.shapes, state.selectedIds),
-        board: { ...state.board, shapes: next.shapes, log: next.log },
+        board: { ...state.board, ...contentOf(next) },
       };
     }),
 }));
 
-export function snapshot(board: Board): Snap {
-  return { shapes: structuredClone(board.shapes), log: structuredClone(board.log) };
+/** One shape changed, or the same draft back when nothing in `partial` differs, so a no-op never records a step. */
+export function withShape(draft: Draft, id: string, partial: Partial<Shape>): Draft {
+  const target = draft.shapes.find((shape) => shape.id === id);
+  if (!target) return draft;
+  const same = (Object.keys(partial) as (keyof Shape)[]).every((key) => target[key] === partial[key]);
+  if (same) return draft;
+  return { ...draft, shapes: draft.shapes.map((shape) => (shape.id === id ? { ...shape, ...partial } : shape)) };
 }
 
-function splitFrame(shape: Shape): Shape[] {
+export function splitFrame(shape: Shape): Shape[] {
   if (shape.kind !== "frame" || shape.parentId || (!shape.text && !shape.image)) return [shape];
   const parent: Shape = { ...shape, text: "", image: undefined };
   const parts: Shape[] = [parent];

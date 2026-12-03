@@ -1,18 +1,20 @@
 "use client";
 
 import { Export, FilePdf, FloppyDisk } from "@phosphor-icons/react";
-import { useState } from "react";
-import { useSpace } from "@/components/space-store";
+import { selectUnsaved, useSpace } from "@/components/space-store";
+import type { BoardSync } from "@/components/space/use-board-sync";
 import { frameCopy } from "@/components/space/space-utils";
+import { Badge } from "@/components/ui";
 import { cn } from "@/lib/cn";
 
 /** Exports carry a sample label: Space does not read the teacher's file yet (FR-19, gap F8). */
 const SAMPLE_NOTE = "Sample deck from Space. No source file was read. Check every slide before class.";
 
-export function SpaceHeader() {
+export function SpaceHeader({ sync }: { sync: BoardSync }) {
   const board = useSpace((state) => state.board)!;
   const updateBoard = useSpace((state) => state.updateBoard);
-  const [saved, setSaved] = useState(false);
+  const closeEdit = useSpace((state) => state.closeEdit);
+  const unsaved = useSpace(selectUnsaved);
 
   async function exportPptx() {
     const { default: PptxGenJS } = await import("pptxgenjs");
@@ -34,7 +36,8 @@ export function SpaceHeader() {
           className="h-8 min-w-0 flex-1 rounded-md bg-transparent px-2 text-14 font-medium hover:bg-soft/70 focus:bg-soft/70 focus-visible:outline-none"
           aria-label="Board title"
           value={board.title}
-          onChange={(event) => updateBoard({ title: event.target.value })}
+          onChange={(event) => updateBoard({ title: event.target.value }, { key: "title" })}
+          onBlur={closeEdit}
         />
         <span className="hidden rounded-full bg-soft px-2 py-0.5 text-11 text-secondary sm:inline" title={SAMPLE_NOTE}>
           Sample frames
@@ -52,8 +55,22 @@ export function SpaceHeader() {
             </button>
           ))}
         </div>
-        <button className="inline-flex h-11 items-center gap-1.5 rounded-lg px-2.5 text-13 text-secondary hover:bg-soft hover:text-ink sm:h-8" type="button" onClick={() => setSaved(true)}>
-          <FloppyDisk size={16} /> <span className="hidden sm:inline">{saved ? "Saved" : "Save"}</span>
+        {/* "Saved" is spoken. "Saving" shows only while a request runs, and not on a phone, where it would move the canvas. */}
+        <p className={cn("sr-only", sync.saving && "sm:not-sr-only sm:text-12 sm:text-muted")} role="status">
+          {sync.saving ? "Saving" : "Saved"}
+        </p>
+        {unsaved ? (
+          <span className="hidden sm:inline-flex">
+            <Badge>Edits since last save</Badge>
+          </span>
+        ) : null}
+        <button
+          className="inline-flex h-11 items-center gap-1.5 rounded-lg px-2.5 text-13 text-secondary hover:bg-soft hover:text-ink disabled:pointer-events-none disabled:opacity-50 sm:h-8"
+          type="button"
+          disabled={!unsaved || sync.saving}
+          onClick={sync.save}
+        >
+          <FloppyDisk size={16} /> <span className="hidden sm:inline">Save</span>
         </button>
         <button className="inline-flex h-11 items-center gap-1.5 rounded-lg px-2.5 text-13 text-secondary hover:bg-soft hover:text-ink sm:h-8" type="button" aria-label="Print sample deck as PDF" title={SAMPLE_NOTE} onClick={() => window.print()}>
           <FilePdf size={16} /> <span className="hidden sm:inline">PDF</span>
@@ -62,7 +79,6 @@ export function SpaceHeader() {
           <Export size={16} /> <span className="hidden sm:inline">PPTX</span>
         </button>
       </header>
-      {saved ? <p className="sr-only" role="status">Saved</p> : null}
     </>
   );
 }

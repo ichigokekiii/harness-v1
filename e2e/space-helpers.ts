@@ -21,14 +21,14 @@ const blank = {
 
 /**
  * Creates a board holding exactly `shapes` (rects and text only, so `nestParts` leaves them alone) and returns its id.
- * `POST boards` makes one frame, so the exact list is PUT right after. Call after `login`, before `page.goto`.
+ * `POST boards` makes one frame, so the exact list is PUT right after, as a checkpoint so the saved version is the exact list too. Call after `login`, before `page.goto`.
  */
 export async function seedBoard(page: Page, shapes: Partial<Shape>[], opts: { mode?: "freeform" | "slides"; title?: string } = {}): Promise<string> {
   const created = await page.request.post("/api/harness/boards", { data: { title: opts.title ?? "Test board", prompt: "Test board" } });
   expect(created.ok()).toBeTruthy();
   const { boardId } = (await created.json()) as { boardId: string };
   const full: Shape[] = shapes.map((shape, index) => ({ ...blank, id: `seed-${index + 1}`, ...shape }));
-  const saved = await page.request.put(`/api/harness/boards/${boardId}`, { data: { mode: opts.mode ?? "freeform", shapes: full } });
+  const saved = await page.request.put(`/api/harness/boards/${boardId}`, { data: { mode: opts.mode ?? "freeform", shapes: full, checkpoint: true } });
   expect(saved.ok()).toBeTruthy();
   return boardId;
 }

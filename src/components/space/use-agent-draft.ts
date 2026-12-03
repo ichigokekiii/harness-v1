@@ -1,8 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { selectPrimary, snapshot, useSpace } from "@/components/space-store";
-import type { AgentEntry } from "@/lib/domain";
+import { selectPrimary, splitFrame, useSpace, withShape } from "@/components/space-store";
+import type { AgentEntry, Shape } from "@/lib/domain";
 import { draftedLabel, frameCount } from "@/lib/space-log";
 
 /**
@@ -13,25 +13,25 @@ export function useAgentDraft() {
   const [prompt, setPrompt] = useState("");
 
   function generate(revise = false) {
-    const { board, patch, addShape, updateBoard, remember } = useSpace.getState();
+    const { board, commit, select } = useSpace.getState();
     if (!board) return;
     // Several frames selected: only the primary is revised (until the Agent revises every selection).
     const primary = selectPrimary(useSpace.getState());
     const selected = board.shapes.find((shape) => shape.id === primary) ?? null;
-    const before = snapshot(board);
     const id = () => `log-${crypto.randomUUID().slice(0, 8)}`;
-    const entries: AgentEntry[] = [...board.log, { id: id(), kind: "user", text: prompt || "Revise this section", at: new Date().toISOString() }];
-    const finish = (steps: string[]) => {
-      for (const label of steps) entries.push({ id: id(), kind: "step", label, state: "done" });
-      entries.push({ id: id(), kind: "note", text: "Sample draft. No file was read. Teacher review required." });
-      updateBoard({ log: entries });
-    };
+    const logWith = (steps: string[]): AgentEntry[] => [
+      ...board.log,
+      { id: id(), kind: "user", text: prompt || "Revise this section", at: new Date().toISOString() },
+      ...steps.map((label): AgentEntry => ({ id: id(), kind: "step", label, state: "done" })),
+      { id: id(), kind: "note", text: "Sample draft. No file was read. Teacher review required." },
+    ];
+    // Each path is one commit, so one Undo takes back the whole draft: the shapes and the log together.
     if (revise && selected) {
       const target = selected.kind === "frame" ? board.shapes.find((item) => item.parentId === selected.id && item.kind === "text") ?? selected : selected;
-      patch(target.id, { text: `${target.text} (Sample revision, check before use.)` });
-      finish(["Draft section", "Check gaps"]);
+      const log = logWith(["Draft section", "Check gaps"]);
+      commit((draft) => ({ ...withShape(draft, target.id, { text: `${target.text} (Sample revision, check before use.)` }), log }));
     } else {
-      addShape({
+      const frame: Shape = {
         id: `shape-${crypto.randomUUID().slice(0, 8)}`,
         kind: "frame",
         x: 120 + board.shapes.length * 24,
@@ -48,12 +48,13 @@ export function useAgentDraft() {
         radius: 12,
         stroke: "#e6e4de",
         slide: true,
-      });
+      };
+      const shapes = [...board.shapes, ...splitFrame(frame)];
       // The log names the frames this draft put on the board, counted from the board itself.
-      const added = frameCount(useSpace.getState().board?.shapes ?? []) - frameCount(board.shapes);
-      finish([draftedLabel(added), "Check gaps"]);
+      const log = logWith([draftedLabel(frameCount(shapes) - frameCount(board.shapes)), "Check gaps"]);
+      commit((draft) => ({ ...draft, shapes: [...draft.shapes, ...splitFrame(frame)], log }));
+      select([frame.id]);
     }
-    remember(before);
     setPrompt("");
   }
 

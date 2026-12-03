@@ -1,8 +1,9 @@
-export async function call<T>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
+export async function call<T>(path: string, init?: { method?: string; body?: unknown; keepalive?: boolean }): Promise<T> {
   const response = await fetch(path, {
     method: init?.method ?? "GET",
     headers: init?.body === undefined ? undefined : { "content-type": "application/json" },
     body: init?.body === undefined ? undefined : JSON.stringify(init.body),
+    keepalive: init?.keepalive,
   });
   if (response.status === 401 && !path.startsWith("/api/auth/login")) {
     window.location.href = "/login";

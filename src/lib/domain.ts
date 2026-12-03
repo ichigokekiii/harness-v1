@@ -294,7 +294,12 @@ export type Board = {
   shapes: Shape[];
   log: AgentEntry[];
   updatedAt: string;
+  /** The last explicit save. Absent on a board nobody has saved or edited yet. */
+  saved?: BoardContent;
 };
+
+/** What the editor edits, saves and undoes. Everything else on a `Board` is identity. */
+export type BoardContent = Pick<Board, "title" | "mode" | "shapes" | "log">;
 
 export type FormField = {
   id: string;

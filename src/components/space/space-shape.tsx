@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { normalizeDeg, rotationOf, snapshot, useSpace } from "@/components/space-store";
+import { normalizeDeg, rotationOf, snapshot, useSpace, withShape } from "@/components/space-store";
 import { MIN_H, MIN_W, rotateVec } from "@/components/space/space-utils";
 import { cn } from "@/lib/cn";
 import type { Shape } from "@/lib/domain";
@@ -21,7 +21,8 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0 }: { shape
   const select = useSpace((state) => state.select);
   const toggleSelect = useSpace((state) => state.toggleSelect);
   const patch = useSpace((state) => state.patch);
-  const remember = useSpace((state) => state.remember);
+  const commit = useSpace((state) => state.commit);
+  const closeEdit = useSpace((state) => state.closeEdit);
   const board = useSpace((state) => state.board);
   const selected = useSpace((state) => state.selectedIds.includes(shape.id));
   // Handles show for a lone selection only: moving or resizing several at once is not built yet.
@@ -32,7 +33,6 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0 }: { shape
   const [editingState, setEditing] = useState(false);
   // Deselecting ends a text edit. Derived at render so no effect has to sync it.
   const editing = editingState && selected;
-  const beforeEdit = useRef<ReturnType<typeof snapshot> | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
   const scale = zoom || 1;
@@ -45,16 +45,13 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0 }: { shape
 
   function startTextEdit() {
     if (shape.kind === "draw") return;
-    if (board) beforeEdit.current = snapshot(board);
     setEditing(true);
   }
 
-  function finishTextEdit(next: string) {
+  /** A run of typing is one undo step. It closes when the field loses focus. */
+  function finishTextEdit() {
     setEditing(false);
-    const before = beforeEdit.current;
-    beforeEdit.current = null;
-    const prior = before?.shapes.find((item) => item.id === shape.id);
-    if (before && prior && prior.text !== next) remember(before);
+    closeEdit();
   }
 
   function startResize(corner: Corner, event: React.PointerEvent) {
@@ -76,7 +73,7 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0 }: { shape
       patch(shape.id, { x: anchorX - offset.x - w / 2, y: anchorY - offset.y - h / 2, w, h });
     }
     function up() {
-      remember(before);
+      commit((draft) => draft, { before });
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
     }
@@ -102,7 +99,7 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0 }: { shape
       patch(shape.id, { rotation: normalizeDeg(next) });
     }
     function up() {
-      if (moved) remember(before);
+      if (moved) commit((draft) => draft, { before });
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
     }
@@ -169,7 +166,7 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0 }: { shape
           patch(shape.id, { x: start.sx + delta.x, y: start.sy + delta.y });
         }
         function up() {
-          if (moved) remember(before);
+          if (moved) commit((draft) => draft, { before });
           window.removeEventListener("pointermove", move);
           window.removeEventListener("pointerup", up);
         }
@@ -186,8 +183,8 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0 }: { shape
           className="h-full w-full resize-none bg-transparent p-0 focus-visible:outline-none"
           value={shape.text}
           onPointerDown={(event) => event.stopPropagation()}
-          onChange={(event) => patch(shape.id, { text: event.target.value })}
-          onBlur={(event) => finishTextEdit(event.target.value)}
+          onChange={(event) => commit((draft) => withShape(draft, shape.id, { text: event.target.value }), { key: `text:${shape.id}` })}
+          onBlur={finishTextEdit}
           onKeyDown={(event) => {
             event.stopPropagation();
             if (event.key === "Escape") event.currentTarget.blur();
@@ -233,12 +230,8 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0 }: { shape
             const file = event.target.files?.[0];
             event.target.value = "";
             if (!file || !board) return;
-            const before = snapshot(board);
             const reader = new FileReader();
-            reader.onload = () => {
-              patch(shape.id, { image: String(reader.result) });
-              remember(before);
-            };
+            reader.onload = () => commit((draft) => withShape(draft, shape.id, { image: String(reader.result) }));
             reader.readAsDataURL(file);
           }}
         />
