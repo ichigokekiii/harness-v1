@@ -1,4 +1,7 @@
 import type { Shape, Tool } from "@/lib/domain";
+import { type Camera, MAX_ZOOM, MIN_ZOOM } from "@/lib/space-math";
+
+export { type Camera, MAX_ZOOM, MIN_ZOOM, normalizeDeg, rotateVec, rotationOf } from "@/lib/space-math";
 
 export const tools: { id: Tool; label: string }[] = [
   { id: "select", label: "Select" },
@@ -9,10 +12,6 @@ export const tools: { id: Tool; label: string }[] = [
   { id: "comment", label: "Comment" },
 ];
 
-export type Camera = { x: number; y: number; z: number };
-
-export const MIN_ZOOM = 0.25;
-export const MAX_ZOOM = 2;
 export const MIN_W = 48;
 export const MIN_H = 32;
 
@@ -24,28 +23,6 @@ export function clampZoom(z: number) {
 export function zoomAround(cam: Camera, ox: number, oy: number, z: number): Camera {
   const ratio = z / cam.z;
   return { z, x: ox - (ox - cam.x) * ratio, y: oy - (oy - cam.y) * ratio };
-}
-
-/** A rotation in degrees, wrapped to 0 up to 360 and rounded to a tenth. Anything that is not a number is 0. */
-export function normalizeDeg(value: number) {
-  if (!Number.isFinite(value)) return 0;
-  const deg = ((value % 360) + 360) % 360;
-  // Rounding can reach 360 (359.96), which is 0.
-  return (Math.round(deg * 10) % 3600) / 10;
-}
-
-export function rotationOf(shape: Shape) {
-  const value = shape.rotation;
-  return typeof value === "number" ? normalizeDeg(value) : 0;
-}
-
-/** Rotate a vector by `deg` degrees clockwise (screen coordinates, y down). */
-export function rotateVec(x: number, y: number, deg: number) {
-  if (!deg) return { x, y };
-  const rad = (deg * Math.PI) / 180;
-  const cos = Math.cos(rad);
-  const sin = Math.sin(rad);
-  return { x: x * cos - y * sin, y: x * sin + y * cos };
 }
 
 export function newShape(kind: Shape["kind"], x: number, y: number, text = "New frame"): Shape {
@@ -80,25 +57,46 @@ export function layerName(shape: Shape) {
   return shape.kind;
 }
 
-export function kindName(shape: Shape) {
+export function kindName(shape: Shape): string {
   if (shape.image && !shape.text) return "Picture";
-  if (shape.kind === "frame") return "Frame";
-  if (shape.kind === "rect") return "Rectangle";
-  if (shape.kind === "ellipse") return "Ellipse";
-  if (shape.kind === "group") return "Group";
-  if (shape.kind === "text") return "Text";
-  if (shape.kind === "comment") return "Comment";
-  return "Drawing";
+  const kind = shape.kind;
+  switch (kind) {
+    case "frame":
+      return "Frame";
+    case "rect":
+      return "Rectangle";
+    case "ellipse":
+      return "Ellipse";
+    case "group":
+      return "Group";
+    case "text":
+      return "Text";
+    case "comment":
+      return "Comment";
+    case "draw":
+      return "Drawing";
+    default:
+      return kind satisfies never;
+  }
 }
 
 export function layerTool(shape: Shape): Tool {
   if (shape.image && !shape.text) return "rect";
-  if (shape.kind === "text") return "text";
-  if (shape.kind === "comment") return "comment";
-  if (shape.kind === "draw") return "draw";
-  if (shape.kind === "rect") return "rect";
-  if (shape.kind === "ellipse") return "ellipse";
-  return "frame";
+  const kind = shape.kind;
+  switch (kind) {
+    case "text":
+    case "comment":
+    case "draw":
+    case "rect":
+    case "ellipse":
+    case "frame":
+      return kind;
+    // No tool makes a group; `LayerIcon` draws its own icon for one.
+    case "group":
+      return "frame";
+    default:
+      return kind satisfies never;
+  }
 }
 
 /** Slide-frame text: a frame's copy lives on its nested text part after `nestParts`. A hidden part is not part of the copy. */

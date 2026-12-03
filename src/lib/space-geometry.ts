@@ -1,4 +1,4 @@
-import { type Camera, MAX_ZOOM, MIN_ZOOM, normalizeDeg, rotateVec, rotationOf } from "@/components/space/space-utils";
+import { type Camera, MAX_ZOOM, MIN_ZOOM, normalizeDeg, rotateVec, rotationOf } from "@/lib/space-math";
 import type { Board, Shape } from "@/lib/domain";
 
 /** Pure board geometry: no React, no store. Local coordinates are relative to the parent's unrotated box. */
