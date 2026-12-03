@@ -414,6 +414,11 @@ async function answererChecks() {
   finishTurn(topicDb, { ...base, threadId: attendance.id, question: sports, end: { status: "done", message: declineBody("msg-topic-1") }, mode: "new" });
   check("a follow-up is filed under its own question, not the chat title", [lastTopic(topicDb), attendance.title === sports], [sports, false]);
   check("the report ticket for that gap takes the same topic", ticketTopic(topicDb, attendance), sports);
+  // Asking the sample's own question again later in its chat is still that sample's topic (the admin Home groups on it).
+  const ecosystemsAgain = topicDb.threads.find((thread) => thread.id === "thread-ecosystems");
+  if (!ecosystemsAgain) throw new Error("no ecosystems chat");
+  finishTurn(topicDb, { ...base, threadId: ecosystemsAgain.id, question: ecosystems, end: { status: "done", message: answerOf("msg-topic-eco") }, mode: "new" });
+  check("a repeat of the sample's own question keeps the sample's topic", lastTopic(topicDb), "Grade 7 ecosystems");
   finishTurn(topicDb, { ...base, threadId: "thread-topic-new", question: "Plan my weekend trip", end: { status: "done", message: declineBody("msg-topic-2") }, mode: "new" });
   check("a first question is still filed under the chat title", lastTopic(topicDb), "Plan my weekend trip");
   const renamedChat = topicDb.threads.find((thread) => thread.id === "thread-topic-new");

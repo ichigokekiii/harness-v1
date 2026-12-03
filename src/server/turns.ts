@@ -1,6 +1,6 @@
 import type { AnswerVersion, ChatMessage, Citation, DB, FeedbackReason, MessageStatus, Session, Thread } from "@/lib/domain";
 import { CANNED_THREAD_IDS } from "@/server/canned";
-import { questionTopic, type Answerer, type AnswerContext, type AnswerEvent, type StartEvent } from "@/server/answerer";
+import { CANNED_QUESTIONS, questionTopic, type Answerer, type AnswerContext, type AnswerEvent, type StartEvent } from "@/server/answerer";
 import { addAudit, nid, updateDb } from "@/server/db";
 
 /*
@@ -141,7 +141,10 @@ export function finishTurn(db: DB, input: FinishInput): void {
 /** The topic of the user message at `index` in a chat: the chat's own title for its first question, else the question. A renamed chat's title is the person's, not a topic. */
 function topicAt(thread: Thread, index: number): string {
   const content = thread.messages[index]?.content ?? "";
-  return index === 0 && !thread.titleEdited ? thread.title : questionTopic(content);
+  // The sample's own question, asked again in its chat or a copy, is still that sample's topic.
+  const sample = CANNED_QUESTIONS[thread.cannedId ?? thread.id];
+  const isSample = sample !== undefined && sample.toLowerCase() === content.trim().toLowerCase();
+  return (index === 0 || isSample) && !thread.titleEdited ? thread.title : questionTopic(content);
 }
 
 /**
