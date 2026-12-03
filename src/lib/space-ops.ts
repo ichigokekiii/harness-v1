@@ -341,14 +341,8 @@ export function ungroupShapes(shapes: Shape[], ids: string[]): Shape[] {
   }
   if (!groups.size) return shapes;
   const hidden = flaggedIds(shapes, "hidden");
-  const out: Shape[] = [];
-  for (const shape of shapes) {
-    if (groups.has(shape.id)) continue;
-    const group = shape.parentId ? groups.get(shape.parentId) : undefined;
-    if (!group) {
-      out.push(shape);
-      continue;
-    }
+  /** One child of a group, as a child of the group's parent: place and turn on the canvas kept. */
+  const free = (shape: Shape, group: Shape): Shape => {
     // The child's center, as an offset from the group's center in the group's own axes, turned into the parent's axes.
     const turn = rotationOf(group);
     const offset = rotateVec(shape.x + shape.w / 2 - group.w / 2, shape.y + shape.h / 2 - group.h / 2, turn);
@@ -362,7 +356,18 @@ export function ungroupShapes(shapes: Shape[], ids: string[]): Shape[] {
     else delete freed.rotation;
     // A group that was hidden hid its children; freed from it they must stay hidden unless the new parent hides them anyway.
     if (hidden.has(shape.id) && !(group.parentId && hidden.has(group.parentId)) && freed.hidden !== true) freed.hidden = true;
-    out.push(freed);
+    return freed;
+  };
+  // The children take the group's own slot in the array (in their own order), so sibling reorder cannot leave them below a shape the group was above.
+  const out: Shape[] = [];
+  for (const shape of shapes) {
+    const group = groups.get(shape.id);
+    if (group) {
+      for (const child of shapes) if (child.parentId === group.id) out.push(free(child, group));
+      continue;
+    }
+    if (shape.parentId && groups.has(shape.parentId)) continue;
+    out.push(shape);
   }
   return out;
 }

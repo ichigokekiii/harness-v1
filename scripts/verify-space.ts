@@ -1148,3 +1148,18 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   check("a bare G is not a chord", shortcutFor({ key: "g", code: "KeyG", shiftKey: false, ctrlKey: false, metaKey: false, altKey: false }), null);
   check("the table lists both keys", [shortcuts.find((row) => row.id === "group")?.keys, shortcuts.find((row) => row.id === "ungroup")?.keys], ["Mod+G", "Mod+Shift+G"]);
 }
+
+// P4.12 z-order
+{
+  const orderOf = (set: Shape[]) => set.map((item) => item.id);
+  // Ungroup puts the freed children at the group's own array slot, in their own order, even when the group was moved above a sibling.
+  const reordered = [shape("X"), shape("c1", { parentId: "G" }), shape("c2", { parentId: "G" }), shape("Y"), shape("G", { kind: "group" })];
+  check("ungroup emits the freed children at the group's slot", orderOf(ungroupShapes(reordered, ["G"])), ["X", "Y", "c1", "c2"]);
+  const middle = [shape("P"), shape("G", { kind: "group" }), shape("c1", { parentId: "G" }), shape("c2", { parentId: "G" }), shape("Q")];
+  check("ungroup in place keeps the order", orderOf(ungroupShapes(middle, ["G"])), ["P", "c1", "c2", "Q"]);
+  const children = [shape("c2", { parentId: "G" }), shape("A"), shape("G", { kind: "group" }), shape("c1", { parentId: "G" }), shape("B")];
+  check("freed children keep their own relative order", orderOf(ungroupShapes(children, ["G"])), ["A", "c2", "c1", "B"]);
+  const nested = [shape("G", { kind: "group" }), shape("k1", { parentId: "G", kind: "group" }), shape("k1a", { parentId: "k1" }), shape("k2", { parentId: "G" }), shape("Z")];
+  check("a grandchild stays under its own parent", ungroupShapes(nested, ["G"]).filter((item) => item.parentId === "k1").map((item) => item.id), ["k1a"]);
+  check("ungrouping several groups keeps each at its own slot", orderOf(ungroupShapes([shape("g1", { kind: "group" }), shape("m"), shape("a1", { parentId: "g1" }), shape("g2", { kind: "group" }), shape("b1", { parentId: "g2" })], ["g1", "g2"])), ["a1", "m", "b1"]);
+}
