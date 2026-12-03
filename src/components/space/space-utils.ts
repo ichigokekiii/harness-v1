@@ -11,6 +11,9 @@ export const tools: { id: Tool; label: string }[] = [
   { id: "comment", label: "Comment" },
 ];
 
+/** What Slides says when someone tries a Freeform-only action: a marquee, snapping, align or group. One string, shared by every place that refuses. */
+export const FREEFORM_ONLY_NOTE = "Switch to Freeform to select several, snap, align or group.";
+
 export const MIN_W = 48;
 export const MIN_H = 32;
 

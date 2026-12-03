@@ -1,8 +1,9 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { type Draft, normalizeDeg, rotationOf, snapshot, useSpace, withShape } from "@/components/space-store";
+import { type Draft, normalizeDeg, rotationOf, selectionRoots, snapshot, useSpace, withShape } from "@/components/space-store";
 import { MIN_H, MIN_W, rotateVec } from "@/components/space/space-utils";
+import { trackPointer } from "@/components/space/use-pointer-drag";
 import { cn } from "@/lib/cn";
 import type { Shape } from "@/lib/domain";
 import { resolveTarget, scopeOf, worldDeltaToLocal } from "@/lib/space-geometry";
@@ -19,69 +20,30 @@ const cornerSign: Record<Corner, { x: -1 | 1; y: -1 | 1 }> = {
   se: { x: 1, y: 1 },
 };
 
-/** The gesture that holds the window listeners now. A new one ends it first, so listeners never pile up. */
-let endActive: (() => void) | null = null;
-
 /**
- * A pointer gesture that changes the board live with `patch`. The first move starts it (autosave waits),
+ * A pointer gesture that changes the board live with `onMove`. The first move starts it (autosave waits),
  * pointer-up records one undo step from `before`, and pointer-cancel puts `before` back.
- * A release can be lost (alt-tab, a drag that leaves the window): a blur, a hidden tab or a move with no button held ends it too.
- * It belongs to the board it started on: once the store loads another one, its listeners are gone and it does nothing.
+ * `onRelease` runs after a real pointer-up, once the step is recorded. The pointer handling (lost releases, board switches) is `trackPointer`'s.
  */
-function trackGesture(before: Draft, onMove: (event: PointerEvent) => void) {
-  endActive?.();
-  const epoch = useSpace.getState().epoch;
-  let moved = false;
-  let done = false;
-  const detach = () => {
-    done = true;
-    window.removeEventListener("pointermove", move);
-    window.removeEventListener("pointerup", up);
-    window.removeEventListener("pointercancel", cancel);
-    window.removeEventListener("blur", up);
-    document.removeEventListener("visibilitychange", hide);
-    unsubscribe();
-    if (endActive === up) endActive = null;
-  };
-  const unsubscribe = useSpace.subscribe((state) => {
-    if (state.epoch !== epoch) detach();
+function trackGesture(before: Draft, onMove: (event: PointerEvent) => void, onRelease?: (event: PointerEvent) => void) {
+  trackPointer({
+    onStart: () => useSpace.getState().beginGesture(),
+    onMove,
+    onEnd: ({ moved, released, event }) => {
+      if (moved) useSpace.getState().endGesture(before);
+      if (released && event) onRelease?.(event);
+    },
+    onCancel: ({ moved }) => {
+      if (moved) useSpace.getState().abortGesture(before);
+    },
   });
-  function move(event: PointerEvent) {
-    if (event.buttons === 0) {
-      up();
-      return;
-    }
-    if (!moved) {
-      moved = true;
-      useSpace.getState().beginGesture();
-    }
-    onMove(event);
-  }
-  function up() {
-    if (done) return;
-    detach();
-    if (moved) useSpace.getState().endGesture(before);
-  }
-  function cancel() {
-    if (done) return;
-    detach();
-    if (moved) useSpace.getState().abortGesture(before);
-  }
-  function hide() {
-    if (document.visibilityState === "hidden") up();
-  }
-  endActive = up;
-  window.addEventListener("pointermove", move);
-  window.addEventListener("pointerup", up);
-  window.addEventListener("pointercancel", cancel);
-  window.addEventListener("blur", up);
-  document.addEventListener("visibilitychange", hide);
 }
 
 export function ShapeView({ shape, readOnly, zoom, parentRotation = 0, lockedAbove = false }: { shape: Shape; readOnly: boolean; zoom: number; parentRotation?: number; lockedAbove?: boolean }) {
   const select = useSpace((state) => state.select);
   const toggleSelect = useSpace((state) => state.toggleSelect);
   const patch = useSpace((state) => state.patch);
+  const patchMany = useSpace((state) => state.patchMany);
   const commit = useSpace((state) => state.commit);
   const closeEdit = useSpace((state) => state.closeEdit);
   const board = useSpace((state) => state.board);
@@ -208,22 +170,48 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0, lockedAbo
         event.stopPropagation();
         if (!board) return;
         // A group is opaque: a hit anywhere inside it is the group, unless the selection is already inside.
-        const target = resolveTarget(board.shapes, shape.id, scopeOf(useSpace.getState().selectedIds, board.shapes));
+        const { selectedIds } = useSpace.getState();
+        const target = resolveTarget(board.shapes, shape.id, scopeOf(selectedIds, board.shapes));
         if (isLocked(board.shapes, target)) return;
         if (event.shiftKey && !readOnly) {
           toggleSelect(target);
           return;
         }
-        select([target]);
-        const moving = board.shapes.find((item) => item.id === target);
-        if (readOnly || !moving) return;
+        if (readOnly) {
+          select([target]);
+          return;
+        }
+        // Pressing one of several selected shapes drags them all; any other shape is selected first and drags alone.
+        const inSelection = selectedIds.includes(target);
+        if (!inSelection) select([target]);
+        // Each selected object moves once, the locked ones stay, and every one moves in its own parent's space (it may be rotated).
+        const movers = selectionRoots(board.shapes, inSelection ? selectedIds : [target])
+          .filter((id) => !isLocked(board.shapes, id))
+          .flatMap((id) => {
+            const found = board.shapes.find((item) => item.id === id);
+            return found ? [{ id, x: found.x, y: found.y }] : [];
+          });
         const before = snapshot(board);
-        const start = { x: event.clientX, y: event.clientY, sx: moving.x, sy: moving.y };
-        trackGesture(before, (ev) => {
-          // The screen move, in the moved shape's own parent space (it may sit in a rotated parent).
-          const delta = worldDeltaToLocal(board.shapes, target, (ev.clientX - start.x) / scale, (ev.clientY - start.y) / scale);
-          patch(target, { x: start.sx + delta.dx, y: start.sy + delta.dy });
-        });
+        const origin = { x: event.clientX, y: event.clientY };
+        trackGesture(
+          before,
+          (ev) => {
+            const dx = (ev.clientX - origin.x) / scale;
+            const dy = (ev.clientY - origin.y) / scale;
+            patchMany(
+              new Map(
+                movers.map((mover) => {
+                  const delta = worldDeltaToLocal(board.shapes, mover.id, dx, dy);
+                  return [mover.id, { x: mover.x + delta.dx, y: mover.y + delta.dy }];
+                }),
+              ),
+            );
+          },
+          // A click that did not drag one of several selected shapes narrows the selection to it.
+          (up) => {
+            if (inSelection && selectedIds.length > 1 && Math.hypot(up.clientX - origin.x, up.clientY - origin.y) < 4) select([target]);
+          },
+        );
       }}
     >
       {container ? children.map((child) => <ShapeView key={child.id} zoom={zoom} shape={child} readOnly={readOnly} parentRotation={parentRotation + rotation} lockedAbove={locked} />) : null}

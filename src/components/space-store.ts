@@ -113,12 +113,15 @@ type SpaceState = {
   /** [] is nothing; order is selection order, and the first id is the primary. */
   selectedIds: string[];
   tool: Tool;
+  /** Space is held: the canvas acts as if the hand tool were on, until the key comes up. Not content. */
+  spaceHeld: boolean;
   /** Where the canvas is looking: pan (x, y in stage pixels) and zoom. Not content: never saved, never in history. */
   camera: Camera;
   /** The canvas stage size in pixels, kept by the canvas. Fit and keyboard zoom need it. */
   viewport: { w: number; h: number };
   load: (board: Board) => void;
   setTool: (tool: Tool) => void;
+  setSpaceHeld: (held: boolean) => void;
   setCamera: (camera: Camera) => void;
   setViewport: (viewport: { w: number; h: number }) => void;
   /** Shows everything the canvas draws (Slides: its strip of frames). */
@@ -134,6 +137,8 @@ type SpaceState = {
   selectAll: () => void;
   /** Live preview while a pointer drags. The gesture records its step on pointer-up with `commit(..., { before })`. */
   patch: (id: string, partial: Partial<Shape>) => void;
+  /** `patch` for several shapes in one update, so a drag of many objects is one render. */
+  patchMany: (partials: Map<string, Partial<Shape>>) => void;
   /** The only way to change the board with an undo step. */
   commit: (mutator: (draft: Draft) => Draft, opts?: CommitOptions) => void;
   closeEdit: () => void;
@@ -192,6 +197,7 @@ export const useSpace = create<SpaceState>((set, get) => ({
   gesturing: false,
   selectedIds: [],
   tool: "select",
+  spaceHeld: false,
   camera: { x: 48, y: 48, z: 1 },
   viewport: { w: 0, h: 0 },
   load: (incoming) => {
@@ -213,6 +219,7 @@ export const useSpace = create<SpaceState>((set, get) => ({
     }));
   },
   setTool: (tool) => set({ tool }),
+  setSpaceHeld: (spaceHeld) => set((state) => (state.spaceHeld === spaceHeld ? state : { spaceHeld })),
   setCamera: (camera) => set({ camera }),
   setViewport: (viewport) => set((state) => (state.viewport.w === viewport.w && state.viewport.h === viewport.h ? state : { viewport })),
   fitAll: () =>
@@ -244,6 +251,12 @@ export const useSpace = create<SpaceState>((set, get) => ({
     set((state) => ({
       board: state.board
         ? { ...state.board, shapes: state.board.shapes.map((shape) => (shape.id === id ? { ...shape, ...partial } : shape)) }
+        : null,
+    })),
+  patchMany: (partials) =>
+    set((state) => ({
+      board: state.board
+        ? { ...state.board, shapes: state.board.shapes.map((shape) => (partials.has(shape.id) ? { ...shape, ...partials.get(shape.id) } : shape)) }
         : null,
     })),
   commit: (mutator, opts) =>

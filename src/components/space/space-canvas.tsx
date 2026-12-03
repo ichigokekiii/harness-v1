@@ -1,12 +1,17 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useToast } from "@/components/providers";
 import { useSpace } from "@/components/space-store";
 import { ShapeView } from "@/components/space/space-shape";
 import { CanvasToolbar, ZoomControls } from "@/components/space/space-toolbar";
-import { newShape } from "@/components/space/space-utils";
+import { FREEFORM_ONLY_NOTE, newShape } from "@/components/space/space-utils";
+import { usePointerDrag } from "@/components/space/use-pointer-drag";
 import { cn } from "@/lib/cn";
-import { displayLayout } from "@/lib/space-geometry";
+import { displayLayout, marqueeHits, scopeOf } from "@/lib/space-geometry";
+
+/** A press that travels less than this many screen pixels is a click, not a drag. */
+const DRAG_SLOP = 4;
 
 export function SpaceCanvas({ phone, hidden }: { phone: boolean; hidden: boolean }) {
   const board = useSpace((state) => state.board)!;
@@ -15,7 +20,15 @@ export function SpaceCanvas({ phone, hidden }: { phone: boolean; hidden: boolean
   const addShape = useSpace((state) => state.addShape);
   const cam = useSpace((state) => state.camera);
   const setCamera = useSpace((state) => state.setCamera);
+  const select = useSpace((state) => state.select);
+  const spaceHeld = useSpace((state) => state.spaceHeld);
   const stageRef = useRef<HTMLElement>(null);
+  const drag = usePointerDrag();
+  const toast = useToast();
+  /** The Freeform note is said once per canvas, on the first empty drag in Slides. */
+  const toldFreeform = useRef(false);
+  /** The marquee in stage pixels while one is being dragged. */
+  const [marquee, setMarquee] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
 
   // Fit the board's content into view once, on the first real layout.
   useEffect(() => {
@@ -65,31 +78,114 @@ export function SpaceCanvas({ phone, hidden }: { phone: boolean; hidden: boolean
     return { x: (event.clientX - rect.left - cam.x) / cam.z, y: (event.clientY - rect.top - cam.y) / cam.z };
   }
 
+  /** Moves the camera with the pointer. `onTap` runs for a press that did not travel; `onTravel` once, when it first does. */
+  function startPan(event: React.PointerEvent<HTMLDivElement>, opts: { onTap?: () => void; onTravel?: () => void } = {}) {
+    const origin = { x: event.clientX, y: event.clientY };
+    const first = useSpace.getState().camera;
+    let travelled = false;
+    drag(
+      {
+        onMove: (ev) => {
+          if (!travelled) {
+            if (Math.hypot(ev.clientX - origin.x, ev.clientY - origin.y) < DRAG_SLOP) return;
+            travelled = true;
+            opts.onTravel?.();
+          }
+          setCamera({ ...useSpace.getState().camera, x: first.x + ev.clientX - origin.x, y: first.y + ev.clientY - origin.y });
+        },
+        onEnd: ({ released }) => {
+          if (released && !travelled) opts.onTap?.();
+        },
+      },
+      { element: event.currentTarget, pointerId: event.pointerId },
+    );
+  }
+
+  /** Drag on empty canvas: a rectangle that selects what it touches at the selection's scope. Shift keeps the current selection. A click clears it. */
+  function startMarquee(event: React.PointerEvent<HTMLDivElement>) {
+    const start = useSpace.getState();
+    const scope = scopeOf(start.selectedIds, start.board?.shapes ?? []);
+    const before = start.selectedIds;
+    const base = event.shiftKey ? before : [];
+    const stage = event.currentTarget.getBoundingClientRect();
+    const origin = { x: event.clientX, y: event.clientY };
+    let active = false;
+    drag(
+      {
+        onMove: (ev) => {
+          if (!active) {
+            if (Math.hypot(ev.clientX - origin.x, ev.clientY - origin.y) < DRAG_SLOP) return;
+            active = true;
+          }
+          const { camera, board: current } = useSpace.getState();
+          const world = (x: number, y: number) => ({ x: (x - stage.left - camera.x) / camera.z, y: (y - stage.top - camera.y) / camera.z });
+          const a = world(origin.x, origin.y);
+          const b = world(ev.clientX, ev.clientY);
+          const hits = marqueeHits({ x: a.x, y: a.y, w: b.x - a.x, h: b.y - a.y }, current?.shapes ?? [], scope);
+          select([...base, ...hits.filter((id) => !base.includes(id))]);
+          setMarquee({ x: Math.min(origin.x, ev.clientX) - stage.left, y: Math.min(origin.y, ev.clientY) - stage.top, w: Math.abs(ev.clientX - origin.x), h: Math.abs(ev.clientY - origin.y) });
+        },
+        onEnd: ({ released }) => {
+          setMarquee(null);
+          if (!active && released && !event.shiftKey) select([]);
+        },
+        onCancel: () => {
+          setMarquee(null);
+          if (active) select(before);
+        },
+        onLost: () => setMarquee(null),
+      },
+      { element: event.currentTarget, pointerId: event.pointerId },
+    );
+  }
+
   const visible = displayLayout(board.shapes, board.mode).filter((shape) => !shape.parentId);
+  const panning = tool === "hand" || spaceHeld;
 
   return (
-    <section ref={stageRef} className={cn("relative min-h-[480px] overflow-hidden bg-root", hidden && "hidden")} aria-label="Canvas">
+    <section ref={stageRef} className={cn("relative min-h-[480px] overflow-hidden bg-root", hidden && "hidden")} aria-label="Canvas" data-tool={tool}>
       <div
-        className="dots absolute inset-0"
+        className={cn("dots absolute inset-0 select-none", panning && "cursor-grab")}
+        // Middle button, the hand tool and Space-hold pan from anywhere, over a shape too, so this runs before the shape sees the press.
+        onPointerDownCapture={(event) => {
+          if (phone) return;
+          const now = useSpace.getState();
+          if (event.button !== 1 && !(event.button === 0 && (now.tool === "hand" || now.spaceHeld))) return;
+          event.preventDefault();
+          event.stopPropagation();
+          startPan(event);
+        }}
+        // The browser's middle-click autoscroll starts on mousedown.
+        onMouseDown={(event) => {
+          if (event.button === 1) event.preventDefault();
+        }}
         onPointerDown={(event) => {
           if (event.target !== event.currentTarget) return;
-          if (phone) return;
+          if (phone || event.button !== 0) return;
           if (tool !== "select" && tool !== "draw" && tool !== "hand") {
             const at = toBoard(event);
             addShape(newShape(tool === "rect" || tool === "ellipse" || tool === "text" || tool === "comment" ? tool : "frame", at.x, at.y));
             setTool("select");
             return;
           }
-          const start = { x: event.clientX, y: event.clientY, cx: cam.x, cy: cam.y };
-          function move(ev: PointerEvent) {
-            setCamera({ ...useSpace.getState().camera, x: start.cx + ev.clientX - start.x, y: start.cy + ev.clientY - start.y });
+          if (tool !== "select") {
+            // The Draw tool does not draw yet; it keeps panning.
+            startPan(event);
+            return;
           }
-          function up() {
-            window.removeEventListener("pointermove", move);
-            window.removeEventListener("pointerup", up);
+          if (board.mode === "slides") {
+            // Slides has no marquee: the drag pans, and says why once.
+            startPan(event, {
+              onTap: () => select([]),
+              onTravel: () => {
+                if (toldFreeform.current) return;
+                toldFreeform.current = true;
+                toast.push(FREEFORM_ONLY_NOTE);
+              },
+            });
+            return;
           }
-          window.addEventListener("pointermove", move);
-          window.addEventListener("pointerup", up);
+          startMarquee(event);
         }}
         onDragOver={(event) => event.preventDefault()}
         onDrop={(event) => {
@@ -105,6 +201,7 @@ export function SpaceCanvas({ phone, hidden }: { phone: boolean; hidden: boolean
           ))}
         </div>
       </div>
+      {marquee ? <div className="pointer-events-none absolute border border-ink bg-ink/5" style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }} data-marquee aria-hidden="true" /> : null}
       <ZoomControls />
       <CanvasToolbar />
     </section>

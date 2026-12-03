@@ -1,6 +1,8 @@
 import { type Draft, nestParts, selectPrimary, selectUnsaved, selectUnsynced, selectionRoots, useSpace } from "../src/components/space-store";
 import { enqueue } from "../src/components/space/save-queue";
+import { formatKeys, shortcutFor, shortcuts } from "../src/components/space/space-shortcuts";
 import { FIT_PADDING, MAX_ZOOM, MIN_ZOOM, normalizeDeg } from "../src/components/space/space-utils";
+import { runShortcut } from "../src/components/space/use-space-keys";
 import type { Board, Shape } from "../src/lib/domain";
 import { boundsOf, displayLayout, fitCamera, marqueeHits, resolveTarget, scopeOf, toLocal, toWorld, visibleShapes, worldBounds, worldDeltaToLocal, worldOf } from "../src/lib/space-geometry";
 import { fitAllGroups, fitGroupBounds, isHidden, isLocked } from "../src/lib/space-ops";
@@ -746,4 +748,45 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   store.getState().setCamera({ x: 1, y: 2, z: 3 });
   check("the camera never makes the board dirty or adds history", [selectUnsynced(store.getState()), selectUnsaved(store.getState()), store.getState().past.length], [false, false, 0]);
   check("the camera is not part of the board", "camera" in (store.getState().board ?? {}), false);
+}
+
+// P4.6 keys
+{
+  const keysList = shortcuts.map((row) => row.keys);
+  check("the shortcut table has no duplicate keys", keysList.filter((value, index) => keysList.indexOf(value) !== index), []);
+  const idsList = shortcuts.map((row) => row.id);
+  check("the shortcut table has no duplicate ids", idsList.filter((value, index) => idsList.indexOf(value) !== index), []);
+  check("every row has a label and a group", shortcuts.filter((row) => !row.label || !row.group).length, 0);
+  check("the tools are V F R O T P C H", shortcuts.filter((row) => row.group === "Tools").map((row) => row.keys), ["V", "F", "R", "O", "T", "P", "C", "H"]);
+  check("the camera keys come from the same table", ["fit-all", "fit-selection", "zoom-100", "zoom-in", "zoom-out"].map((id) => shortcuts.find((row) => row.id === id)?.keys), ["Shift+1", "Shift+2", "Mod+0", "Mod+=", "Mod+-"]);
+
+  // Every id is handled: the dispatcher throws on one it does not know.
+  const store = useSpace;
+  store.getState().load(boardOf([shape("a"), shape("b", { x: 200 })]));
+  store.getState().setViewport({ w: 800, h: 600 });
+  let saves = 0;
+  const fake = { preventDefault() {}, shiftKey: false, key: "", code: "", repeat: false, target: null } as unknown as KeyboardEvent;
+  for (const row of shortcuts) runShortcut(row.id, fake, { onSave: () => { saves += 1; } });
+  check("every shortcut id is handled", saves, 1);
+
+  // Matching: tool keys by `event.key`, never with a modifier; digits by `event.code`.
+  const press = (init: Partial<KeyboardEvent>) => shortcutFor({ key: "", code: "", shiftKey: false, ctrlKey: false, metaKey: false, altKey: false, ...init } as KeyboardEvent);
+  check("v is the select tool", press({ key: "v" }), "tool-select");
+  check("caps lock V is still the select tool", press({ key: "V" }), "tool-select");
+  check("Shift+R is no tool key", press({ key: "R", shiftKey: true }), null);
+  check("Ctrl+V is no tool key", press({ key: "v", ctrlKey: true }), null);
+  check("Alt+F is no tool key", press({ key: "f", altKey: true }), null);
+  check("Shift+1 by code", press({ key: "!", code: "Digit1", shiftKey: true }), "fit-all");
+  check("plain 1 is nothing", press({ key: "1", code: "Digit1" }), null);
+  check("Cmd+Shift+Z is redo", press({ key: "z", code: "KeyZ", metaKey: true, shiftKey: true }), "redo");
+  check("Ctrl+Z is undo", press({ key: "z", code: "KeyZ", ctrlKey: true }), "undo");
+  check("Cmd+Plus is zoom in", press({ key: "+", code: "Equal", metaKey: true, shiftKey: true }), "zoom-in");
+  check("Backspace deletes", press({ key: "Backspace" }), "delete");
+  check("Space holds the hand", press({ key: " " }), "pan-hold");
+  check("an arrow nudges, with Shift it nudges by ten", [press({ key: "ArrowUp" }), press({ key: "ArrowUp", shiftKey: true })], ["nudge", "nudge-large"]);
+
+  // Labels: ⌘ on macOS, Ctrl elsewhere.
+  check("modifier labels on macOS", formatKeys("Mod+Shift+Z", true), "⌘⇧Z");
+  check("modifier labels elsewhere", formatKeys("Mod+Shift+Z", false), "Ctrl+Shift+Z");
+  check("a lone key is shown as it is", formatKeys("V", true), "V");
 }

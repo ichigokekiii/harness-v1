@@ -2,30 +2,152 @@
 
 import { useEffect, useRef } from "react";
 import { selectionRoots, useSpace } from "@/components/space-store";
+import { type ShortcutId, shortcutFor } from "@/components/space/space-shortcuts";
 import { lockedIds } from "@/lib/space-ops";
 import { ZOOM_STEP } from "@/lib/space-math";
 
-const arrows = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
+/** One keyboard nudge, and how far an arrow pans the view when nothing is selected, in screen pixels. */
+const NUDGE = 1;
+const NUDGE_LARGE = 10;
+const PAN = 40;
+const PAN_LARGE = 200;
 
 function isTyping(target: EventTarget | null) {
   return target instanceof HTMLElement && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable);
 }
 
-/** Camera keys. Digits go by `event.code` (a digit under Shift types another character): the chord's meaning, or null when it is not a camera key. */
-function cameraKey(event: KeyboardEvent, mod: boolean): "fit-all" | "fit-selection" | "zoom-100" | "zoom-in" | "zoom-out" | null {
-  if (event.altKey) return null;
-  if (!mod) {
-    if (!event.shiftKey) return null;
-    if (event.code === "Digit1") return "fit-all";
-    return event.code === "Digit2" ? "fit-selection" : null;
-  }
-  if (event.code === "Digit0" || event.code === "Numpad0") return event.shiftKey ? null : "zoom-100";
-  // Cmd+= and Cmd++ (which is Shift+= on most keyboards) both zoom in. The typed character covers layouts that put them elsewhere.
-  if (event.code === "Equal" || event.code === "NumpadAdd" || event.key === "=" || event.key === "+") return "zoom-in";
-  return event.code === "Minus" || event.code === "NumpadSubtract" || event.key === "-" ? "zoom-out" : null;
+/** Focus is on something that uses Space itself: a button, a link or a form field. A shape is a div, so it does not count. */
+function isInteractive(target: EventTarget | null) {
+  if (typeof Element === "undefined" || !(target instanceof Element)) return false;
+  return target.closest("button, a[href], input, select, textarea, summary, [contenteditable]:not([contenteditable='false'])") !== null;
 }
 
-/** Undo/redo, Save, camera (fit and zoom), Delete/Backspace, select all, Escape to deselect, arrows to nudge (Shift for 10px). Never fires while typing or on a phone (view-only). */
+/** Runs one shortcut. Every id in the table has a case here; an id with none does not compile. */
+export function runShortcut(id: ShortcutId, event: KeyboardEvent, ctx: { onSave: () => void }): void {
+  const state = useSpace.getState();
+  // Save works without a board and while typing: the browser's own Save Page dialog would only get in the way.
+  if (id === "save") {
+    event.preventDefault();
+    ctx.onSave();
+    return;
+  }
+  const { board, selectedIds } = state;
+  if (!board) return;
+  switch (id) {
+    case "tool-select":
+      state.setTool("select");
+      return;
+    case "tool-frame":
+      state.setTool("frame");
+      return;
+    case "tool-rect":
+      state.setTool("rect");
+      return;
+    case "tool-ellipse":
+      state.setTool("ellipse");
+      return;
+    case "tool-text":
+      state.setTool("text");
+      return;
+    case "tool-draw":
+      state.setTool("draw");
+      return;
+    case "tool-comment":
+      state.setTool("comment");
+      return;
+    case "tool-hand":
+      state.setTool("hand");
+      return;
+    case "fit-all":
+      event.preventDefault();
+      state.fitAll();
+      return;
+    case "fit-selection":
+      event.preventDefault();
+      state.fitSelection();
+      return;
+    case "zoom-100":
+      event.preventDefault();
+      state.zoomTo(100);
+      return;
+    case "zoom-in":
+      event.preventDefault();
+      state.zoomBy(ZOOM_STEP);
+      return;
+    case "zoom-out":
+      event.preventDefault();
+      state.zoomBy(1 / ZOOM_STEP);
+      return;
+    case "undo":
+      event.preventDefault();
+      state.undo();
+      return;
+    case "redo":
+    case "redo-alt":
+      event.preventDefault();
+      state.redo();
+      return;
+    case "select-all":
+      event.preventDefault();
+      state.selectAll();
+      return;
+    case "deselect":
+      if (!selectedIds.length && state.tool === "select") return;
+      event.preventDefault();
+      state.select([]);
+      state.setTool("select");
+      return;
+    case "delete":
+      // With nothing selected there is nothing to delete, so the key keeps its browser meaning.
+      if (!selectedIds.length) return;
+      event.preventDefault();
+      state.removeSelected();
+      return;
+    case "nudge":
+    case "nudge-large": {
+      const large = id === "nudge-large";
+      const key = event.key;
+      event.preventDefault();
+      if (!selectedIds.length) {
+        // An arrow scrolls the view that way, like the wheel does: the content moves the other way.
+        const step = large ? PAN_LARGE : PAN;
+        const { camera, setCamera } = state;
+        if (key === "ArrowUp") setCamera({ ...camera, y: camera.y + step });
+        else if (key === "ArrowDown") setCamera({ ...camera, y: camera.y - step });
+        else if (key === "ArrowLeft") setCamera({ ...camera, x: camera.x + step });
+        else setCamera({ ...camera, x: camera.x - step });
+        return;
+      }
+      const step = large ? NUDGE_LARGE : NUDGE;
+      // A locked shape does not nudge.
+      const locked = lockedIds(board.shapes);
+      const roots = new Set(selectionRoots(board.shapes, selectedIds).filter((rootId) => !locked.has(rootId)));
+      if (!roots.size) return;
+      state.commit((draft) => ({
+        ...draft,
+        shapes: draft.shapes.map((shape) => {
+          if (!roots.has(shape.id)) return shape;
+          if (key === "ArrowUp") return { ...shape, y: shape.y - step };
+          if (key === "ArrowDown") return { ...shape, y: shape.y + step };
+          return key === "ArrowLeft" ? { ...shape, x: shape.x - step } : { ...shape, x: shape.x + step };
+        }),
+      }));
+      return;
+    }
+    case "pan-hold":
+      // Space on a focused button or field is that control's own key.
+      if (isInteractive(event.target)) return;
+      event.preventDefault();
+      state.setSpaceHeld(true);
+      return;
+    default: {
+      const unhandled: never = id;
+      throw new Error(`No handler for the shortcut ${String(unhandled)}`);
+    }
+  }
+}
+
+/** Every key in the shortcut table, run by id. Never fires while typing (except Save) or on a phone (view-only). */
 export function useSpaceKeys({ phone, onSave }: { phone: boolean; onSave: () => void }) {
   const save = useRef(onSave);
   useEffect(() => {
@@ -34,72 +156,24 @@ export function useSpaceKeys({ phone, onSave }: { phone: boolean; onSave: () => 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (phone) return;
-      const typing = isTyping(event.target);
-      const { board, selectedIds, select, selectAll, setTool, commit, removeSelected, undo, redo } = useSpace.getState();
-      const mod = event.metaKey || event.ctrlKey;
-      const key = event.key.toLowerCase();
-      const z = key === "z" || event.code === "KeyZ";
-      const y = key === "y" || event.code === "KeyY";
-      if (mod && !event.altKey && (z || y)) {
-        if (typing) return;
-        event.preventDefault();
-        if ((z && event.shiftKey) || y) redo();
-        else undo();
-        return;
-      }
-      // Save works while typing too: the browser's own Save Page dialog would only get in the way.
-      if (mod && !event.altKey && !event.shiftKey && (key === "s" || event.code === "KeyS")) {
-        event.preventDefault();
-        save.current();
-        return;
-      }
-      if (typing || !board) return;
-      const camera = cameraKey(event, mod);
-      if (camera) {
-        event.preventDefault();
-        const { fitAll, fitSelection, zoomTo, zoomBy } = useSpace.getState();
-        if (camera === "fit-all") fitAll();
-        else if (camera === "fit-selection") fitSelection();
-        else if (camera === "zoom-100") zoomTo(100);
-        else zoomBy(camera === "zoom-in" ? ZOOM_STEP : 1 / ZOOM_STEP);
-        return;
-      }
-      if (mod && !event.altKey && !event.shiftKey && (key === "a" || event.code === "KeyA")) {
-        event.preventDefault();
-        selectAll();
-        return;
-      }
-      if (event.key === "Escape") {
-        if (!selectedIds.length && useSpace.getState().tool === "select") return;
-        event.preventDefault();
-        select([]);
-        setTool("select");
-        return;
-      }
-      if (event.key === "Delete" || event.key === "Backspace") {
-        event.preventDefault();
-        removeSelected();
-        return;
-      }
-      if (selectedIds.length && !mod && arrows.includes(event.key)) {
-        event.preventDefault();
-        const step = event.shiftKey ? 10 : 1;
-        // A locked shape does not nudge.
-        const locked = lockedIds(board.shapes);
-        const roots = new Set(selectionRoots(board.shapes, selectedIds).filter((id) => !locked.has(id)));
-        if (!roots.size) return;
-        commit((draft) => ({
-          ...draft,
-          shapes: draft.shapes.map((shape) => {
-            if (!roots.has(shape.id)) return shape;
-            if (event.key === "ArrowUp") return { ...shape, y: shape.y - step };
-            if (event.key === "ArrowDown") return { ...shape, y: shape.y + step };
-            return event.key === "ArrowLeft" ? { ...shape, x: shape.x - step } : { ...shape, x: shape.x + step };
-          }),
-        }));
-      }
+      const id = shortcutFor(event);
+      if (!id) return;
+      if (id !== "save" && isTyping(event.target)) return;
+      runShortcut(id, event, { onSave: () => save.current() });
     }
+    // Space-hold ends when the key comes up, or when the window loses focus (the key-up would never arrive).
+    function onKeyUp(event: KeyboardEvent) {
+      if (event.key === " ") useSpace.getState().setSpaceHeld(false);
+    }
+    const release = () => useSpace.getState().setSpaceHeld(false);
     window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", onKeyUp, true);
+    window.addEventListener("blur", release);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("keyup", onKeyUp, true);
+      window.removeEventListener("blur", release);
+      release();
+    };
   }, [phone]);
 }

@@ -1,0 +1,106 @@
+/**
+ * The one shortcut table. The key handler finds the row an event matches and dispatches by `id`, so a row with no handler fails to compile
+ * (the `never` check in `runShortcut`). Menu hints, tooltips and the shortcut sheet read the same rows, so they cannot drift from the handlers.
+ *
+ * `keys` is `+`-joined. `Mod` is ⌘ on macOS and Ctrl elsewhere; `Shift` and `Alt` are as named; the last part is the key.
+ * Letters match `event.key` (the typed letter), so tool keys follow the layout; digits match `event.code`.
+ * `Drag` after a key only labels a pointer gesture that the key switches on.
+ */
+export type ShortcutGroup = "Tools" | "Camera" | "Edit" | "View";
+
+type Row = { id: string; label: string; keys: string; group: ShortcutGroup };
+
+export const shortcuts = [
+  { id: "tool-select", label: "Select tool", keys: "V", group: "Tools" },
+  { id: "tool-frame", label: "Frame tool", keys: "F", group: "Tools" },
+  { id: "tool-rect", label: "Rectangle tool", keys: "R", group: "Tools" },
+  { id: "tool-ellipse", label: "Ellipse tool", keys: "O", group: "Tools" },
+  { id: "tool-text", label: "Text tool", keys: "T", group: "Tools" },
+  { id: "tool-draw", label: "Draw tool", keys: "P", group: "Tools" },
+  { id: "tool-comment", label: "Comment tool", keys: "C", group: "Tools" },
+  { id: "tool-hand", label: "Hand tool", keys: "H", group: "Tools" },
+  { id: "fit-all", label: "Fit all", keys: "Shift+1", group: "Camera" },
+  { id: "fit-selection", label: "Fit selection", keys: "Shift+2", group: "Camera" },
+  { id: "zoom-100", label: "Zoom to 100%", keys: "Mod+0", group: "Camera" },
+  { id: "zoom-in", label: "Zoom in", keys: "Mod+=", group: "Camera" },
+  { id: "zoom-out", label: "Zoom out", keys: "Mod+-", group: "Camera" },
+  { id: "undo", label: "Undo", keys: "Mod+Z", group: "Edit" },
+  { id: "redo", label: "Redo", keys: "Mod+Shift+Z", group: "Edit" },
+  { id: "redo-alt", label: "Redo", keys: "Mod+Y", group: "Edit" },
+  { id: "save", label: "Save", keys: "Mod+S", group: "Edit" },
+  { id: "select-all", label: "Select all", keys: "Mod+A", group: "Edit" },
+  { id: "delete", label: "Delete", keys: "Delete", group: "Edit" },
+  { id: "deselect", label: "Deselect", keys: "Esc", group: "Edit" },
+  { id: "nudge", label: "Nudge the selection, or pan the view when nothing is selected", keys: "Arrows", group: "View" },
+  { id: "nudge-large", label: "Nudge by 10, or pan by 200", keys: "Shift+Arrows", group: "View" },
+  { id: "pan-hold", label: "Pan while held", keys: "Space+Drag", group: "View" },
+] as const satisfies readonly Row[];
+
+export type ShortcutId = (typeof shortcuts)[number]["id"];
+
+type Parsed = { id: ShortcutId; mod: boolean; shift: boolean; alt: boolean; key: string };
+
+function parse(row: (typeof shortcuts)[number]): Parsed {
+  const parts = row.keys.split("+").filter((part) => part !== "Drag");
+  const key = parts.at(-1) ?? "";
+  return { id: row.id, mod: parts.includes("Mod"), shift: parts.includes("Shift"), alt: parts.includes("Alt"), key };
+}
+
+const parsed = shortcuts.map(parse);
+
+type KeyEvent = Pick<KeyboardEvent, "key" | "code" | "shiftKey" | "ctrlKey" | "metaKey" | "altKey">;
+
+const arrowKeys = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
+
+function keyMatches(key: string, event: KeyEvent, mod: boolean) {
+  switch (key) {
+    case "Arrows":
+      return arrowKeys.includes(event.key);
+    case "Delete":
+      return event.key === "Delete" || event.key === "Backspace";
+    case "Esc":
+      return event.key === "Escape";
+    case "Space":
+      return event.key === " ";
+    // Cmd+= and Cmd++ (Shift+= on most keyboards) both zoom in; the typed character covers layouts that put them elsewhere.
+    case "=":
+      return event.code === "Equal" || event.code === "NumpadAdd" || event.key === "=" || event.key === "+";
+    case "-":
+      return event.code === "Minus" || event.code === "NumpadSubtract" || event.key === "-";
+    default:
+  }
+  if (/^[0-9]$/.test(key)) return event.code === `Digit${key}` || event.code === `Numpad${key}`;
+  // A letter is the typed letter; under Cmd or Ctrl the physical key counts too, so chords work on any layout.
+  return event.key.toLowerCase() === key.toLowerCase() || (mod && event.code === `Key${key.toUpperCase()}`);
+}
+
+/** The shortcut an event is, or null. Tool keys never match with a modifier held. */
+export function shortcutFor(event: KeyEvent): ShortcutId | null {
+  const mod = event.metaKey || event.ctrlKey;
+  for (const row of parsed) {
+    if (row.mod !== mod || row.alt !== event.altKey) continue;
+    // Shift is part of the chord, except that zoom in and out accept it (Cmd++).
+    const lax = row.mod && (row.key === "=" || row.key === "-");
+    if (!lax && row.shift !== event.shiftKey) continue;
+    if (keyMatches(row.key, event, mod)) return row.id;
+  }
+  return null;
+}
+
+export function isMacPlatform() {
+  return typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+}
+
+/** `Mod+Shift+Z` as "⌘⇧Z" on macOS and "Ctrl+Shift+Z" elsewhere. */
+export function formatKeys(keys: string, mac: boolean): string {
+  const parts = keys.split("+");
+  if (!mac) return parts.map((part) => (part === "Mod" ? "Ctrl" : part)).join("+");
+  const glyph: Record<string, string> = { Mod: "⌘", Shift: "⇧", Alt: "⌥" };
+  let lead = "";
+  let index = 0;
+  while (index < parts.length - 1 && glyph[parts[index]]) {
+    lead += glyph[parts[index]];
+    index += 1;
+  }
+  return lead + parts.slice(index).join("+");
+}

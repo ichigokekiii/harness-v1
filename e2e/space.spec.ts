@@ -1014,3 +1014,314 @@ test.describe("Camera", () => {
     await expect(zoomLabel(canvas)).toHaveText("100%");
   });
 });
+
+test.describe("Pointer and tools", () => {
+  // Three cards close together and one far away, so a marquee can take exactly three.
+  const group: Partial<Shape>[] = [
+    { x: 80, y: 80, w: 120, h: 80, text: "Card A" },
+    { x: 260, y: 80, w: 120, h: 80, text: "Card B" },
+    { x: 80, y: 200, w: 120, h: 80, text: "Card C" },
+    { x: 560, y: 360, w: 120, h: 80, text: "Card D" },
+  ];
+  type Box = { x: number; y: number; width: number; height: number };
+  const centre = (box: Box) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
+
+  async function open(page: Page, shapes: Partial<Shape>[] = group, opts: { mode?: "freeform" | "slides" } = {}) {
+    await login(page, "faculty");
+    const boardId = await seedBoard(page, shapes, opts);
+    await page.goto(`/space/${boardId}`);
+    await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
+    const canvas = page.getByRole("region", { name: "Canvas" });
+    await expect(canvas.locator('[data-shape-id="seed-1"]')).toBeVisible();
+    return canvas;
+  }
+  const selected = (canvas: ReturnType<Page["getByRole"]>) => canvas.locator('[data-selected="true"]');
+  const pill = (page: Page, name: string) => page.getByRole("toolbar", { name: "Canvas tools" }).getByRole("button", { name, exact: true });
+  /** Corners of a marquee that reaches Cards A, B and C and stays clear of D, in screen pixels. */
+  async function marqueeAround(page: Page) {
+    const a = await shapeBoxById(page, "seed-1");
+    const b = await shapeBoxById(page, "seed-2");
+    const c = await shapeBoxById(page, "seed-3");
+    return { from: { x: a.x - 20, y: a.y - 20 }, to: { x: b.x + b.width + 20, y: c.y + c.height + 20 } };
+  }
+
+  test("V F R T P C pick tools and do nothing while typing", async ({ page }) => {
+    const canvas = await open(page);
+    const tools: [string, string][] = [
+      ["f", "Frame"],
+      ["r", "Rectangle"],
+      ["t", "Text"],
+      ["p", "Draw"],
+      ["c", "Comment"],
+      ["v", "Select"],
+    ];
+    await expect(canvas).toHaveAttribute("data-tool", "select");
+    for (const [key, name] of tools) {
+      await page.keyboard.press(key);
+      await expect(pill(page, name)).toHaveAttribute("aria-pressed", "true");
+    }
+    // O and H have no pill yet: the canvas says which tool is on.
+    await page.keyboard.press("o");
+    await expect(canvas).toHaveAttribute("data-tool", "ellipse");
+    await page.keyboard.press("h");
+    await expect(canvas).toHaveAttribute("data-tool", "hand");
+    await page.keyboard.press("V");
+    await expect(canvas).toHaveAttribute("data-tool", "select");
+    // A capital letter is Shift held: not a tool key. Neither is a letter with a modifier.
+    await page.keyboard.press("Shift+R");
+    await page.keyboard.press("Alt+f");
+    await expect(canvas).toHaveAttribute("data-tool", "select");
+    // Typing leaves the tool alone.
+    const title = page.getByRole("textbox", { name: "Board title" });
+    await title.focus();
+    await page.keyboard.type("rfthoc");
+    await expect(title).toHaveValue(/rfthoc$/);
+    await expect(canvas).toHaveAttribute("data-tool", "select");
+    await expect(pill(page, "Select")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("dragging on empty canvas draws a marquee that selects three shapes", async ({ page }) => {
+    const canvas = await open(page);
+    const { from, to } = await marqueeAround(page);
+    const before = [await shapeBoxById(page, "seed-1"), await shapeBoxById(page, "seed-2")];
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 8 });
+    // While the button is down the rectangle shows, hidden from assistive tech, and the selection already follows it.
+    const rect = canvas.locator("[data-marquee]");
+    await expect(rect).toHaveCount(1);
+    await expect(rect).toHaveAttribute("aria-hidden", "true");
+    await expect(selected(canvas)).toHaveCount(3);
+    await page.mouse.up();
+    await expect(canvas.locator("[data-marquee]")).toHaveCount(0);
+    await expect(selected(canvas)).toHaveCount(3);
+    for (const id of ["seed-1", "seed-2", "seed-3"]) await expect(canvas.locator(`[data-shape-id="${id}"]`)).toHaveAttribute("data-selected", "true");
+    await expect(canvas.locator('[data-shape-id="seed-4"]')).not.toHaveAttribute("data-selected", "true");
+    await expect(page.getByRole("complementary", { name: "Inspector" }).getByText("3 objects selected")).toBeVisible();
+    // A marquee is not an edit: nothing moved, and there is no history step to undo.
+    expect(await shapeBoxById(page, "seed-1")).toEqual(before[0]);
+    expect(await shapeBoxById(page, "seed-2")).toEqual(before[1]);
+    await expect(page.getByRole("toolbar", { name: "Canvas tools" }).getByRole("button", { name: "Undo" })).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+Z");
+    expect(await shapeBoxById(page, "seed-1")).toEqual(before[0]);
+  });
+
+  test("Shift-marquee adds", async ({ page }) => {
+    const canvas = await open(page);
+    await canvas.locator('[data-shape-id="seed-4"]').click();
+    await expect(selected(canvas)).toHaveCount(1);
+    const { from, to } = await marqueeAround(page);
+    await dragBy(page, from, to, { modifiers: ["Shift"] });
+    await expect(selected(canvas)).toHaveCount(4);
+    // Without Shift the marquee replaces the selection.
+    await dragBy(page, from, to);
+    await expect(selected(canvas)).toHaveCount(3);
+    await expect(canvas.locator('[data-shape-id="seed-4"]')).not.toHaveAttribute("data-selected", "true");
+  });
+
+  test("a click on empty canvas clears the selection", async ({ page }) => {
+    const canvas = await open(page);
+    await expect(selected(canvas)).toHaveCount(1);
+    const stage = await canvas.boundingBox();
+    if (!stage) throw new Error("No canvas box");
+    await page.mouse.click(stage.x + stage.width - 60, stage.y + 60);
+    await expect(selected(canvas)).toHaveCount(0);
+    // A Shift-click on empty canvas keeps what is selected.
+    await canvas.locator('[data-shape-id="seed-2"]').click();
+    await page.keyboard.down("Shift");
+    await page.mouse.click(stage.x + stage.width - 60, stage.y + 60);
+    await page.keyboard.up("Shift");
+    await expect(selected(canvas)).toHaveCount(1);
+  });
+
+  test("Space-drag, middle-drag and the wheel pan, and a plain empty drag does not", async ({ page }) => {
+    const canvas = await open(page);
+    const stage = await canvas.boundingBox();
+    if (!stage) throw new Error("No canvas box");
+    const start = { x: stage.x + stage.width - 80, y: stage.y + 80 };
+    const home = await shapeBoxById(page, "seed-1");
+
+    // A plain drag on empty canvas is a marquee: nothing moves.
+    await dragBy(page, start, { x: start.x - 40, y: start.y + 30 });
+    expect(await shapeBoxById(page, "seed-1")).toEqual(home);
+
+    await page.keyboard.down("Space");
+    await dragBy(page, start, { x: start.x - 40, y: start.y + 30 });
+    await page.keyboard.up("Space");
+    const spaced = await shapeBoxById(page, "seed-1");
+    expect(spaced.x).toBeCloseTo(home.x - 40, 0);
+    expect(spaced.y).toBeCloseTo(home.y + 30, 0);
+
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down({ button: "middle" });
+    await page.mouse.move(start.x + 25, start.y + 15, { steps: 5 });
+    await page.mouse.up({ button: "middle" });
+    const middle = await shapeBoxById(page, "seed-1");
+    expect(middle.x).toBeCloseTo(spaced.x + 25, 0);
+    expect(middle.y).toBeCloseTo(spaced.y + 15, 0);
+
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.wheel(20, 50);
+    await expect.poll(async () => (await shapeBoxById(page, "seed-1")).y).toBeCloseTo(middle.y - 50, 0);
+    expect((await shapeBoxById(page, "seed-1")).x).toBeCloseTo(middle.x - 20, 0);
+    // Panning does not edit the board.
+    await canvas.locator('[data-shape-id="seed-1"]').click();
+    await expect(page.getByRole("complementary", { name: "Inspector" }).getByLabel("X position")).toHaveValue("80");
+  });
+
+  test("the hand tool pans, even over a shape, and Space does not pan while a button has focus", async ({ page }) => {
+    const canvas = await open(page);
+    const home = await shapeBoxById(page, "seed-1");
+    const inspectorX = page.getByRole("complementary", { name: "Inspector" }).getByLabel("X position");
+    await page.keyboard.press("h");
+    await expect(canvas).toHaveAttribute("data-tool", "hand");
+    await dragBy(page, centre(home), { x: centre(home).x + 50, y: centre(home).y + 20 });
+    const panned = await shapeBoxById(page, "seed-1");
+    expect(panned.x).toBeCloseTo(home.x + 50, 0);
+    expect(panned.y).toBeCloseTo(home.y + 20, 0);
+    // The shape did not move inside the board.
+    await expect(inspectorX).toHaveValue("80");
+    await page.keyboard.press("v");
+
+    // Focus on a button: Space belongs to the button, so a drag is a marquee and nothing pans.
+    const zoomIn = canvas.getByRole("button", { name: "Zoom in" });
+    await zoomIn.focus();
+    const stage = await canvas.boundingBox();
+    if (!stage) throw new Error("No canvas box");
+    const at = { x: stage.x + stage.width - 80, y: stage.y + 80 };
+    await page.keyboard.down("Space");
+    await dragBy(page, at, { x: at.x - 40, y: at.y + 30 });
+    await page.keyboard.up("Space");
+    expect(await shapeBoxById(page, "seed-1")).toEqual(panned);
+  });
+
+  test("arrow keys with nothing selected pan the view", async ({ page }) => {
+    const canvas = await open(page);
+    const home = await shapeBoxById(page, "seed-1");
+    // With a selection the arrows still nudge it, and the view stays.
+    await page.keyboard.press("ArrowRight");
+    await expect(page.getByRole("complementary", { name: "Inspector" }).getByLabel("X position")).toHaveValue("81");
+    await page.keyboard.press("ControlOrMeta+Z");
+    await page.keyboard.press("Escape");
+    await expect(selected(canvas)).toHaveCount(0);
+    await page.keyboard.press("ArrowRight");
+    await expect.poll(async () => (await shapeBoxById(page, "seed-1")).x).toBeCloseTo(home.x - 40, 0);
+    await page.keyboard.press("ArrowDown");
+    await expect.poll(async () => (await shapeBoxById(page, "seed-1")).y).toBeCloseTo(home.y - 40, 0);
+    await page.keyboard.press("Shift+ArrowLeft");
+    await expect.poll(async () => (await shapeBoxById(page, "seed-1")).x).toBeCloseTo(home.x - 40 + 200, 0);
+    await page.keyboard.press("ArrowUp");
+    await expect.poll(async () => (await shapeBoxById(page, "seed-1")).y).toBeCloseTo(home.y, 0);
+  });
+
+  test("Delete with nothing selected leaves the browser default alone", async ({ page }) => {
+    const canvas = await open(page);
+    const press = () =>
+      page.evaluate(() => {
+        const event = new KeyboardEvent("keydown", { key: "Delete", bubbles: true, cancelable: true });
+        document.body.dispatchEvent(event);
+        return event.defaultPrevented;
+      });
+    expect(await press()).toBe(true);
+    await expect(canvas.locator('[data-shape-id="seed-1"]')).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(selected(canvas)).toHaveCount(0);
+    expect(await press()).toBe(false);
+  });
+
+  test("dragging one of three selected shapes moves all three", async ({ page }) => {
+    const canvas = await open(page);
+    const { from, to } = await marqueeAround(page);
+    await dragBy(page, from, to);
+    await expect(selected(canvas)).toHaveCount(3);
+    const ids = ["seed-1", "seed-2", "seed-3", "seed-4"];
+    const before = await Promise.all(ids.map((id) => shapeBoxById(page, id)));
+    const grab = centre(before[1]);
+    await dragBy(page, grab, { x: grab.x + 60, y: grab.y + 40 });
+    const after = await Promise.all(ids.map((id) => shapeBoxById(page, id)));
+    for (const index of [0, 1, 2]) {
+      expect(after[index].x).toBeCloseTo(before[index].x + 60, 0);
+      expect(after[index].y).toBeCloseTo(before[index].y + 40, 0);
+    }
+    // The unselected one stayed, and the three are still selected.
+    expect(after[3]).toEqual(before[3]);
+    await expect(selected(canvas)).toHaveCount(3);
+    // One gesture is one history step.
+    await page.keyboard.press("ControlOrMeta+Z");
+    const undone = await Promise.all(ids.map((id) => shapeBoxById(page, id)));
+    expect(undone).toEqual(before);
+    await page.keyboard.press("ControlOrMeta+Shift+Z");
+    expect((await shapeBoxById(page, "seed-3")).y).toBeCloseTo(before[2].y + 40, 0);
+  });
+
+  test("a drag on an unselected shape selects it first, and a plain click on one of several collapses to it", async ({ page }) => {
+    const canvas = await open(page);
+    const d = await shapeBoxById(page, "seed-4");
+    await dragBy(page, centre(d), { x: centre(d).x + 30, y: centre(d).y + 20 });
+    await expect(selected(canvas)).toHaveCount(1);
+    await expect(canvas.locator('[data-shape-id="seed-4"]')).toHaveAttribute("data-selected", "true");
+    expect((await shapeBoxById(page, "seed-4")).x).toBeCloseTo(d.x + 30, 0);
+
+    const { from, to } = await marqueeAround(page);
+    await dragBy(page, from, to);
+    await expect(selected(canvas)).toHaveCount(3);
+    const b = await shapeBoxById(page, "seed-2");
+    await page.mouse.click(centre(b).x, centre(b).y);
+    await expect(selected(canvas)).toHaveCount(1);
+    await expect(canvas.locator('[data-shape-id="seed-2"]')).toHaveAttribute("data-selected", "true");
+    expect(await shapeBoxById(page, "seed-2")).toEqual(b);
+  });
+
+  test("a locked shape in the selection stays put", async ({ page }) => {
+    const canvas = await open(page, [
+      { x: 80, y: 80, w: 120, h: 80, text: "Card A" },
+      { x: 260, y: 80, w: 120, h: 80, text: "Card B" },
+      { x: 80, y: 200, w: 120, h: 80, text: "Locked C", locked: true },
+    ]);
+    // Layers reaches a locked shape; Shift-click on the canvas adds the others.
+    await page.getByRole("tab", { name: "Layers" }).click();
+    await page.getByRole("button", { name: "Layer rect" }).nth(2).click();
+    await canvas.locator('[data-shape-id="seed-1"]').click({ modifiers: ["Shift"] });
+    await canvas.locator('[data-shape-id="seed-2"]').click({ modifiers: ["Shift"] });
+    await expect(selected(canvas)).toHaveCount(3);
+    const ids = ["seed-1", "seed-2", "seed-3"];
+    const before = await Promise.all(ids.map((id) => shapeBoxById(page, id)));
+    const grab = centre(before[0]);
+    await dragBy(page, grab, { x: grab.x + 50, y: grab.y + 30 });
+    const after = await Promise.all(ids.map((id) => shapeBoxById(page, id)));
+    for (const index of [0, 1]) {
+      expect(after[index].x).toBeCloseTo(before[index].x + 50, 0);
+      expect(after[index].y).toBeCloseTo(before[index].y + 30, 0);
+    }
+    expect(after[2]).toEqual(before[2]);
+    // A marquee over all three takes the two that are free.
+    const stage = await canvas.boundingBox();
+    if (!stage) throw new Error("No canvas box");
+    await page.mouse.click(stage.x + stage.width - 60, stage.y + 60);
+    await dragBy(page, { x: stage.x + 4, y: stage.y + 4 }, { x: stage.x + stage.width - 100, y: stage.y + stage.height - 140 });
+    await expect(selected(canvas)).toHaveCount(2);
+    await expect(canvas.locator('[data-shape-id="seed-3"]')).not.toHaveAttribute("data-selected", "true");
+  });
+
+  test("in Slides view the empty drag pans and a toast names Freeform", async ({ page }) => {
+    const canvas = await open(
+      page,
+      [
+        { kind: "frame", x: 0, y: 0, w: 640, h: 360, text: "", slide: true },
+        { kind: "frame", x: 0, y: 0, w: 640, h: 360, text: "", slide: true },
+      ],
+      { mode: "slides" },
+    );
+    const frame = await shapeBoxById(page, "seed-1");
+    const stage = await canvas.boundingBox();
+    if (!stage) throw new Error("No canvas box");
+    const start = { x: stage.x + stage.width / 2, y: Math.min(stage.y + stage.height - 140, frame.y + frame.height + 60) };
+    await dragBy(page, start, { x: start.x + 50, y: start.y - 20 });
+    const moved = await shapeBoxById(page, "seed-1");
+    expect(moved.x).toBeCloseTo(frame.x + 50, 0);
+    expect(moved.y).toBeCloseTo(frame.y - 20, 0);
+    await expect(page.getByText("Switch to Freeform to select several, snap, align or group.")).toBeVisible();
+    // Nothing got selected by the drag.
+    await expect(selected(canvas)).toHaveCount(1);
+  });
+});
