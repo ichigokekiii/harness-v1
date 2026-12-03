@@ -11,6 +11,8 @@ export { StatTile } from "./stat-tile";
 export type { Delta } from "./stat-tile";
 export { EmptyState, ErrorState, Skeleton } from "./states";
 export { Drawer } from "./drawer";
+export { Menu } from "./menu";
+export type { MenuEntry } from "./menu";
 export { RowMenu } from "./row-menu";
 export type { RowMenuItem } from "./row-menu";
 export { Tabs } from "./tabs";

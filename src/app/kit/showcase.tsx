@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { RankedBars, Sparkline, StackedBars, StatusPill } from "@/components/charts";
 import { useToast } from "@/components/providers";
-import { Badge, Button, Card, CardHeader, ConfirmDialog, DataTable, Drawer, EmptyState, ErrorState, Field, RowMenu, Skeleton, StatTile, Tabs, inputClass, type Column } from "@/components/ui";
+import { Badge, Button, Card, CardHeader, ConfirmDialog, DataTable, Drawer, EmptyState, ErrorState, Field, Menu, RowMenu, Skeleton, StatTile, Tabs, inputClass, type Column, type MenuEntry } from "@/components/ui";
 
 type Doc = { id: string; title: string; status: "Approved" | "Waiting" | "Removed from search"; approved: string; pages: number };
 
@@ -42,6 +42,22 @@ export function KitShowcase() {
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<"active" | "pending" | "disabled">("pending");
   const [drawer, setDrawer] = useState(false);
+  const [menu, setMenu] = useState<{ at: { x: number; y: number } | { anchor: HTMLElement }; from: HTMLElement } | null>(null);
+  const [lastAction, setLastAction] = useState<{ name: string; runs: number } | null>(null);
+  const [grid, setGrid] = useState(true);
+  const run = (name: string, extra?: () => void) => () => {
+    extra?.();
+    setLastAction((last) => ({ name, runs: (last?.runs ?? 0) + 1 }));
+  };
+  const menuEntries: MenuEntry[] = [
+    { type: "item", label: "Cut", shortcut: "⌘X", onSelect: run("Cut") },
+    { type: "item", label: "Copy", shortcut: "⌘C", onSelect: run("Copy") },
+    { type: "item", label: "Paste", shortcut: "⌘V", onSelect: run("Paste") },
+    { type: "separator" },
+    { type: "item", label: "Delete", shortcut: "⌫", tone: "danger", onSelect: run("Delete") },
+    { type: "item", label: "Duplicate", shortcut: "⌘D", disabled: true, onSelect: run("Duplicate") },
+    { type: "item", label: "Show grid", checked: grid, onSelect: run("Show grid", () => setGrid((on) => !on)) },
+  ];
   const withMenu: Column<Doc>[] = [
     ...columns,
     {
@@ -175,6 +191,43 @@ export function KitShowcase() {
         <Drawer open={drawer} title="Invite person" onClose={() => setDrawer(false)}>
           <Field label="Name">{(props) => <input {...props} className={inputClass} />}</Field>
         </Drawer>
+      </Section>
+
+      <Section title="Menu" note="Opens at the pointer or under a button. Arrows, Home, End and a typed letter move; Enter or Space runs an item; Esc, Tab or a click outside closes it.">
+        <div className="flex flex-wrap items-start gap-4">
+          <div
+            role="region"
+            aria-label="Right-click area"
+            tabIndex={0}
+            className="flex h-40 min-w-0 grow basis-64 items-center justify-center rounded-panel bg-soft text-14 text-secondary"
+            onContextMenu={(event) => {
+              event.preventDefault();
+              setMenu({ at: { x: event.clientX, y: event.clientY }, from: event.currentTarget });
+            }}
+          >
+            Right-click anywhere in this box
+          </div>
+          <Button
+            variant="secondary"
+            aria-haspopup="menu"
+            onClick={(event) => {
+              const button = event.currentTarget;
+              setMenu((current) => (current && "anchor" in current.at ? null : { at: { anchor: button }, from: button }));
+            }}
+          >
+            Open edit menu
+          </Button>
+        </div>
+        <p className="mt-3 text-13 text-muted" aria-live="polite">
+          {lastAction ? `Last action: ${lastAction.name}, ${lastAction.runs} ${lastAction.runs === 1 ? "run" : "runs"}` : "No action yet"}
+        </p>
+        <Menu
+          label="Edit actions"
+          at={menu?.at ?? null}
+          entries={menuEntries}
+          onClose={() => setMenu(null)}
+          restoreFocus={menu?.from}
+        />
       </Section>
 
       <Section title="Data table" note="Search, filter chips with counts, sortable headers, row selection with a bulk bar, 25 per page. Stacks into cards on a phone.">
