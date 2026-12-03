@@ -669,7 +669,6 @@ function RenameRow({ title, onSave, onCancel }: { title: string; onSave: (title:
 }
 
 function AccountRow({ me, collapsed, onSignedOut }: { me: Me; collapsed: boolean; onSignedOut: () => void }) {
-  const client = useQueryClient();
   const { resolvedTheme, setTheme } = useTheme();
   const ready = useSyncExternalStore(
     () => () => undefined,
@@ -704,8 +703,7 @@ function AccountRow({ me, collapsed, onSignedOut }: { me: Me; collapsed: boolean
 
   async function signOut() {
     await call("/api/auth/logout", { method: "POST", body: {} });
-    // The cache holds this person's chats, titles and answers. The next sign-in must not see them, even for a moment.
-    client.clear();
+    // The cache is cleared on the next sign-in (login-screen.tsx), once no shell query is mounted to refetch into a 401.
     onSignedOut();
   }
 

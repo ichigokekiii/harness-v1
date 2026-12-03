@@ -635,6 +635,7 @@ export async function handle(method: string, parts: string[], request: Request) 
       let missing = false;
       let unapproved = false;
       let shared = false;
+      let notPersonal = false;
       updateDb((next) => {
         const doc = next.documents.find((item) => item.id === parts[1] && item.ownerId === session.userId);
         if (!doc) {
@@ -642,7 +643,11 @@ export async function handle(method: string, parts: string[], request: Request) 
           return;
         }
         // One request at a time, and none for a page the school already took: a double click or a script must not queue two.
-        if (doc.shareStatus === "pending" || doc.shareStatus === "approved" || doc.scope !== "personal") {
+        if (doc.scope !== "personal") {
+          notPersonal = true;
+          return;
+        }
+        if (doc.shareStatus === "pending" || doc.shareStatus === "approved") {
           shared = true;
           return;
         }
@@ -680,6 +685,7 @@ export async function handle(method: string, parts: string[], request: Request) 
         });
       });
       if (missing) return fail("Document not found.", 404);
+      if (notPersonal) return fail("Only a personal page can be shared.", 409);
       if (shared) return fail("This page is already shared or waiting for review.", 409);
       if (unapproved) return fail("This page can be shared once your school has approved it.", 409);
       return json({ status: "pending" });

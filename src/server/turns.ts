@@ -128,13 +128,15 @@ export function finishTurn(db: DB, input: FinishInput): void {
   if (end.status === "error") return;
   // One row per message id: asking a known question again is a new question, but the row that already names the message keeps it.
   const claimed = questionRow(db, message.id) !== undefined;
+  // The question sits just before its answer. If the answer is not in the chat, file the row under the question itself.
+  const asked = (thread?.messages.findIndex((item) => item.id === message.id) ?? -1) - 1;
   addAudit(db, {
     actor: session.name,
     action: "ask",
     actorId: session.userId,
     detail: question.slice(0, 120),
     institutionId: school,
-    meta: { kind: "question", topic: thread ? topicAt(thread, Math.max(0, thread.messages.findIndex((item) => item.id === message.id) - 1)) : questionTopic(question), answered, documentIds, ...(claimed ? {} : { messageId: message.id }), ...outOfScope },
+    meta: { kind: "question", topic: asked >= 0 && thread ? topicAt(thread, asked) : questionTopic(question), answered, documentIds, ...(claimed ? {} : { messageId: message.id }), ...outOfScope },
   });
 }
 

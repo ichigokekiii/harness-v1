@@ -779,7 +779,8 @@ test.describe("chat", () => {
       await page.getByLabel("Password").fill("123456");
       await page.getByRole("button", { name: "Log in" }).click();
       await page.waitForURL((url) => !url.pathname.startsWith("/login"));
-      await page.waitForTimeout(600);
+      // The sidebar must be on screen before the absence means anything.
+      await expect(page.getByRole("complementary").first()).toBeVisible();
       await expect(page.getByText("Grade 7 ecosystems", { exact: true })).toHaveCount(0);
       release();
     });
