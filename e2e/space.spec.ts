@@ -344,7 +344,7 @@ async function openTimed(page: Page, shapes: Partial<Shape>[] = cards.slice(0, 3
   await page.goto(`/space/${boardId}`);
   await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
   await expect(page.getByRole("complementary", { name: "Inspector" }).getByLabel("X position")).toHaveValue("80");
-  await page.waitForLoadState("networkidle");
+  await settle(page);
   await page.clock.pauseAt(new Date(Date.now() + 5_000));
   return { boardId, puts, inspector: page.getByRole("complementary", { name: "Inspector" }) };
 }
@@ -367,7 +367,7 @@ test.describe("Autosave, Save and Discard", () => {
     await page.goto("/space/board-ecosystems");
     await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
     await expect(page.getByRole("complementary", { name: "Inspector" }).getByLabel("X position")).toBeVisible();
-    await page.waitForLoadState("networkidle");
+    await settle(page);
     await page.clock.pauseAt(new Date(Date.now() + 1_000));
     await page.clock.runFor(5000);
     expect(puts).toEqual([]);
@@ -599,7 +599,7 @@ test.describe("Autosave, Save and Discard", () => {
     // The person went on with the reload, and the page sent the pending edit as it left (pagehide), so it is not lost.
     await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
     await expect(inspector.getByLabel("X position")).toHaveValue("150");
-    await page.waitForLoadState("networkidle");
+    await settle(page);
     await page.clock.pauseAt(new Date(Date.now() + 5_000));
     await inspector.getByRole("heading", { name: "Inspector" }).click();
     await setX(page, 160);
@@ -665,7 +665,7 @@ test.describe("Autosave, Save and Discard", () => {
     const title = page.getByRole("textbox", { name: "Board title" });
     await expect(title).toHaveValue("Board Bravo");
     await expect(page.getByRole("complementary", { name: "Inspector" }).getByLabel("X position")).toHaveValue("80");
-    await page.waitForLoadState("networkidle");
+    await settle(page);
     await page.clock.pauseAt(new Date(Date.now() + 5_000));
 
     await page.getByRole("button", { name: "Expand sidebar" }).click();
@@ -846,7 +846,7 @@ test.describe("Review fixes", () => {
     const x = inspector.getByLabel("X position");
     await expect(x).toBeVisible();
     const original = await x.inputValue();
-    await page.waitForLoadState("networkidle");
+    await settle(page);
     await page.clock.pauseAt(new Date(Date.now() + 5_000));
     await setX(page, 555);
     // The flush answers only after the store holds the other board, so the cache cannot borrow `saved` from the store.
@@ -3042,7 +3042,8 @@ test.describe("Layers", () => {
     const puts = watchPuts(page);
     await page.goto(`/space/${boardId}`);
     await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
-    await page.waitForLoadState("networkidle");
+    await expect(page.getByRole("complementary", { name: "Inspector" }).getByLabel("X position")).toBeVisible();
+    await settle(page);
     await page.clock.pauseAt(new Date(Date.now() + 5_000));
     await page.getByRole("tab", { name: "Layers" }).click();
     await lock(page, "Card A").click();
@@ -3243,8 +3244,12 @@ test.describe("Keyboard and help", () => {
     await page.keyboard.press("Shift+Slash");
     await expect(sheet(page)).toHaveCount(0);
     await page.setViewportSize({ width: 375, height: 812 });
+    // The pane tabs appear in the same render that turns the phone gate on. Press the key only after it.
+    await expect(page.getByRole("button", { name: "canvas", exact: true })).toBeVisible();
+    await settle(page);
     await page.getByRole("textbox", { name: "Board title" }).blur();
     await page.keyboard.press("Shift+Slash");
+    await settle(page);
     await expect(sheet(page)).toHaveCount(0);
   });
 
