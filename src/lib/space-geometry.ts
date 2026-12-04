@@ -128,12 +128,17 @@ export function selectableChildren(shapes: Shape[], scopeId: string | null, mode
     .map((shape) => shape.id);
 }
 
-/** Whether the canvas draws this shape's place in the board. Freeform draws every shape; Slides only the top-level frames and what is inside them. An unknown id is false. */
-export function isDrawn(shapes: Shape[], mode: Board["mode"], id: string): boolean {
+/**
+ * Whether the canvas shows this shape's own x, y, width, height and rotation as stored, so editing them changes what is on screen.
+ * Freeform shows every shape as stored. In Slides a top-level frame sits in the strip (`displayLayout` replaces its box) and anything else
+ * at the top level is not drawn, so only a part inside a top-level frame has a shown place. An unknown id is false.
+ */
+export function placeIsShown(shapes: Shape[], mode: Board["mode"], id: string): boolean {
   const byId = indexOf(shapes);
   const shape = byId.get(id);
   if (!shape) return false;
-  return mode !== "slides" || chainOf(byId, shape).at(-1)?.kind === "frame";
+  if (mode !== "slides") return true;
+  return parentOf(byId, shape) !== null && chainOf(byId, shape).at(-1)?.kind === "frame";
 }
 
 /** The shape a board opens with selected: the first one that is drawn and not hidden (Slides: the first top-level frame). Null when there is none. */

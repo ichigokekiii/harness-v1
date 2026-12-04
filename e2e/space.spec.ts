@@ -843,12 +843,14 @@ test.describe("Review fixes", () => {
     await page.goto("/space/board-ecosystems");
     const title = page.getByRole("textbox", { name: "Board title" });
     const inspector = page.getByRole("complementary", { name: "Inspector" });
-    const x = inspector.getByLabel("X position");
+    // The slide's place is not editable in Slides, so the edit is to its text.
+    const x = inspector.getByLabel("Text", { exact: true });
     await expect(x).toBeVisible();
     const original = await x.inputValue();
     await settle(page);
     await page.clock.pauseAt(new Date(Date.now() + 5_000));
-    await setX(page, 555);
+    await x.fill("Edited headline");
+    await settle(page);
     // The flush answers only after the store holds the other board, so the cache cannot borrow `saved` from the store.
     let release: () => void = () => undefined;
     const gate = new Promise<void>((resolve) => {
@@ -874,7 +876,7 @@ test.describe("Review fixes", () => {
     await expect(page).toHaveURL(/\/space\/board-ecosystems$/);
     await expect(async () => {
       await page.clock.runFor(50);
-      await expect(x).toHaveValue("555", { timeout: 500 });
+      await expect(x).toHaveValue("Edited headline", { timeout: 500 });
     }).toPass();
     await expect(badge(page)).toBeVisible();
     await inspector.getByRole("button", { name: "Discard" }).click();
@@ -1329,7 +1331,7 @@ test.describe("Pointer and tools", () => {
     const moved = await shapeBoxById(page, "seed-1");
     expect(moved.x).toBeCloseTo(frame.x + 50, 0);
     expect(moved.y).toBeCloseTo(frame.y - 20, 0);
-    await expect(page.getByText("Switch to Freeform to select several, snap, align or group.")).toBeVisible();
+    await expect(page.getByRole("status").getByText("Switch to Freeform to select several, snap, align or group.")).toBeVisible();
     // Nothing got selected by the drag.
     await expect(selected(canvas)).toHaveCount(1);
   });
@@ -2488,7 +2490,8 @@ test.describe("Context menu", () => {
     await page.keyboard.press("Escape");
     // The chord says why.
     await page.keyboard.press("ControlOrMeta+g");
-    await expect(page.getByText(note, { exact: true })).toBeVisible();
+    // The inspector says it too, so the toast is found by its role.
+    await expect(page.getByRole("status").getByText(note, { exact: true })).toBeVisible();
   });
 
   test("the menu closes on wheel", async ({ page }) => {
@@ -2662,8 +2665,8 @@ test.describe("Guides and snapping", () => {
     await expect(field(page, "Height")).toHaveValue("80");
   });
 
-  test("in Slides view nothing snaps", async ({ page }) => {
-    // Stored x values that would line up in Freeform: the first frame ends 3 short of the second.
+  test("in Slides view nothing snaps, and a slide does not move", async ({ page }) => {
+    // Stored x values that would line up in Freeform: the first frame ends 3 short of the second. A slide sits in its strip whatever it stores, so the drag moves nothing.
     const canvas = await open(
       page,
       [
@@ -2673,13 +2676,16 @@ test.describe("Guides and snapping", () => {
       { mode: "slides" },
     );
     const z = await scaleOf(page, "seed-1", 640);
-    const from = centre(await shapeBoxById(page, "seed-1"));
+    const start = await shapeBoxById(page, "seed-1");
+    const from = centre(start);
     await page.mouse.move(from.x, from.y);
     await page.mouse.down();
     await page.mouse.move(from.x + 697 * z, from.y, { steps: 8 });
     await expect(canvas.locator("[data-guide]")).toHaveCount(0);
     await page.mouse.up();
-    await expect(field(page, "X position")).toHaveValue("697");
+    await expect(field(page, "X position")).toHaveValue("0");
+    await expect(canvas.locator("[data-guide]")).toHaveCount(0);
+    expect((await shapeBoxById(page, "seed-1")).x).toBeCloseTo(start.x, 0);
   });
 
   test("a rotated shape does not snap on resize", async ({ page }) => {
@@ -3637,9 +3643,9 @@ test.describe("Fix wave 2: keys, Slides, frames and hidden", () => {
     await expect(toast(page, "Switch to Freeform to select several, snap, align or group.")).toBeVisible();
     await expect(undo(page)).toBeDisabled();
     await expect(inspector.getByLabel("X position")).toHaveValue("10");
-    // The frame beside it still takes the arrow, and its fields are on.
+    // The slide beside it sits in the strip whatever it stores, so its place fields wait for Freeform too.
     await layerRow(page, "Frame").click();
-    await expect(inspector.getByLabel("X position")).toBeEnabled();
+    await expect(inspector.getByLabel("X position")).toBeDisabled();
     expect(await selectedIdsOf(canvas)).toEqual(["seed-1"]);
   });
 
@@ -3968,5 +3974,165 @@ test.describe("Fix wave 2: menus, sign-out, limits and sync", () => {
     await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
     await settle(page);
     expect(puts).toHaveLength(count);
+  });
+});
+
+test.describe("Fix wave 3: Slides geometry, paste origin, sign-out, flush and retries", () => {
+  const undo = (page: Page) => history(page).getByRole("button", { name: "Undo", exact: true });
+  const toast = (page: Page, text: string) => page.getByRole("status").getByText(text, { exact: true });
+  const FREEFORM = "Switch to Freeform to select several, snap, align or group.";
+  const selectedIdsOf = (canvas: Locator) => canvas.locator('[data-selected="true"]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-shape-id")));
+
+  test("in Slides a slide's place cannot be edited, and its text still can", async ({ page }) => {
+    await login(page, "faculty");
+    const boardId = await seedBoard(
+      page,
+      [
+        { kind: "frame", x: 0, y: 0, w: 640, h: 360, text: "Slide one", slide: true },
+        { kind: "frame", x: 0, y: 0, w: 640, h: 360, text: "Slide two", slide: true },
+      ],
+      { mode: "slides" },
+    );
+    await page.goto(`/space/${boardId}`);
+    const canvas = page.getByRole("region", { name: "Canvas" });
+    await expect(canvas.locator('[data-shape-id="seed-1"]')).toBeVisible();
+    expect(await selectedIdsOf(canvas)).toEqual(["seed-1"]);
+    const inspector = page.getByRole("complementary", { name: "Inspector" });
+    for (const name of ["X position", "Y position", "Width", "Height", "Rotation in degrees"]) await expect(inspector.getByLabel(name)).toBeDisabled();
+    await expect(inspector.getByText(FREEFORM, { exact: true })).toBeVisible();
+    // An arrow says why, once per press, and leaves no step and no badge.
+    await page.keyboard.press("ArrowRight");
+    await expect(toast(page, FREEFORM)).toBeVisible();
+    await expect(undo(page)).toBeDisabled();
+    await expect(page.getByText("Edits since last save", { exact: true })).toHaveCount(0);
+    // A drag on the slide, a pull on its corner and a pull on its rotate handle change nothing either.
+    const box = await shapeBoxById(page, "seed-1");
+    // The margin of the slide, outside its text part (which is a part of the slide and does move).
+    const edge = { x: box.x + box.width * 0.98, y: box.y + box.height * 0.97 };
+    await dragBy(page, edge, { x: edge.x + 60, y: edge.y + 40 });
+    await dragBy(page, { x: box.x + box.width, y: box.y + box.height }, { x: box.x + box.width + 50, y: box.y + box.height + 30 });
+    await dragBy(page, { x: box.x + box.width / 2, y: box.y - 32 }, { x: box.x + box.width, y: box.y - 10 });
+    await expect(undo(page)).toBeDisabled();
+    await expect(page.getByText("Edits since last save", { exact: true })).toHaveCount(0);
+    expect(await selectedIdsOf(canvas)).toEqual(["seed-1"]);
+    // Its text is still editable, and that is an edit.
+    await inspector.getByLabel("Text", { exact: true }).fill("Slide one, revised");
+    await expect(page.getByText("Edits since last save", { exact: true })).toBeVisible();
+    await expect(undo(page)).toBeEnabled();
+  });
+
+  test("a nested frame can be pasted inside a frame or a group, a slide cannot", async ({ page }) => {
+    await login(page, "faculty");
+    const boardId = await seedBoard(page, [
+      { kind: "frame", x: 40, y: 40, w: 400, h: 300, text: "" },
+      { kind: "frame", parentId: "seed-1", x: 20, y: 60, w: 120, h: 80, text: "" },
+      { kind: "text", parentId: "seed-1", x: 200, y: 20, w: 100, h: 30, text: "Note" },
+      { kind: "group", x: 520, y: 40, w: 160, h: 100, text: "" },
+      { kind: "text", parentId: "seed-4", x: 0, y: 0, w: 100, h: 60, text: "Kid" },
+    ]);
+    await page.goto(`/space/${boardId}`);
+    const canvas = page.getByRole("region", { name: "Canvas" });
+    await expect(canvas.locator('[data-shape-id="seed-1"]')).toBeVisible();
+    await page.getByRole("tab", { name: "Layers" }).click();
+    const frameRows = page.getByRole("button", { name: "Layer Frame", exact: true });
+    const pick = async (id: string) => {
+      for (const row of await frameRows.all()) {
+        await row.click();
+        if ((await selectedIdsOf(canvas)).join() === id) return;
+      }
+      throw new Error(`No frame row selects ${id}`);
+    };
+    const layer = (name: string) => page.getByRole("button", { name: `Layer ${name}`, exact: true });
+    await pick("seed-2");
+    await page.keyboard.press("ControlOrMeta+c");
+    await layer("Note").click();
+    await page.keyboard.press("ControlOrMeta+v");
+    await expect(canvas.locator("[data-shape-id]")).toHaveCount(6);
+    await layer("Kid").click();
+    await page.keyboard.press("ControlOrMeta+v");
+    await expect(canvas.locator("[data-shape-id]")).toHaveCount(7);
+    await expect(toast(page, "Frames stay on the board's top level.")).toHaveCount(0);
+    // The top-level frame is a slide: it stays at the top level.
+    await pick("seed-1");
+    await page.keyboard.press("ControlOrMeta+c");
+    await layer("Kid").click();
+    await page.keyboard.press("ControlOrMeta+v");
+    await expect(toast(page, "Frames stay on the board's top level.").first()).toBeVisible();
+    await expect(canvas.locator("[data-shape-id]")).toHaveCount(7);
+  });
+
+  test("sign-out does not wait for a save that never answers", async ({ page }) => {
+    const { puts } = await openTimed(page);
+    await page.route(/\/api\/harness\/boards\/[^/]+$/, (route) => (route.request().method() === "PUT" ? new Promise<void>(() => {}) : route.continue()));
+    await setX(page, 321);
+    await page.getByRole("button", { name: /Demo Teacher/ }).last().click();
+    await page.getByRole("menuitem", { name: "Log out" }).click();
+    await expect.poll(() => puts.length).toBe(1);
+    await settle(page);
+    // Short of 3 s it is still waiting.
+    await page.clock.runFor(1500);
+    await settle(page);
+    await expect(page).not.toHaveURL(/\/login/);
+    await page.clock.runFor(1600);
+    await page.waitForURL(/\/login/, { timeout: 10_000 });
+  });
+
+  test("hiding the page during a drag sends nothing, and the dropped shape goes out once", async ({ page }) => {
+    const { puts } = await openTimed(page);
+    const box = await shapeBox(page, "Card A");
+    const from = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x + 80, from.y + 20, { steps: 6 });
+    await settle(page);
+    await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+    await settle(page);
+    // A round trip to the server after the event: a request the event started would have been seen by now.
+    await page.evaluate(() => fetch("/api/harness/boards").then((response) => response.status));
+    expect(puts).toHaveLength(0);
+    await page.mouse.move(from.x + 140, from.y + 20, { steps: 6 });
+    await page.mouse.up();
+    await settle(page);
+    await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+    await expect.poll(() => puts.length).toBe(1);
+    expect(puts[0].shapes[0].x).toBeGreaterThan(80 + 100);
+  });
+
+  test("autosave stops retrying after six failures, and the next edit or a Save starts it again", async ({ page }) => {
+    const { puts } = await openTimed(page);
+    let refuse = true;
+    await page.route(/\/api\/harness\/boards\/[^/]+$/, (route) => {
+      if (route.request().method() !== "PUT" || !refuse) return route.continue();
+      return route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "down" }) });
+    });
+    await setX(page, 140);
+    await page.clock.runFor(1000);
+    await expect.poll(() => puts.length).toBe(1);
+    // The waits are 2 s, 4 s, 8 s, 16 s, 16 s. A request is seen before its failure has armed the next timer, so time moves in small steps until the next try goes out.
+    for (const attempt of [2, 3, 4, 5, 6]) {
+      await expect.poll(async () => {
+        await page.clock.runFor(2000);
+        return puts.length;
+      }, { timeout: 30_000, intervals: [50] }).toBe(attempt);
+    }
+    for (let round = 0; round < 6; round += 1) {
+      await page.clock.runFor(20_000);
+      await settle(page);
+    }
+    expect(puts).toHaveLength(6);
+    await expect(status(page)).toHaveText("Not saved");
+    // An explicit Save is one more try, and a failed one starts the slow retries over.
+    await headerSave(page).click();
+    await expect.poll(() => puts.length).toBe(7);
+    await expect(status(page)).toHaveText("Not saved");
+    await expect.poll(async () => {
+      await page.clock.runFor(500);
+      return puts.length;
+    }, { timeout: 15_000, intervals: [50] }).toBe(8);
+    // The next edit is saved after the usual wait, and when it works the board is saved.
+    refuse = false;
+    await setX(page, 150);
+    await page.clock.runFor(1100);
+    await expect(status(page)).toHaveText("Saved");
   });
 });

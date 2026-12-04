@@ -17,11 +17,13 @@ type ClipboardState = {
   shapes: Shape[];
   /** The ids of the roots in `shapes`, in board order. */
   roots: string[];
+  /** Where each root in `roots` sat when it was copied: its parent's id, or null at the top level. A frame that sat at the top level is a slide and stays there. */
+  parents: Record<string, string | null>;
   /** How many times this copy has been pasted. Paste n lands 10 px times n along from the original. */
   pastes: number;
 };
 
-export const useSpaceClipboard = create<ClipboardState>(() => ({ shapes: [], roots: [], pastes: 0 }));
+export const useSpaceClipboard = create<ClipboardState>(() => ({ shapes: [], roots: [], parents: {}, pastes: 0 }));
 
 /**
  * What a clipboard action did: `nothing` had nothing to act on, `slides` was refused because Slides only holds whole slides,
@@ -31,7 +33,7 @@ export type ClipResult = "done" | "nothing" | "slides" | "frame" | "full";
 
 /** Forgets the copied shapes. The clipboard outlives a board, so it is emptied when a person signs out or in. */
 export function resetClipboard(): void {
-  useSpaceClipboard.setState({ shapes: [], roots: [], pastes: 0 });
+  useSpaceClipboard.setState({ shapes: [], roots: [], parents: {}, pastes: 0 });
 }
 
 /** One paste or duplicate moves the copy this far down and right, in world pixels. */
@@ -50,7 +52,16 @@ const openParent = (shapes: Shape[], id: string | null | undefined) => (id && !i
 
 function remember(shapes: Shape[], roots: string[]) {
   const held = cloneSubtrees(shapes, roots, { offset: { x: 0, y: 0 }, parentId: null, newId: clipId });
-  useSpaceClipboard.setState({ shapes: held, roots: rootIdsOf(held), pastes: 0 });
+  const heldRoots = rootIdsOf(held);
+  // The copies come back in board order, and so does the list of roots here, so they line up one to one.
+  const origin = new Set(roots);
+  const originals = shapes.filter((shape) => origin.has(shape.id));
+  const parents: Record<string, string | null> = {};
+  heldRoots.forEach((id, index) => {
+    const parentId = originals[index]?.parentId;
+    parents[id] = parentId && shapes.some((shape) => shape.id === parentId) ? parentId : null;
+  });
+  useSpaceClipboard.setState({ shapes: held, roots: heldRoots, parents, pastes: 0 });
 }
 
 /** Adds the copies on top as one history step and selects them. `full` when the board could not hold them, and then nothing changes. */
@@ -93,13 +104,13 @@ export function cutSelection(): ClipResult {
  */
 export function pasteClipboard(): ClipResult {
   const { board, selectedIds } = useSpace.getState();
-  const { shapes: held, roots, pastes } = useSpaceClipboard.getState();
+  const { shapes: held, roots, parents, pastes } = useSpaceClipboard.getState();
   if (!board || !roots.length) return "nothing";
   const slides = board.mode === "slides";
   if (slides && !roots.every((id) => isSlide(held.find((shape) => shape.id === id)))) return "slides";
   const scope = slides ? null : openParent(board.shapes, scopeOf(selectedIds, board.shapes));
-  // A slide pasted into a group or a frame would stop being one (the clipboard keeps no memory of where a frame sat, so any frame counts).
-  if (scope && roots.some((id) => held.find((shape) => shape.id === id)?.kind === "frame")) return "frame";
+  // A slide pasted into a group or a frame would stop being one. A frame that was already inside something when it was copied was not a slide, so it can go inside.
+  if (scope && roots.some((id) => held.find((shape) => shape.id === id)?.kind === "frame" && !parents[id])) return "frame";
   const next = pastes + 1;
   // The clipboard's shapes sit beside the board's, so the scope and the world positions resolve in one list.
   const copies = cloneSubtrees([...board.shapes, ...held], roots, { offset: { x: next * STEP, y: next * STEP }, parentId: scope, newId: newShapeId });

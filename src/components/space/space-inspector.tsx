@@ -9,7 +9,7 @@ import type { BoardSync } from "@/components/space/use-board-sync";
 import { Button } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import type { Shape } from "@/lib/domain";
-import { boundsOf, isDrawn, worldOf } from "@/lib/space-geometry";
+import { boundsOf, placeIsShown, worldOf } from "@/lib/space-geometry";
 import { MAX_TEXT } from "@/lib/space-limits";
 import { type Align, hiddenIds, lockSource, lockedIds, selectionRoots } from "@/lib/space-ops";
 
@@ -25,8 +25,8 @@ export function SpaceInspector({ hidden, onRevise, sync }: { hidden: boolean; on
   const closeEdit = useSpace((state) => state.closeEdit);
   const toggleLock = useSpace((state) => state.toggleLock);
   const selected = board.shapes.find((shape) => shape.id === primary) ?? null;
-  /** Slides draws only its frames: the place and size of anything else is stored but never shown, so those fields wait for Freeform. */
-  const undrawn = selected ? !isDrawn(board.shapes, board.mode, selected.id) : false;
+  /** In Slides a slide sits in the strip and anything else at the top level is not drawn, so the place, size and turn of either are stored but never shown: those fields wait for Freeform. */
+  const undrawn = selected ? !placeIsShown(board.shapes, board.mode, selected.id) : false;
   /** The shape whose lock applies here: the selection itself, or the nearest locked parent. */
   const lockedBy = selected ? lockSource(board.shapes, selected.id) : null;
   /** One undo step per control: a drag or a run of typing coalesces until the field loses focus. */

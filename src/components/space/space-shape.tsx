@@ -6,7 +6,7 @@ import { MIN_H, MIN_W, STROKE_WIDTH, rotateVec } from "@/components/space/space-
 import { trackPointer } from "@/components/space/use-pointer-drag";
 import { cn } from "@/lib/cn";
 import type { Shape } from "@/lib/domain";
-import { resolveTarget, scopeOf, snapMove, snapResize, snapTargets, worldDeltaToLocal } from "@/lib/space-geometry";
+import { placeIsShown, resolveTarget, scopeOf, snapMove, snapResize, snapTargets, worldDeltaToLocal } from "@/lib/space-geometry";
 import { isLocked, strokeExtent } from "@/lib/space-ops";
 
 const corners = ["nw", "ne", "sw", "se"] as const;
@@ -97,6 +97,8 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0, lockedAbo
   const locked = lockedAbove || shape.locked === true;
   /** Frames and groups hold other shapes, so they are groups, not buttons (axe nested-interactive). */
   const container = shape.kind === "frame" || shape.kind === "group";
+  /** In Slides a slide sits in the strip whatever its stored box, so moving, resizing or turning it would change data nothing shows. Only what is inside a slide has a place to edit. */
+  const placeEditable = board?.mode !== "slides" || Boolean(shape.parentId);
   /** A drawing is its polyline alone: no border, fill or text. */
   const drawing = shape.kind === "draw";
 
@@ -118,7 +120,7 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0, lockedAbo
 
   function startResize(corner: Corner, event: React.PointerEvent<HTMLSpanElement>) {
     event.stopPropagation();
-    if (!board) return;
+    if (!board || !placeEditable) return;
     const before = snapshot(board);
     const start = { x: event.clientX, y: event.clientY, sx: shape.x, sy: shape.y, w: shape.w, h: shape.h };
     const sign = cornerSign[corner];
@@ -154,7 +156,7 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0, lockedAbo
   function startRotate(event: React.PointerEvent<HTMLSpanElement>) {
     event.stopPropagation();
     const host = event.currentTarget.parentElement;
-    if (!board || !host) return;
+    if (!board || !host || !placeEditable) return;
     const before = snapshot(board);
     const rect = host.getBoundingClientRect();
     const cx = rect.left + rect.width / 2;
@@ -254,11 +256,13 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0, lockedAbo
         if (!inSelection) select([target]);
         // Each selected object moves once, the locked ones stay, and every one moves in its own parent's space (it may be rotated).
         const movers = selectionRoots(board.shapes, inSelection ? selectedIds : [target])
-          .filter((id) => !isLocked(board.shapes, id))
+          .filter((id) => !isLocked(board.shapes, id) && placeIsShown(board.shapes, board.mode, id))
           .flatMap((id) => {
             const found = board.shapes.find((item) => item.id === id);
             return found ? [{ id, x: found.x, y: found.y }] : [];
           });
+        // A slide in Slides is selected by a press but does not move: there is nothing to drag.
+        if (!movers.length) return;
         const before = snapshot(board);
         const origin = { x: event.clientX, y: event.clientY };
         // Only Freeform snaps. The selection snaps as one box, and the snapped delta is what every mover gets.
@@ -311,7 +315,7 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0, lockedAbo
       ) : null}
       {textLike && !editing ? <div className="pointer-events-none whitespace-pre-wrap">{shape.text}</div> : null}
       {drawing ? <Polyline shape={shape} /> : null}
-      {selected && alone && !readOnly && !locked && !editing ? (
+      {selected && alone && !readOnly && !locked && !editing && placeEditable ? (
         <>
           {/* A group's size follows its contents, so it has no resize handles. */}
           {(shape.kind === "group" ? [] : corners).map((corner) => (

@@ -95,6 +95,9 @@ function useCounts(enabled: boolean) {
   });
 }
 
+/** How long signing out waits for a pending save before it goes on without it, in milliseconds. */
+const SIGN_OUT_FLUSH_MS = 3000;
+
 const badgeWords: Record<NavBadge, string> = { queue: "waiting", people: "pending", tickets: "open", accounts: "without a school" };
 
 function useBoards(enabled: boolean) {
@@ -704,7 +707,13 @@ function AccountRow({ me, collapsed, onSignedOut }: { me: Me; collapsed: boolean
 
   async function signOut() {
     // An edit from the last second is still waiting for its autosave. Send it while the session still works.
-    await flushPendingSaves();
+    // A save that never answers must not keep someone signed in: give it a few seconds, then go on.
+    let timer: number | undefined;
+    const gaveUp = new Promise<void>((resolve) => {
+      timer = window.setTimeout(resolve, SIGN_OUT_FLUSH_MS);
+    });
+    await Promise.race([flushPendingSaves(), gaveUp]);
+    window.clearTimeout(timer);
     await call("/api/auth/logout", { method: "POST", body: {} });
     // The board and the clipboard live in memory beyond this page: the next person must not find them.
     const { resetSpaceSession } = await import("@/components/space-session");

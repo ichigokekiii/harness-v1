@@ -1,12 +1,12 @@
 import { isDeepStrictEqual } from "node:util";
-import { type Draft, contentOf, nestParts, shouldLoad, snapshot, selectPrimary, selectUnsaved, selectUnsynced, selectionRoots, useSpace } from "../src/components/space-store";
+import { type Draft, contentOf, nestParts, shouldLoad, snapshot, selectFlushable, selectPrimary, selectUnsaved, selectUnsynced, selectionRoots, useSpace } from "../src/components/space-store";
 import { enqueue } from "../src/components/space/save-queue";
 import { formatKeys, shortcutFor, shortcuts } from "../src/components/space/space-shortcuts";
 import { announcement } from "../src/components/space/space-announcer";
 import { FIT_PADDING, MAX_ZOOM, MIN_ZOOM, creationKind, normalizeDeg } from "../src/components/space/space-utils";
 import { runShortcut } from "../src/components/space/use-space-keys";
 import type { Board, Shape } from "../src/lib/domain";
-import { boundsOf, displayLayout, firstSelectable, fitAllBounds, fitCamera, fitSelectionBounds, marqueeHits, resolveTarget, scopeOf, snapMove, snapResize, snapTargets, toLocal, toWorld, visibleShapes, worldBounds, worldDeltaToLocal, worldOf } from "../src/lib/space-geometry";
+import { boundsOf, displayLayout, firstSelectable, fitAllBounds, fitCamera, fitSelectionBounds, marqueeHits, placeIsShown, resolveTarget, scopeOf, snapMove, snapResize, snapTargets, toLocal, toWorld, visibleShapes, worldBounds, worldDeltaToLocal, worldOf } from "../src/lib/space-geometry";
 import { alignShapes, cloneSubtrees, fitAllGroups, fitGroupBounds, groupShapes, holdsTopFrame, isHidden, isLocked, moveSelection, moveSibling, moveSiblings, simplifyStroke, strokeExtent, strokeToShape, toggleHidden, toggleLocked, ungroupShapes } from "../src/lib/space-ops";
 import { LOG_LIMIT, capLog } from "../src/lib/space-log";
 import { MAX_SHAPES, MAX_TEXT, clipText } from "../src/lib/space-limits";
@@ -896,7 +896,7 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   const store = useSpace;
   const clip = useSpaceClipboard;
   // The P4.6 block above ran every shortcut, copy included.
-  clip.setState({ shapes: [], roots: [], pastes: 0 });
+  clip.setState({ shapes: [], roots: [], parents: {}, pastes: 0 });
   const first = () => store.getState().board?.shapes ?? [];
   const added = (before: Shape[]) => first().filter((item) => !before.some((old) => old.id === item.id));
   store.getState().load(boardOf([shape("a", { x: 100, y: 50 }), shape("b", { x: 300, y: 50 }), shape("lock", { x: 500, y: 50, locked: true })]));
@@ -957,7 +957,7 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   {
     store.getState().load(boardOf([shape("w1", { x: 10 }), shape("w2", { x: 200 })]));
     store.getState().select(["w1"]);
-    clip.setState({ shapes: [], roots: [], pastes: 0 });
+    clip.setState({ shapes: [], roots: [], parents: {}, pastes: 0 });
     const holder = globalThis as { window?: unknown };
     let taken = 0;
     let said = 0;
@@ -1512,7 +1512,7 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   const store = useSpace;
   const first = () => store.getState().board?.shapes ?? [];
   const pasteInto = (parent: Partial<Shape>) => {
-    clip.setState({ shapes: [], roots: [], pastes: 0 });
+    clip.setState({ shapes: [], roots: [], parents: {}, pastes: 0 });
     store.getState().load(boardOf([shape("p", { kind: "frame", x: 0, y: 0, w: 400, h: 300, ...parent }), shape("c", { parentId: "p", x: 10, y: 10 })]));
     store.getState().select(["c"]);
     copySelection();
@@ -1524,7 +1524,7 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   check("paste into a locked parent lands at the top level", pasteInto({ locked: true }), [null]);
   check("paste into a hidden parent lands at the top level", pasteInto({ hidden: true }), [null]);
   // Hidden through an ancestor counts too.
-  clip.setState({ shapes: [], roots: [], pastes: 0 });
+  clip.setState({ shapes: [], roots: [], parents: {}, pastes: 0 });
   store.getState().load(boardOf([shape("o", { kind: "frame", hidden: true }), shape("p", { kind: "group", parentId: "o" }), shape("c", { parentId: "p" })]));
   store.getState().select(["c"]);
   copySelection();
@@ -1589,7 +1589,7 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   check("a changed selection starts a new step", steps(), 2);
 
   // Slides draws only its top-level frames.
-  const deck = [shape("r1"), shape("g1", { kind: "group" }), shape("s1", { kind: "frame", w: 640, h: 360 }), shape("s2", { kind: "frame", w: 640, h: 360 })];
+  const deck = [shape("r1"), shape("g1", { kind: "group" }), shape("s1", { kind: "frame", w: 640, h: 360 }), shape("s2", { kind: "frame", w: 640, h: 360 }), shape("s1k", { parentId: "s1", x: 10, y: 10 })];
   check("a Slides board opens on its first top-level frame", firstSelectable(deck, "slides"), "s1");
   check("a Freeform board opens on its first shape", firstSelectable(deck, "freeform"), "r1");
   check("a hidden first shape is skipped", firstSelectable([shape("h", { hidden: true }), shape("v")], "freeform"), "v");
@@ -1607,9 +1607,9 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   notes.length = 0;
   press(keyEvent("ArrowRight", { repeat: true }));
   check("a repeat of that arrow stays quiet", notes, []);
-  store.getState().select(["s1", "r1"]);
+  store.getState().select(["s1k", "r1"]);
   press(keyEvent("ArrowRight"));
-  check("a drawn frame still takes the arrow beside an undrawn one", [store.getState().board?.shapes.find((item) => item.id === "s1")?.x, store.getState().board?.shapes.find((item) => item.id === "r1")?.x], [1, 0]);
+  check("a part of a slide still takes the arrow beside an undrawn one", [store.getState().board?.shapes.find((item) => item.id === "s1k")?.x, store.getState().board?.shapes.find((item) => item.id === "r1")?.x], [11, 0]);
   store.getState().load(boardOf(deck));
   store.getState().selectAll();
   check("select all in Freeform still takes every top-level shape", store.getState().selectedIds, ["r1", "g1", "s1", "s2"]);
@@ -1635,7 +1635,7 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   check("pasting a frame into a group is refused", [pasteClipboard(), store.getState().board?.shapes === beforePaste], ["frame", true]);
   store.getState().select(["f1"]);
   check("pasting a frame at the top level works", pasteClipboard(), "done");
-  clip.setState({ shapes: [], roots: [], pastes: 0 });
+  clip.setState({ shapes: [], roots: [], parents: {}, pastes: 0 });
   store.getState().select(["k"]);
   copySelection();
   check("a rectangle still pastes into a group", [pasteClipboard(), store.getState().board?.shapes.filter((item) => item.parentId === "g").length], ["done", 2]);
@@ -1724,4 +1724,81 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   check("the refetch of what was just saved does not reload", shouldLoad(store.getState(), { ...edited, ...contentOf(edited) }), false);
   check("another board does load", shouldLoad(store.getState(), { ...edited, id: "other" }), true);
   check("a changed copy from the server does load", shouldLoad(store.getState(), { ...edited, shapes: [...edited.shapes, shape("extra")] }), true);
+}
+
+// Fix wave 3: a Slides frame's place is not editable, a nested frame can be pasted into a frame, a drag is not flushed
+{
+  const store = useSpace;
+  const clip = useSpaceClipboard;
+  const keyEvent = (key: string, init: { mod?: boolean; shift?: boolean; repeat?: boolean; code?: string } = {}) =>
+    ({ key, code: init.code ?? "", shiftKey: init.shift ?? false, ctrlKey: false, metaKey: init.mod ?? false, altKey: false, repeat: init.repeat ?? false, target: null, preventDefault() {} }) as unknown as KeyboardEvent;
+  const notes: string[] = [];
+  const ctx = { onSave: () => {}, notify: (text: string) => { notes.push(text); } };
+  const press = (event: KeyboardEvent) => {
+    const id = shortcutFor(event);
+    if (id) runShortcut(id, event, ctx);
+  };
+  const steps = () => store.getState().past.length;
+  const FREEFORM = "Switch to Freeform to select several, snap, align or group.";
+
+  const deck = [shape("f1", { kind: "frame", x: 5, w: 640, h: 360 }), shape("f2", { kind: "frame", w: 640, h: 360 }), shape("kid", { parentId: "f1", x: 10, y: 10 }), shape("loose")];
+  check("a top-level frame's place is not shown in Slides", [placeIsShown(deck, "slides", "f1"), placeIsShown(deck, "slides", "f2")], [false, false]);
+  check("a part inside a slide has a shown place", placeIsShown(deck, "slides", "kid"), true);
+  check("a stored top-level rectangle has no shown place in Slides", placeIsShown(deck, "slides", "loose"), false);
+  check("Freeform shows every place", ["f1", "kid", "loose"].map((id) => placeIsShown(deck, "freeform", id)), [true, true, true]);
+  check("an unknown id has no shown place", placeIsShown(deck, "freeform", "nope"), false);
+
+  store.getState().load(boardOf(deck, "slides"));
+  store.getState().select(["f1"]);
+  const before = store.getState().board?.shapes;
+  notes.length = 0;
+  press(keyEvent("ArrowRight"));
+  check("an arrow on a Slides frame changes nothing and says why", [store.getState().board?.shapes === before, steps(), selectUnsaved(store.getState()), notes], [true, 0, false, [FREEFORM]]);
+  notes.length = 0;
+  press(keyEvent("ArrowRight", { repeat: true }));
+  press(keyEvent("ArrowDown", { shift: true, repeat: true }));
+  check("a held arrow on a Slides frame stays quiet", [notes, steps()], [[], 0]);
+  store.getState().select(["kid"]);
+  press(keyEvent("ArrowRight"));
+  check("a part inside a Slides frame still takes the arrow", [store.getState().board?.shapes.find((item) => item.id === "kid")?.x, steps()], [11, 1]);
+  store.getState().load(boardOf(deck));
+  store.getState().select(["f1"]);
+  press(keyEvent("ArrowRight"));
+  check("a Freeform frame still takes the arrow", [store.getState().board?.shapes.find((item) => item.id === "f1")?.x, steps()], [6, 1]);
+
+  // A nested frame is not a slide: it can be pasted into another frame. A slide cannot be pasted into a group.
+  const nest = [shape("outer", { kind: "frame", w: 640, h: 360 }), shape("inner", { kind: "frame", parentId: "outer", x: 20, y: 20, w: 200, h: 100 }), shape("slide", { kind: "frame", x: 700, w: 300, h: 200 }), shape("grp", { kind: "group", x: 0, y: 500, w: 100, h: 100 }), shape("gk", { parentId: "grp" })];
+  const pasted = () => (store.getState().board?.shapes ?? []).filter((item) => !nest.some((old) => old.id === item.id));
+  clip.setState({ shapes: [], roots: [], parents: {}, pastes: 0 });
+  store.getState().load(boardOf(nest));
+  store.getState().select(["inner"]);
+  copySelection();
+  store.getState().select(["inner"]);
+  check("a nested frame is pasted inside a frame", [pasteClipboard(), pasted().map((item) => [item.kind, item.parentId])], ["done", [["frame", "outer"]]]);
+  clip.setState({ shapes: [], roots: [], parents: {}, pastes: 0 });
+  store.getState().load(boardOf(nest));
+  store.getState().select(["inner"]);
+  copySelection();
+  store.getState().select(["gk"]);
+  check("a nested frame is pasted inside a group", [pasteClipboard(), pasted().map((item) => item.parentId)], ["done", ["grp"]]);
+  clip.setState({ shapes: [], roots: [], parents: {}, pastes: 0 });
+  store.getState().load(boardOf(nest));
+  store.getState().select(["slide"]);
+  copySelection();
+  store.getState().select(["gk"]);
+  check("a top-level frame is not pasted inside a group", [pasteClipboard(), pasted().length], ["frame", 0]);
+  store.getState().select(["inner"]);
+  check("a top-level frame is not pasted inside a frame", [pasteClipboard(), pasted().length], ["frame", 0]);
+  store.getState().select([]);
+  check("a top-level frame pastes at the top level", [pasteClipboard(), pasted().map((item) => item.parentId ?? null)], ["done", [null]]);
+
+  // A drag in progress is a preview, not an edit: leaving the page must not send it.
+  store.getState().load(boardOf(deck));
+  store.getState().select(["f1"]);
+  check("nothing is flushable before an edit", selectFlushable(store.getState()), false);
+  store.getState().beginGesture();
+  check("a drag in progress is not flushable", selectFlushable(store.getState()), false);
+  store.getState().abortGesture(snapshot(store.getState().board as Board));
+  press(keyEvent("ArrowRight"));
+  check("a finished edit is flushable", selectFlushable(store.getState()), true);
 }

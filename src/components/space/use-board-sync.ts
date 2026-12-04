@@ -5,13 +5,15 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { call } from "@/api/client";
 import { enqueue, onFlush } from "@/components/space/save-queue";
 import { useToast } from "@/components/providers";
-import { type Draft, contentOf, selectUnsaved, selectUnsynced, useSpace } from "@/components/space-store";
+import { type Draft, contentOf, selectFlushable, selectUnsaved, selectUnsynced, useSpace } from "@/components/space-store";
 import type { Board, BoardContent, LibraryDocument } from "@/lib/domain";
 
 /** Autosave waits this long after the last change, so a drag or a burst of typing is one request. */
 export const AUTOSAVE_MS = 1000;
 /** After a failed autosave the wait doubles each time (2 s, 4 s, 8 s) up to this. */
 const RETRY_MAX_MS = 16_000;
+/** After this many failed saves in a row the retries stop. The header keeps saying "Not saved"; the next edit or a Save starts them again. */
+export const MAX_FAILURES = 6;
 /** Browsers refuse a keepalive request with a body over 64 KB. */
 const KEEPALIVE_LIMIT = 60_000;
 
@@ -106,6 +108,7 @@ export function useBoardSync(id: string): BoardSync {
     // A new edit is saved after the usual wait. Without one (the last save failed), the wait grows: 2 s, 4 s, 8 s, then 16 s.
     if (lastBoard.current !== board) strikes.current = 0;
     lastBoard.current = board;
+    if (strikes.current >= MAX_FAILURES) return;
     const wait = strikes.current === 0 ? AUTOSAVE_MS : Math.min(AUTOSAVE_MS * 2 ** strikes.current, RETRY_MAX_MS);
     const timer = window.setTimeout(() => void persist(false), wait);
     return () => window.clearTimeout(timer);
@@ -137,7 +140,8 @@ export function useBoardSync(id: string): BoardSync {
   useEffect(() => {
     function send() {
       const state = useSpace.getState();
-      if (state.board?.id === id && selectUnsynced(state)) void persist(false, { content: contentOf(state.board), titleBefore: state.synced?.title });
+      // A drag still in progress is a live preview; the drop is what gets saved.
+      if (state.board?.id === id && selectFlushable(state)) void persist(false, { content: contentOf(state.board), titleBefore: state.synced?.title });
     }
     const hidden = () => {
       if (document.visibilityState === "hidden") send();
@@ -161,6 +165,10 @@ export function useBoardSync(id: string): BoardSync {
     return () => window.removeEventListener("beforeunload", warn);
   }, [unsynced, saving]);
 
-  const save = useCallback(() => void persist(true), [persist]);
+  // A Save the person asked for starts the automatic retries over, even after they gave up.
+  const save = useCallback(() => {
+    strikes.current = 0;
+    void persist(true);
+  }, [persist]);
   return { saving, failed, save };
 }

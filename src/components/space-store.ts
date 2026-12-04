@@ -203,6 +203,9 @@ type SpaceState = {
  */
 export const selectUnsynced = (state: SpaceState) => state.gesturing || Boolean(state.board && state.synced && keyOf(state.board) !== keyOf(state.synced));
 
+/** A finished edit the server has not seen. A drag in progress is a live preview, not an edit yet, so it is not sent when the page is hidden. */
+export const selectFlushable = (state: SpaceState) => !state.gesturing && selectUnsynced(state);
+
 /** The content differs from the last explicit save. */
 export const selectUnsaved = (state: SpaceState) => state.gesturing || Boolean(state.board && state.saved && keyOf(state.board) !== keyOf(state.saved));
 

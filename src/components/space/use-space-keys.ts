@@ -6,7 +6,7 @@ import { useSpace } from "@/components/space-store";
 import { DONE_NOTE, closeShortcutSheet, openContextMenuAtSelection, openShortcutSheet, placeArmedShape, refusalNote, runCommand } from "@/components/space/space-commands";
 import { type ShortcutId, shortcutFor } from "@/components/space/space-shortcuts";
 import { FREEFORM_ONLY_NOTE } from "@/components/space/space-utils";
-import { isDrawn } from "@/lib/space-geometry";
+import { placeIsShown } from "@/lib/space-geometry";
 import { moveSelection } from "@/lib/space-ops";
 import { ZOOM_STEP } from "@/lib/space-math";
 
@@ -204,8 +204,8 @@ export function runShortcut(id: ShortcutId, event: KeyboardEvent, ctx: { onSave:
       const step = large ? NUDGE_LARGE : NUDGE;
       const dx = key === "ArrowLeft" ? -step : key === "ArrowUp" || key === "ArrowDown" ? 0 : step;
       const dy = key === "ArrowUp" ? -step : key === "ArrowDown" ? step : 0;
-      // Slides draws only its frames: a rectangle or group stored at the top level cannot be nudged, because nothing would move on screen.
-      const drawn = selectedIds.filter((rootId) => isDrawn(board.shapes, board.mode, rootId));
+      // In Slides a slide sits in the strip whatever its stored box, and anything else at the top level is not drawn: nudging either would only change data nothing shows.
+      const drawn = selectedIds.filter((rootId) => placeIsShown(board.shapes, board.mode, rootId));
       if (!drawn.length) {
         if (!event.repeat) ctx.notify(FREEFORM_ONLY_NOTE);
         return;
