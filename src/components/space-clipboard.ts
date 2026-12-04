@@ -5,7 +5,7 @@ import { nestParts, selectionRoots, useSpace } from "@/components/space-store";
 import { newShapeId } from "@/components/space/space-utils";
 import type { Shape } from "@/lib/domain";
 import { scopeOf } from "@/lib/space-geometry";
-import { cloneSubtrees, isLocked, lockHolders } from "@/lib/space-ops";
+import { cloneSubtrees, isHidden, isLocked, lockHolders } from "@/lib/space-ops";
 
 /**
  * The board's clipboard. It lives here, beside the board and outside it, so it survives opening another board.
@@ -36,8 +36,8 @@ const isSlide = (shape: Shape | undefined) => shape?.kind === "frame" && !shape.
 /** The ids of the copies that are roots: those whose parent is not itself a copy. */
 const rootIdsOf = (copies: Shape[]) => copies.filter((shape) => !copies.some((other) => other.id === shape.parentId)).map((shape) => shape.id);
 
-/** A parent a copy can be put into: not a locked one (adding to it would change it). Otherwise the top level. */
-const openParent = (shapes: Shape[], id: string | null | undefined) => (id && !isLocked(shapes, id) ? id : null);
+/** A parent a copy can be put into: not a locked one (adding to it would change it), and not a hidden one (the copy would be there but unseen). Otherwise the top level. */
+const openParent = (shapes: Shape[], id: string | null | undefined) => (id && !isLocked(shapes, id) && !isHidden(shapes, id) ? id : null);
 
 function remember(shapes: Shape[], roots: string[]) {
   const held = cloneSubtrees(shapes, roots, { offset: { x: 0, y: 0 }, parentId: null, newId: clipId });

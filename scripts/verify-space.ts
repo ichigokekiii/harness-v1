@@ -5,7 +5,7 @@ import { announcement } from "../src/components/space/space-announcer";
 import { FIT_PADDING, MAX_ZOOM, MIN_ZOOM, creationKind, normalizeDeg } from "../src/components/space/space-utils";
 import { runShortcut } from "../src/components/space/use-space-keys";
 import type { Board, Shape } from "../src/lib/domain";
-import { boundsOf, displayLayout, fitCamera, marqueeHits, resolveTarget, scopeOf, snapMove, snapResize, snapTargets, toLocal, toWorld, visibleShapes, worldBounds, worldDeltaToLocal, worldOf } from "../src/lib/space-geometry";
+import { boundsOf, displayLayout, fitAllBounds, fitCamera, fitSelectionBounds, marqueeHits, resolveTarget, scopeOf, snapMove, snapResize, snapTargets, toLocal, toWorld, visibleShapes, worldBounds, worldDeltaToLocal, worldOf } from "../src/lib/space-geometry";
 import { alignShapes, cloneSubtrees, fitAllGroups, fitGroupBounds, groupShapes, isHidden, isLocked, moveSelection, moveSibling, moveSiblings, simplifyStroke, strokeExtent, strokeToShape, toggleHidden, toggleLocked, ungroupShapes } from "../src/lib/space-ops";
 import { LOG_LIMIT, capLog } from "../src/lib/space-log";
 import { copySelection, cutSelection, duplicateSelection, pasteClipboard, useSpaceClipboard } from "../src/components/space-clipboard";
@@ -1471,4 +1471,54 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   check("capLog leaves a short log alone", capLog(lines(3)), [0, 1, 2]);
   check("capLog keeps the newest lines", [capLog(lines(LOG_LIMIT + 2)).length, capLog(lines(LOG_LIMIT + 2))[0], capLog(lines(LOG_LIMIT + 2)).at(-1)], [LOG_LIMIT, 2, LOG_LIMIT + 1]);
   check("a log at the limit is the same array", (() => { const log = lines(LOG_LIMIT); return capLog(log) === log; })(), true);
+}
+
+// Fix wave: fit in Slides, the snap tie, a hidden paste scope
+{
+  // Slides draws only the strip of top-level frames and what is inside them. A rect or group at the top level is not drawn, so it must not widen "fit".
+  const slides = [
+    shape("f1", { kind: "frame", x: 0, y: 0, w: 640, h: 360 }),
+    shape("t1", { kind: "text", parentId: "f1", x: 10, y: 10, w: 100, h: 30 }),
+    shape("far", { x: 9000, y: 9000 }),
+    shape("g", { kind: "group", x: 8000, y: 0 }),
+    shape("gc", { parentId: "g", x: 5, y: 5 }),
+  ];
+  check("fit all in Slides covers only the frames' strip", fitAllBounds(slides, "slides"), { x: 40, y: 40, w: 640, h: 360 });
+  check("fit selection in Slides skips a shape that is not drawn", [fitSelectionBounds(slides, "slides", ["far"]), fitSelectionBounds(slides, "slides", ["gc"]), fitSelectionBounds(slides, "slides", ["g"])], [null, null, null]);
+  check("fit selection in Slides still fits a frame", fitSelectionBounds(slides, "slides", ["f1"]), { x: 40, y: 40, w: 640, h: 360 });
+  check("fit all in Freeform still covers every shape", fitAllBounds(slides, "freeform")?.w, 9100);
+
+  // Overlapping boxes (no gap) are the closest, so they win a tie against a box with a gap, in either order.
+  const mover = { x: 100, y: 200, w: 100, h: 60 };
+  const apart = { x: 103, y: 0, w: 40, h: 40 };
+  const overlapping = { x: 97, y: 220, w: 40, h: 40 };
+  check("a tie goes to the overlapping box when it is listed second", snapMove(mover, [apart, overlapping], 4).dx, -3);
+  check("a tie goes to the overlapping box when it is listed first", snapMove(mover, [overlapping, apart], 4).dx, -3);
+  check("a tie between two with gaps still goes to the smaller gap", snapMove(mover, [apart, { x: 97, y: 120, w: 40, h: 40 }], 4).dx, -3);
+  check("a resize tie goes to the overlapping box", snapResize({ x: 0, y: 200, w: 100, h: 60 }, { right: true }, [{ x: 103, y: 0, w: 40, h: 40 }, { x: 97, y: 220, w: 40, h: 40 }], 4).rect.w, 97);
+
+  // A hidden parent is a scope the copies cannot be seen in, so a paste lands at the top level, like a locked one.
+  const clip = useSpaceClipboard;
+  const store = useSpace;
+  const first = () => store.getState().board?.shapes ?? [];
+  const pasteInto = (parent: Partial<Shape>) => {
+    clip.setState({ shapes: [], roots: [], pastes: 0 });
+    store.getState().load(boardOf([shape("p", { kind: "frame", x: 0, y: 0, w: 400, h: 300, ...parent }), shape("c", { parentId: "p", x: 10, y: 10 })]));
+    store.getState().select(["c"]);
+    copySelection();
+    const before = first();
+    pasteClipboard();
+    return first().filter((item) => !before.some((old) => old.id === item.id)).map((item) => item.parentId ?? null);
+  };
+  check("paste into an open parent stays in it", pasteInto({}), ["p"]);
+  check("paste into a locked parent lands at the top level", pasteInto({ locked: true }), [null]);
+  check("paste into a hidden parent lands at the top level", pasteInto({ hidden: true }), [null]);
+  // Hidden through an ancestor counts too.
+  clip.setState({ shapes: [], roots: [], pastes: 0 });
+  store.getState().load(boardOf([shape("o", { kind: "frame", hidden: true }), shape("p", { kind: "group", parentId: "o" }), shape("c", { parentId: "p" })]));
+  store.getState().select(["c"]);
+  copySelection();
+  const beforeDeep = first();
+  pasteClipboard();
+  check("paste into a parent under a hidden ancestor lands at the top level", first().filter((item) => !beforeDeep.some((old) => old.id === item.id)).map((item) => item.parentId ?? null), [null]);
 }

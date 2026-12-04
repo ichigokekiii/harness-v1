@@ -215,11 +215,17 @@ export function fitCamera(bounds: Rect, viewport: { w: number; h: number }, padd
   return { z, x: viewport.w / 2 - (bounds.x + bounds.w / 2) * z, y: viewport.h / 2 - (bounds.y + bounds.h / 2) * z };
 }
 
-/** What the canvas draws: in Slides the top-level frames sit in their strip and the parts inside them follow; in Freeform the shapes as they are. Hidden shapes are dropped. */
+/**
+ * What the canvas draws: in Slides the top-level frames sit in their strip and the parts inside them follow; in Freeform the shapes as they are.
+ * Hidden shapes are dropped. In Slides so is anything outside a top-level frame (a rect or group at the top level is stored but never drawn).
+ */
 function drawnShapes(shapes: Shape[], mode: Board["mode"]): Shape[] {
   const laid = new Map(displayLayout(shapes, mode).map((shape) => [shape.id, shape]));
   const placed = mode === "slides" ? shapes.map((shape) => laid.get(shape.id) ?? shape) : shapes;
-  return visibleShapes(placed);
+  const shown = visibleShapes(placed);
+  if (mode !== "slides") return shown;
+  const byId = indexOf(placed);
+  return shown.filter((shape) => chainOf(byId, shape).at(-1)?.kind === "frame");
 }
 
 /** The box around everything the canvas draws, for fit all. In Slides it is the strip of frames. Null when nothing is drawn. */
@@ -268,23 +274,26 @@ function lineOf(axis: "x" | "y", at: number, moving: Rect, other: Rect): SnapLin
   };
 }
 
-type Match = { delta: number; other: Rect; at: number; gap: number | null };
+/** `gap` is the empty distance between the two boxes, or -1 when they overlap (the closest). */
+type Match = { delta: number; other: Rect; at: number; gap: number };
 
 /**
  * The nearest match on one axis between `own` positions (the moving box's features, or just its dragged edges) and every candidate's features.
- * Ties on distance go to the candidate with the smaller gap, then to the first one listed. Edges are tried before centers.
+ * Ties on distance go to the candidate with the smaller gap (a box that overlaps counts as the smallest), then to the first one listed. Edges are tried before centers.
  */
 function nearest(own: number[], moving: Rect, others: Rect[], axis: "x" | "y", threshold: number): Match | null {
   const across = axis === "x" ? "y" : "x";
   let best: Match | null = null;
   for (const other of others) {
-    const gap = gapAlong(moving, other, across);
+    // An overlapping box (no gap) is the closest there is, so it ranks before any real gap.
+    const gap = gapAlong(moving, other, across) ?? -1;
+    const features = featuresOf(other, axis);
     for (const mine of own) {
-      for (const theirs of featuresOf(other, axis)) {
+      for (const theirs of features) {
         const delta = theirs - mine;
         if (Math.abs(delta) > threshold + EPSILON) continue;
         const nearer = !best || Math.abs(delta) < Math.abs(best.delta) - EPSILON;
-        const tie = best && Math.abs(Math.abs(delta) - Math.abs(best.delta)) <= EPSILON && (gap ?? Infinity) < (best.gap ?? Infinity);
+        const tie = best && Math.abs(Math.abs(delta) - Math.abs(best.delta)) <= EPSILON && gap < best.gap;
         if (nearer || tie) best = { delta, other, at: theirs, gap };
       }
     }
