@@ -18,7 +18,7 @@ import { canBulkApprove, isWaiting, rejectReasons } from "@/lib/queue";
 import { adminCounts, buildAdminHome, homeRanges, type HomeRange } from "@/server/admin-home";
 import { matchLine } from "@/lib/chat-history";
 import { stripMarkers } from "@/lib/markdown-citations";
-import { REVIEW_NOTE, draftedLabel, frameCount } from "@/lib/space-log";
+import { DEFAULT_BOARD_TITLE, LOG_LIMIT, REVIEW_NOTE, draftedLabel, frameCount } from "@/lib/space-log";
 import { readSessionToken, tokenFromCookieHeader } from "@/lib/session";
 import { buildSchoolRows, buildSuperOverview } from "@/server/super-overview";
 import { healthNow, healthView, recordCheck, refreshSimulated } from "@/server/health";
@@ -107,7 +107,8 @@ const healthSchema = z.object({
 
 const MAX_SHAPES = 2000;
 const MAX_POINTS = 5000;
-const MAX_LOG = 1000;
+/** The log is only ever appended to, and the editor trims it to this many (`capLog`), so a save is never refused for its length. */
+const MAX_LOG = LOG_LIMIT;
 const MAX_TEXT = 100_000;
 const finite = z.number().finite();
 
@@ -1147,8 +1148,10 @@ export async function handle(method: string, parts: string[], request: Request) 
       return json({ board, documents: visibleDocs(db, session).map(withoutPages) });
     }
     if (method === "POST" && !parts[1]) {
-      const body = z.object({ title: z.string().min(1), prompt: z.string().min(1) }).safeParse(await request.json().catch(() => ({})));
+      const body = z.object({ title: z.string(), prompt: z.string().min(1) }).safeParse(await request.json().catch(() => ({})));
       if (!body.success) return fail("Add a prompt.", 400);
+      // A title of spaces would make every later save a 400, so a blank one becomes the default.
+      const title = body.data.title.trim() || DEFAULT_BOARD_TITLE;
       const id = nid("board");
       updateDb((next) => {
         const shapes: Shape[] = [
@@ -1159,7 +1162,7 @@ export async function handle(method: string, parts: string[], request: Request) 
             y: 96,
             w: 640,
             h: 360,
-            text: body.data.title,
+            text: title,
             fill: "#ffffff",
             color: "#1a1a18",
             fontSize: 28,
@@ -1173,7 +1176,7 @@ export async function handle(method: string, parts: string[], request: Request) 
         ];
         const board: Board = {
           id,
-          title: body.data.title,
+          title,
           ownerId: session.userId,
           institutionId: school ?? "",
           mode: "freeform",

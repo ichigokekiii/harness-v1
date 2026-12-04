@@ -892,7 +892,7 @@ test.describe("Review fixes", () => {
     expect((await put({ log: [{ id: "l", kind: "other" }] })).status()).toBe(400);
     expect((await put({ log: [{ id: "l", kind: "user", text: 5, at: "now" }] })).status()).toBe(400);
     expect((await put({ log: [{ id: "l", kind: "step", label: "Draft" }] })).status()).toBe(400);
-    expect((await put({ log: Array.from({ length: 1001 }, (_, index) => ({ id: `l${index}`, kind: "note", text: "x" })) })).status()).toBe(400);
+    expect((await put({ log: Array.from({ length: 5001 }, (_, index) => ({ id: `l${index}`, kind: "note", text: "x" })) })).status()).toBe(400);
     expect((await put({ shapes: [{ ...base, parentId: "p", text: "hi" }] })).status()).toBe(200);
     expect(
       (
@@ -3302,5 +3302,63 @@ test.describe("Keyboard and help", () => {
     await expect(page.getByText("Edits discarded")).toBeVisible();
     await expect.poll(async () => Math.abs((await centers())[0] - startX)).toBeLessThan(1);
     await expect(saveEdits).toBeDisabled();
+  });
+});
+
+test.describe("Fix wave: board title and log", () => {
+  test("a whitespace-only title is replaced by a default, so the board still saves", async ({ page }) => {
+    await login(page, "faculty");
+    const made = await page.request.post("/api/harness/boards", { data: { title: "     ", prompt: "A short lesson." } });
+    expect(made.ok()).toBeTruthy();
+    const { boardId } = (await made.json()) as { boardId: string };
+    const board = await readBoard(page, boardId);
+    expect(board.title).toBe("Untitled board");
+    // The client PUTs the title it holds; a blank one would be a 400 on every save.
+    const put = await page.request.put(`/api/harness/boards/${boardId}`, { data: { title: board.title, mode: board.mode, shapes: board.shapes, log: board.log } });
+    expect(put.ok()).toBeTruthy();
+  });
+
+  test("the home form trims the prompt into the title", async ({ page }) => {
+    await login(page, "faculty");
+    await page.goto("/space");
+    await page.getByRole("textbox", { name: "What should the board hold?" }).fill(`${" ".repeat(48)}Fractions`);
+    await page.getByRole("button", { name: "Make a board" }).click();
+    await expect(page.getByRole("textbox", { name: "Board title" })).toHaveValue("Fractions");
+  });
+
+  test("the log holds more than 1000 entries, and has a limit", async ({ page }) => {
+    await login(page, "faculty");
+    const made = await page.request.post("/api/harness/boards", { data: { title: "Log board", prompt: "A short lesson." } });
+    const { boardId } = (await made.json()) as { boardId: string };
+    const entries = (count: number) => Array.from({ length: count }, (_, index) => ({ id: `log-${index}`, kind: "note", text: "Note" }));
+    expect((await page.request.put(`/api/harness/boards/${boardId}`, { data: { log: entries(1500) } })).ok()).toBeTruthy();
+    expect((await page.request.put(`/api/harness/boards/${boardId}`, { data: { log: entries(5001) } })).status()).toBe(400);
+  });
+
+  test("Undo while the title field has focus shows the earlier title", async ({ page }) => {
+    await login(page, "faculty");
+    const boardId = await seedBoard(page, cards.slice(0, 2));
+    await page.goto(`/space/${boardId}`);
+    const title = page.getByRole("textbox", { name: "Board title" });
+    await expect(title).toHaveValue("Test board");
+    await title.fill("Renamed");
+    await expect(title).toBeFocused();
+    // `click()` from script does not move focus, so the field keeps it while the store steps back.
+    await history(page).getByRole("button", { name: "Undo" }).evaluate((button) => (button as HTMLButtonElement).click());
+    await expect(title).toBeFocused();
+    await expect(title).toHaveValue("Test board");
+    await history(page).getByRole("button", { name: "Redo" }).evaluate((button) => (button as HTMLButtonElement).click());
+    await expect(title).toHaveValue("Renamed");
+  });
+
+  test("a blank title still shows while the teacher types it", async ({ page }) => {
+    await login(page, "faculty");
+    const boardId = await seedBoard(page, cards.slice(0, 2));
+    await page.goto(`/space/${boardId}`);
+    const title = page.getByRole("textbox", { name: "Board title" });
+    await title.fill("");
+    await expect(title).toHaveValue("");
+    await title.blur();
+    await expect(title).toHaveValue("Test board");
   });
 });

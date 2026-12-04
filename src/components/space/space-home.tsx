@@ -9,13 +9,14 @@ import { call } from "@/api/client";
 import { Panel, Shell, StateMessage } from "@/components/shell";
 import type { Board } from "@/lib/domain";
 import { LOCAL_MODEL } from "@/lib/model";
+import { DEFAULT_BOARD_TITLE } from "@/lib/space-log";
 
 export function SpaceHome() {
   const router = useRouter();
   const boards = useQuery({ queryKey: ["boards"], queryFn: () => call<{ boards: Board[] }>("/api/harness/boards") });
   const [prompt, setPrompt] = useState("");
   const create = useMutation({
-    mutationFn: () => call<{ boardId: string }>("/api/harness/boards", { method: "POST", body: { title: prompt.slice(0, 48), prompt } }),
+    mutationFn: () => call<{ boardId: string }>("/api/harness/boards", { method: "POST", body: { title: prompt.trim().slice(0, 48) || DEFAULT_BOARD_TITLE, prompt } }),
     onSuccess: (result) => router.push(`/space/${result.boardId}`),
   });
   return (

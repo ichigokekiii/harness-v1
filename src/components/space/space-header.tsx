@@ -23,7 +23,8 @@ export function SpaceHeader({ sync }: { sync: BoardSync }) {
   const unsaved = useSpace(selectUnsaved);
   const unsynced = useSpace(selectUnsynced);
   // A board always has a title, so a blank field is only what the teacher is typing. It never reaches the store, and leaving the field puts the last title back.
-  const [typing, setTyping] = useState<string | null>(null);
+  // `base` is the stored title when the teacher last typed: once the store holds another one (Undo, Redo, Discard), the field shows the store.
+  const [typing, setTyping] = useState<{ text: string; base: string } | null>(null);
 
   async function exportPptx() {
     const { default: PptxGenJS } = await import("pptxgenjs");
@@ -43,10 +44,12 @@ export function SpaceHeader({ sync }: { sync: BoardSync }) {
         <input
           className="h-8 min-w-0 flex-1 rounded-md bg-transparent px-2 text-14 font-medium hover:bg-soft/70 focus:bg-soft/70 focus-visible:outline-none"
           aria-label="Board title"
-          value={typing ?? board.title}
+          value={typing && typing.base === board.title ? typing.text : board.title}
           onChange={(event) => {
-            setTyping(event.target.value);
-            if (event.target.value.trim()) updateBoard({ title: event.target.value }, { key: "title" });
+            const text = event.target.value;
+            const stored = text.trim() ? text : board.title;
+            setTyping({ text, base: stored });
+            if (text.trim()) updateBoard({ title: text }, { key: "title" });
           }}
           onBlur={() => {
             setTyping(null);

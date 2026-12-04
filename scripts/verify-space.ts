@@ -7,6 +7,7 @@ import { runShortcut } from "../src/components/space/use-space-keys";
 import type { Board, Shape } from "../src/lib/domain";
 import { boundsOf, displayLayout, fitCamera, marqueeHits, resolveTarget, scopeOf, snapMove, snapResize, snapTargets, toLocal, toWorld, visibleShapes, worldBounds, worldDeltaToLocal, worldOf } from "../src/lib/space-geometry";
 import { alignShapes, cloneSubtrees, fitAllGroups, fitGroupBounds, groupShapes, isHidden, isLocked, moveSelection, moveSibling, moveSiblings, simplifyStroke, strokeExtent, strokeToShape, toggleHidden, toggleLocked, ungroupShapes } from "../src/lib/space-ops";
+import { LOG_LIMIT, capLog } from "../src/lib/space-log";
 import { copySelection, cutSelection, duplicateSelection, pasteClipboard, useSpaceClipboard } from "../src/components/space-clipboard";
 
 // Space checks. Later Phase 4a tasks append blocks below, each marked `// P4.n topic`.
@@ -1462,4 +1463,12 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   runShortcut("shortcuts", fake(), ctx);
   store.getState().load(boardOf([shape("a")]));
   check("a new board starts with the sheet closed", store.getState().shortcutSheet, null);
+}
+
+// Fix wave: the log limit
+{
+  const lines = (count: number) => Array.from({ length: count }, (_, index) => index);
+  check("capLog leaves a short log alone", capLog(lines(3)), [0, 1, 2]);
+  check("capLog keeps the newest lines", [capLog(lines(LOG_LIMIT + 2)).length, capLog(lines(LOG_LIMIT + 2))[0], capLog(lines(LOG_LIMIT + 2)).at(-1)], [LOG_LIMIT, 2, LOG_LIMIT + 1]);
+  check("a log at the limit is the same array", (() => { const log = lines(LOG_LIMIT); return capLog(log) === log; })(), true);
 }

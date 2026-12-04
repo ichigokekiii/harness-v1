@@ -4,7 +4,7 @@ import { useState } from "react";
 import { selectionRoots, splitFrame, useSpace, withShape } from "@/components/space-store";
 import type { AgentEntry, Shape } from "@/lib/domain";
 import { lockedIds } from "@/lib/space-ops";
-import { draftedLabel, frameCount } from "@/lib/space-log";
+import { capLog, draftedLabel, frameCount } from "@/lib/space-log";
 
 /**
  * What a revision edits: for each selected top-level frame, its text part (or the frame itself when it has none), and each selected
@@ -37,12 +37,13 @@ export function useAgentDraft() {
     // A revision with nothing it may edit (all locked) does nothing; it never turns into a new frame.
     if (revise && !targets.length) return;
     const id = () => `log-${crypto.randomUUID().slice(0, 8)}`;
-    const logWith = (steps: string[]): AgentEntry[] => [
-      ...board.log,
-      { id: id(), kind: "user", text: prompt || "Revise this section", at: new Date().toISOString() },
-      ...steps.map((label): AgentEntry => ({ id: id(), kind: "step", label, state: "done" })),
-      { id: id(), kind: "note", text: "Sample draft. No file was read. Teacher review required." },
-    ];
+    const logWith = (steps: string[]): AgentEntry[] =>
+      capLog([
+        ...board.log,
+        { id: id(), kind: "user", text: prompt || "Revise this section", at: new Date().toISOString() },
+        ...steps.map((label): AgentEntry => ({ id: id(), kind: "step", label, state: "done" })),
+        { id: id(), kind: "note", text: "Sample draft. No file was read. Teacher review required." },
+      ]);
     // Each path is one commit, so one Undo takes back the whole draft: the shapes and the log together.
     if (targets.length) {
       const log = logWith(["Draft section", "Check gaps"]);
