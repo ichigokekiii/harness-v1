@@ -9,6 +9,7 @@ import { call } from "@/api/client";
 import { Panel, Shell, StateMessage } from "@/components/shell";
 import type { Board } from "@/lib/domain";
 import { LOCAL_MODEL } from "@/lib/model";
+import { MAX_TEXT } from "@/lib/space-limits";
 import { DEFAULT_BOARD_TITLE } from "@/lib/space-log";
 
 export function SpaceHome() {
@@ -35,6 +36,7 @@ export function SpaceHome() {
           <textarea
             id="space-prompt"
             rows={2}
+            maxLength={MAX_TEXT}
             aria-describedby="space-prompt-note"
             className="block w-full resize-none bg-transparent px-1.5 text-16 leading-7 [field-sizing:content] focus-visible:outline-none"
             placeholder="What should the board hold?"

@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { type Draft, nestParts, snapshot, selectPrimary, selectUnsaved, selectUnsynced, selectionRoots, useSpace } from "../src/components/space-store";
+import { type Draft, contentOf, nestParts, shouldLoad, snapshot, selectPrimary, selectUnsaved, selectUnsynced, selectionRoots, useSpace } from "../src/components/space-store";
 import { enqueue } from "../src/components/space/save-queue";
 import { formatKeys, shortcutFor, shortcuts } from "../src/components/space/space-shortcuts";
 import { announcement } from "../src/components/space/space-announcer";
@@ -9,7 +9,7 @@ import type { Board, Shape } from "../src/lib/domain";
 import { boundsOf, displayLayout, firstSelectable, fitAllBounds, fitCamera, fitSelectionBounds, marqueeHits, resolveTarget, scopeOf, snapMove, snapResize, snapTargets, toLocal, toWorld, visibleShapes, worldBounds, worldDeltaToLocal, worldOf } from "../src/lib/space-geometry";
 import { alignShapes, cloneSubtrees, fitAllGroups, fitGroupBounds, groupShapes, holdsTopFrame, isHidden, isLocked, moveSelection, moveSibling, moveSiblings, simplifyStroke, strokeExtent, strokeToShape, toggleHidden, toggleLocked, ungroupShapes } from "../src/lib/space-ops";
 import { LOG_LIMIT, capLog } from "../src/lib/space-log";
-import { MAX_SHAPES } from "../src/lib/space-limits";
+import { MAX_SHAPES, MAX_TEXT, clipText } from "../src/lib/space-limits";
 import { copySelection, cutSelection, duplicateSelection, pasteClipboard, useSpaceClipboard } from "../src/components/space-clipboard";
 
 // Space checks. Later Phase 4a tasks append blocks below, each marked `// P4.n topic`.
@@ -1698,4 +1698,30 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   store.getState().select(["v1", "h1"]);
   store.getState().removeSelected();
   check("delete takes the shown root and keeps the hidden one", ids(), ["h1", "v2"]);
+}
+
+// Fix wave 2: text limits and the post-autosave refetch
+{
+  check("the text limit is the one the server holds", MAX_TEXT, 100_000);
+  check("text within the limit comes back whole", clipText("a".repeat(MAX_TEXT)).length, MAX_TEXT);
+  check("text past the limit is cut to it", clipText("a".repeat(MAX_TEXT + 50)).length, MAX_TEXT);
+  check("short text is untouched", clipText("hi"), "hi");
+
+  // A top-level frame that holds text with no text part: the editor splits it on load, the autosave stores it as it is.
+  // The cache then holds the unsplit copy, and handing it back must not count as a new board (it would wipe history and selection).
+  const store = useSpace;
+  const frame = shape("f", { kind: "frame", text: "Slide copy", w: 640, h: 360 });
+  store.getState().load(boardOf([frame, shape("r", { x: 700 })]));
+  const live = store.getState().board;
+  if (!live) throw new Error("no board");
+  // The text part is deleted, then the frame's own Text field is typed into (the inspector edits the frame itself when it has no part).
+  store.getState().commit((draft) => ({ ...draft, shapes: draft.shapes.filter((item) => item.id !== "f-text") }));
+  store.getState().commit((draft) => ({ ...draft, shapes: draft.shapes.map((item) => (item.id === "f" ? { ...item, text: "Typed on the frame" } : item)) }));
+  const edited = store.getState().board;
+  if (!edited) throw new Error("no board");
+  check("the frame holds text and no part", [edited.shapes.map((item) => item.id), edited.shapes[0].text], [["f", "r"], "Typed on the frame"]);
+  store.getState().markSynced(contentOf(edited));
+  check("the refetch of what was just saved does not reload", shouldLoad(store.getState(), { ...edited, ...contentOf(edited) }), false);
+  check("another board does load", shouldLoad(store.getState(), { ...edited, id: "other" }), true);
+  check("a changed copy from the server does load", shouldLoad(store.getState(), { ...edited, shapes: [...edited.shapes, shape("extra")] }), true);
 }

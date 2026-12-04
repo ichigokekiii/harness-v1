@@ -8,6 +8,7 @@ import { LayerTree } from "@/components/space/space-layers";
 import { newShape } from "@/components/space/space-utils";
 import { cn } from "@/lib/cn";
 import type { LibraryDocument } from "@/lib/domain";
+import { MAX_TEXT } from "@/lib/space-limits";
 import { LOCAL_MODEL } from "@/lib/model";
 
 export function SpaceSidePanel({
@@ -97,6 +98,7 @@ export function SpaceSidePanel({
                 ref={promptRef}
                 id="agent-prompt"
                 rows={2}
+                maxLength={MAX_TEXT}
                 className="block max-h-40 w-full resize-none bg-transparent text-13 leading-5 [field-sizing:content] focus-visible:outline-none"
                 placeholder="Plan, draft, or revise a section"
                 value={prompt}

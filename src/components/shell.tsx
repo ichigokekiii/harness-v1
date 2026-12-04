@@ -29,6 +29,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { call } from "@/api/client";
 import { Mark } from "@/components/mark";
+import { flushPendingSaves } from "@/components/space/save-queue";
 import { useToast } from "@/components/providers";
 import { cn } from "@/lib/cn";
 import type { Role } from "@/lib/domain";
@@ -702,7 +703,12 @@ function AccountRow({ me, collapsed, onSignedOut }: { me: Me; collapsed: boolean
   }, [menu]);
 
   async function signOut() {
+    // An edit from the last second is still waiting for its autosave. Send it while the session still works.
+    await flushPendingSaves();
     await call("/api/auth/logout", { method: "POST", body: {} });
+    // The board and the clipboard live in memory beyond this page: the next person must not find them.
+    const { resetSpaceSession } = await import("@/components/space-session");
+    resetSpaceSession();
     // The cache is cleared on the next sign-in (login-screen.tsx), once no shell query is mounted to refetch into a 401.
     onSignedOut();
   }

@@ -19,6 +19,7 @@ import { adminCounts, buildAdminHome, homeRanges, type HomeRange } from "@/serve
 import { matchLine } from "@/lib/chat-history";
 import { stripMarkers } from "@/lib/markdown-citations";
 import { DEFAULT_BOARD_TITLE, LOG_LIMIT, REVIEW_NOTE, draftedLabel, frameCount } from "@/lib/space-log";
+import { MAX_SHAPES, MAX_TEXT } from "@/lib/space-limits";
 import { readSessionToken, tokenFromCookieHeader } from "@/lib/session";
 import { buildSchoolRows, buildSuperOverview } from "@/server/super-overview";
 import { healthNow, healthView, recordCheck, refreshSimulated } from "@/server/health";
@@ -105,11 +106,9 @@ const healthSchema = z.object({
   index: z.enum(["up", "down"]).optional(),
 });
 
-const MAX_SHAPES = 2000;
 const MAX_POINTS = 5000;
 /** The log is only ever appended to, and the editor trims it to this many (`capLog`), so a save is never refused for its length. */
 const MAX_LOG = LOG_LIMIT;
-const MAX_TEXT = 100_000;
 const finite = z.number().finite();
 
 /** One line of a board's agent log (`AgentEntry`): each kind needs the fields the client reads, and extra fields are kept as sent. */
@@ -142,7 +141,7 @@ const shapeCheck = z
 const shapeSchema = z.custom<Shape>((value) => shapeCheck.safeParse(value).success, "Not a valid shape.");
 
 const boardSchema = z.object({
-  title: z.string().refine((value) => value.trim().length > 0, "A board needs a title.").optional(),
+  title: z.string().max(MAX_TEXT).refine((value) => value.trim().length > 0, "A board needs a title.").optional(),
   mode: z.enum(["freeform", "slides"]).optional(),
   shapes: z.array(shapeSchema).max(MAX_SHAPES).optional(),
   log: z.array(logEntry).max(MAX_LOG).optional(),
@@ -1148,7 +1147,7 @@ export async function handle(method: string, parts: string[], request: Request) 
       return json({ board, documents: visibleDocs(db, session).map(withoutPages) });
     }
     if (method === "POST" && !parts[1]) {
-      const body = z.object({ title: z.string(), prompt: z.string().min(1) }).safeParse(await request.json().catch(() => ({})));
+      const body = z.object({ title: z.string().max(MAX_TEXT), prompt: z.string().min(1).max(MAX_TEXT) }).safeParse(await request.json().catch(() => ({})));
       if (!body.success) return fail("Add a prompt.", 400);
       // A title of spaces would make every later save a 400, so a blank one becomes the default.
       const title = body.data.title.trim() || DEFAULT_BOARD_TITLE;

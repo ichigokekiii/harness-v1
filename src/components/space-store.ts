@@ -213,7 +213,8 @@ export const selectUnsaved = (state: SpaceState) => state.gesturing || Boolean(s
 export function shouldLoad(state: SpaceState, incoming: Board) {
   if (!state.board || state.board.id !== incoming.id || !state.synced) return true;
   if (selectUnsynced(state)) return false;
-  return keyOf(normalizeContent(incoming)) !== keyOf(state.synced);
+  // Both sides in the shape the editor works on: what the autosave stored (a frame with text and no text part, say) would otherwise look new.
+  return keyOf(normalizeContent(incoming)) !== keyOf(normalizeContent(state.synced));
 }
 
 /** The state with the zoom set to `z` (clamped) about `around`, or the stage center. The same state when the zoom does not change. */
@@ -476,6 +477,30 @@ export const useSpace = create<SpaceState>((set, get) => ({
       };
     }),
 }));
+
+/**
+ * Forgets the open board, its history, its selection and every transient mode. The store outlives a page change, so a person who
+ * signs out (or in) must not leave their board behind for the next one. The camera and viewport stay: they belong to the screen, not the person.
+ */
+export function resetSpace(): void {
+  useSpace.setState((state) => ({
+    board: null,
+    past: [],
+    future: [],
+    saved: null,
+    synced: null,
+    openKey: null,
+    epoch: state.epoch + 1,
+    gesturing: false,
+    guides: [],
+    selectedIds: [],
+    tool: "select",
+    contextMenu: null,
+    shortcutSheet: null,
+    panelTab: "agent",
+    spaceHeld: false,
+  }));
+}
 
 /** One shape changed, or the same draft back when nothing in `partial` differs, so a no-op never records a step. */
 export function withShape(draft: Draft, id: string, partial: Partial<Shape>): Draft {

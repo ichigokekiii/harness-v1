@@ -36,6 +36,9 @@ export function LoginScreen() {
       const result = await call<{ home: string }>("/api/auth/login", { method: "POST", body: values });
       // A leftover cache from whoever used this tab before must not show while this person's data loads.
       client.clear();
+      // A board or copied shapes left in memory by whoever used this tab before are not for this person.
+      const { resetSpaceSession } = await import("@/components/space-session");
+      resetSpaceSession();
       router.push(result.home);
       router.refresh();
     } catch (caught) {

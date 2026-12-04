@@ -3,13 +3,15 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { call } from "@/api/client";
-import { enqueue } from "@/components/space/save-queue";
+import { enqueue, onFlush } from "@/components/space/save-queue";
 import { useToast } from "@/components/providers";
 import { type Draft, contentOf, selectUnsaved, selectUnsynced, useSpace } from "@/components/space-store";
 import type { Board, BoardContent, LibraryDocument } from "@/lib/domain";
 
 /** Autosave waits this long after the last change, so a drag or a burst of typing is one request. */
 export const AUTOSAVE_MS = 1000;
+/** After a failed autosave the wait doubles each time (2 s, 4 s, 8 s) up to this. */
+const RETRY_MAX_MS = 16_000;
 /** Browsers refuse a keepalive request with a body over 64 KB. */
 const KEEPALIVE_LIMIT = 60_000;
 
@@ -39,6 +41,11 @@ export function useBoardSync(id: string): BoardSync {
   const [failed, setFailed] = useState(false);
   const chain = useRef<Promise<void>>(Promise.resolve());
   const running = useRef(0);
+  /** Failed autosaves in a row. Zero after a success and after the next edit, so a new edit is saved after the usual wait. */
+  const strikes = useRef(0);
+  /** Bumped by every failure, so the autosave timer is armed again even though no edit was made. */
+  const [failures, setFailures] = useState(0);
+  const lastBoard = useRef<Board | null>(null);
   const board = useSpace((state) => state.board);
   const unsynced = useSpace((state) => state.board?.id === id && selectUnsynced(state));
   const gesturing = useSpace((state) => state.gesturing);
@@ -63,6 +70,7 @@ export function useBoardSync(id: string): BoardSync {
         const result = await call<{ saved?: BoardContent }>(`/api/harness/boards/${id}`, { method: "PUT", body, keepalive: flush !== undefined && JSON.stringify(body).length < KEEPALIVE_LIMIT });
         // Read the answer before anything is marked as sent: a reply we cannot read counts as a failed save.
         const serverSaved = result.saved;
+        strikes.current = 0;
         setFailed(false);
         const live = useSpace.getState();
         const here = live.board?.id === id;
@@ -75,9 +83,13 @@ export function useBoardSync(id: string): BoardSync {
         if (content.title !== titleBefore) void client.invalidateQueries({ queryKey: ["boards"] });
         if (checkpoint) push.current("Board saved");
       }, () => {
-        // Whatever threw, this content may not be on the server: stay unsynced, and the next edit tries again.
+        // Whatever threw, this content may not be on the server: stay unsynced and try again, a little later each time.
+        // The first failure of a run says so; the retries stay quiet (the header says "Not saved"), but a Save the person asked for always answers.
+        const first = strikes.current === 0;
+        strikes.current += 1;
         setFailed(true);
-        push.current("Could not save the board. Try again.");
+        setFailures((count) => count + 1);
+        if (first || checkpoint) push.current("Could not save the board. Try again.");
       });
       chain.current = run.finally(() => {
         running.current -= 1;
@@ -91,9 +103,14 @@ export function useBoardSync(id: string): BoardSync {
   useEffect(() => {
     // A gesture in progress holds the autosave. When it ends the debounce starts over.
     if (!board || !unsynced || gesturing) return;
-    const timer = window.setTimeout(() => void persist(false), AUTOSAVE_MS);
+    // A new edit is saved after the usual wait. Without one (the last save failed), the wait grows: 2 s, 4 s, 8 s, then 16 s.
+    if (lastBoard.current !== board) strikes.current = 0;
+    lastBoard.current = board;
+    const wait = strikes.current === 0 ? AUTOSAVE_MS : Math.min(AUTOSAVE_MS * 2 ** strikes.current, RETRY_MAX_MS);
+    const timer = window.setTimeout(() => void persist(false), wait);
     return () => window.clearTimeout(timer);
-  }, [board, unsynced, gesturing, persist]);
+    // `failures` is here so that a failure arms the timer again.
+  }, [board, unsynced, gesturing, failures, persist]);
 
   // Leaving the board sends what is pending. There is no dialog: the edit is not lost.
   useEffect(
@@ -104,6 +121,34 @@ export function useBoardSync(id: string): BoardSync {
     },
     [id, persist],
   );
+
+  // Signing out sends what is pending before the session goes, and waits for it.
+  useEffect(
+    () =>
+      onFlush(async () => {
+        const state = useSpace.getState();
+        if (state.board?.id === id && selectUnsynced(state)) await persist(false);
+        else await chain.current;
+      }),
+    [id, persist],
+  );
+
+  // A phone browser that moves to another app may never run beforeunload or ask anything. The edit goes out when the page is hidden or leaves.
+  useEffect(() => {
+    function send() {
+      const state = useSpace.getState();
+      if (state.board?.id === id && selectUnsynced(state)) void persist(false, { content: contentOf(state.board), titleBefore: state.synced?.title });
+    }
+    const hidden = () => {
+      if (document.visibilityState === "hidden") send();
+    };
+    window.addEventListener("pagehide", send);
+    document.addEventListener("visibilitychange", hidden);
+    return () => {
+      window.removeEventListener("pagehide", send);
+      document.removeEventListener("visibilitychange", hidden);
+    };
+  }, [id, persist]);
 
   // A reload would drop an autosave that has not gone out, so only then does the browser ask.
   useEffect(() => {

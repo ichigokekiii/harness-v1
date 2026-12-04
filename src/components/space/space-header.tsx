@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import type { Shape } from "@/lib/domain";
 import { visibleShapes } from "@/lib/space-geometry";
+import { MAX_TEXT } from "@/lib/space-limits";
 
 /** Exports carry a sample label: Space does not read the teacher's file yet (FR-19, gap F8). */
 const SAMPLE_NOTE = "Sample deck from Space. No source file was read. Check every slide before class.";
@@ -44,6 +45,7 @@ export function SpaceHeader({ sync }: { sync: BoardSync }) {
         <input
           className="h-8 min-w-0 flex-1 rounded-md bg-transparent px-2 text-14 font-medium hover:bg-soft/70 focus:bg-soft/70 focus-visible:outline-none"
           aria-label="Board title"
+          maxLength={MAX_TEXT}
           value={typing && typing.base === board.title ? typing.text : board.title}
           onChange={(event) => {
             const text = event.target.value;

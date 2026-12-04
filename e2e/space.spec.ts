@@ -596,8 +596,9 @@ test.describe("Autosave, Save and Discard", () => {
     await page.reload();
     expect(dialogs).toEqual(["beforeunload"]);
 
+    // The person went on with the reload, and the page sent the pending edit as it left (pagehide), so it is not lost.
     await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
-    await expect(inspector.getByLabel("X position")).toHaveValue("80");
+    await expect(inspector.getByLabel("X position")).toHaveValue("150");
     await page.waitForLoadState("networkidle");
     await page.clock.pauseAt(new Date(Date.now() + 5_000));
     await inspector.getByRole("heading", { name: "Inspector" }).click();
@@ -3822,5 +3823,145 @@ test.describe("Fix wave 2: menus, sign-out, limits and sync", () => {
     await page.keyboard.press("Enter");
     await expect(menu).toBeVisible();
     await expect(group).toBeFocused();
+  });
+
+  const inspectorOf = (page: Page) => page.getByRole("complementary", { name: "Inspector" });
+  const toast = (page: Page, text: string) => page.getByRole("status").getByText(text, { exact: true });
+
+  test("copied shapes do not follow a sign-out to the next person in the same tab", async ({ page }) => {
+    await login(page, "faculty");
+    const boardId = await seedBoard(page, cardsTwo);
+    await page.goto(`/space/${boardId}`);
+    const canvas = page.getByRole("region", { name: "Canvas" });
+    await expect(canvas.locator('[data-shape-id="seed-1"]')).toBeVisible();
+    // Copy only: an edit still waiting to save would make the old sign-out end in a 401 and a hard redirect, which clears memory by accident.
+    await page.keyboard.press("ControlOrMeta+c");
+    await expect(toast(page, "Copied")).toBeVisible();
+    await page.getByRole("button", { name: /Demo Teacher/ }).last().click();
+    await page.getByRole("menuitem", { name: "Log out" }).click();
+    await page.waitForURL(/\/login/);
+    await page.getByLabel("Username").fill("faculty-north");
+    await page.getByLabel("Password").fill("123456");
+    await page.getByRole("button", { name: "Log in" }).click();
+    await page.waitForURL((url) => !url.pathname.startsWith("/login"));
+    // Still the same document: client-side navigation only, so module state would survive if nothing cleared it.
+    await page.getByRole("link", { name: "Space", exact: true }).first().click();
+    await page.getByLabel("What should the board hold?").fill("North board");
+    await page.getByRole("button", { name: "Make a board" }).click();
+    await expect(page).toHaveURL(/\/space\/board-/);
+    await expect(page.getByRole("textbox", { name: "Board title" })).toHaveValue("North board");
+    const north = page.getByRole("region", { name: "Canvas" });
+    const before = await north.locator("[data-shape-id]").count();
+    expect(before).toBeGreaterThan(0);
+    await page.keyboard.press("ControlOrMeta+v");
+    await settle(page);
+    // Nothing was pasted: no new shape, nothing to undo, nothing to save.
+    await expect(north.locator("[data-shape-id]")).toHaveCount(before);
+    await expect(history(page).getByRole("button", { name: "Undo", exact: true })).toBeDisabled();
+    await expect(inspectorOf(page).getByRole("button", { name: "Save edits", exact: true })).toBeDisabled();
+  });
+
+  test("an edit made in the last second is saved before sign-out, not lost to a 401", async ({ page }) => {
+    const { boardId, puts } = await openTimed(page);
+    await setX(page, 321);
+    expect(puts).toHaveLength(0);
+    await page.getByRole("button", { name: /Demo Teacher/ }).last().click();
+    await page.getByRole("menuitem", { name: "Log out" }).click();
+    await page.waitForURL(/\/login/);
+    expect(puts).toHaveLength(1);
+    // Sign in again by the API (the page's clock is stopped) and read what the server holds.
+    const again = await page.request.post("/api/auth/login", { data: { username: "faculty", password: "123456" } });
+    expect(again.ok()).toBeTruthy();
+    expect((await readBoard(page, boardId)).shapes[0]?.x).toBe(321);
+  });
+
+  test("a long prompt becomes capped text, so the board still saves", async ({ page }) => {
+    await login(page, "faculty");
+    const boardId = await seedBoard(page, cardsTwo);
+    await page.goto(`/space/${boardId}`);
+    await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
+    const prompt = page.getByLabel("Agent prompt");
+    await expect(prompt).toHaveAttribute("maxlength", "100000");
+    await expect(page.getByRole("textbox", { name: "Board title" })).toHaveAttribute("maxlength", "100000");
+    // `fill` sets the value whole, past the field's own limit, like a paste would on some browsers.
+    await prompt.fill("w".repeat(150_000));
+    const sent = page.waitForResponse(isBoardPut);
+    await page.getByRole("button", { name: "Draft section" }).click();
+    const response = await sent;
+    expect(response.status()).toBe(200);
+    const read = await readBoard(page, boardId);
+    expect(Math.max(...read.shapes.map((shape) => shape.text.length))).toBeLessThanOrEqual(100_000);
+    expect(JSON.stringify(read.log).length).toBeGreaterThan(100_000);
+    await expect(status(page)).toHaveText("Saved");
+  });
+
+  test("the server holds a new board's title and prompt to the same limit", async ({ page }) => {
+    await login(page, "faculty");
+    const make = (title: string, prompt: string) => page.request.post("/api/harness/boards", { data: { title, prompt } });
+    expect((await make("x".repeat(100_001), "p")).status()).toBe(400);
+    expect((await make("t", "p".repeat(100_001))).status()).toBe(400);
+    const ok = await make("x".repeat(100_000), "p".repeat(100_000));
+    expect(ok.status()).toBe(200);
+    const { boardId } = (await ok.json()) as { boardId: string };
+    // Such a board saves, because its own text is within the limit.
+    const board = await readBoard(page, boardId);
+    const saved = await page.request.put(`/api/harness/boards/${boardId}`, { data: { title: board.title, mode: board.mode, shapes: board.shapes, log: board.log } });
+    expect(saved.status()).toBe(200);
+    const long = await page.request.put(`/api/harness/boards/${boardId}`, { data: { title: "x".repeat(100_001) } });
+    expect(long.status()).toBe(400);
+  });
+
+  test("an autosave that failed tries again by itself, slowing down, and stops when it works", async ({ page }) => {
+    const { boardId, puts } = await openTimed(page);
+    let refuse = 3;
+    await page.route(/\/api\/harness\/boards\/[^/]+$/, (route) => {
+      if (route.request().method() !== "PUT" || refuse <= 0) return route.continue();
+      refuse -= 1;
+      return route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "down" }) });
+    });
+    await setX(page, 140);
+    await page.clock.runFor(1000);
+    await expect.poll(() => puts.length).toBe(1);
+    await expect(status(page)).toHaveText("Not saved");
+    // The first retry is 2 s after the failure, the next 4 s: nothing before then.
+    await page.clock.runFor(1900);
+    await settle(page);
+    expect(puts).toHaveLength(1);
+    await page.clock.runFor(200);
+    await expect.poll(() => puts.length).toBe(2);
+    await page.clock.runFor(3900);
+    await settle(page);
+    expect(puts).toHaveLength(2);
+    await page.clock.runFor(200);
+    await expect.poll(() => puts.length).toBe(3);
+    // The fourth try is the first that gets through.
+    await page.clock.runFor(8100);
+    await expect.poll(() => puts.length).toBe(4);
+    await expect(status(page)).toHaveText("Saved");
+    expect((await readBoard(page, boardId)).shapes[0]?.x).toBe(140);
+    // Synced: no more requests.
+    await page.clock.runFor(60_000);
+    await settle(page);
+    expect(puts).toHaveLength(4);
+  });
+
+  test("hiding the page or leaving it sends a pending edit at once", async ({ page }) => {
+    const { boardId, puts } = await openTimed(page);
+    await setX(page, 150);
+    expect(puts).toHaveLength(0);
+    await page.evaluate(() => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await expect.poll(() => puts.length).toBe(1);
+    await expect.poll(async () => (await readBoard(page, boardId)).shapes[0]?.x).toBe(150);
+    await setX(page, 160);
+    await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+    await expect.poll(async () => (await readBoard(page, boardId)).shapes[0]?.x).toBe(160);
+    // Nothing pending, nothing sent.
+    const count = puts.length;
+    await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+    await settle(page);
+    expect(puts).toHaveLength(count);
   });
 });

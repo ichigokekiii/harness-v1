@@ -10,6 +10,7 @@ import { Button } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import type { Shape } from "@/lib/domain";
 import { boundsOf, isDrawn, worldOf } from "@/lib/space-geometry";
+import { MAX_TEXT } from "@/lib/space-limits";
 import { type Align, hiddenIds, lockSource, lockedIds, selectionRoots } from "@/lib/space-ops";
 
 const inspectorField =
@@ -302,7 +303,7 @@ function TextField({ shape }: { shape: Shape }) {
   return (
     <label className="block">
       <span className="sr-only">Text</span>
-      <textarea aria-label="Text" className={cn(inspectorField, "min-h-16 py-1.5 leading-5")} value={shape.text} onChange={(event) => commit((draft) => withShape(draft, shape.id, { text: event.target.value }), { key: `text:${shape.id}` })} onBlur={closeEdit} />
+      <textarea aria-label="Text" maxLength={MAX_TEXT} className={cn(inspectorField, "min-h-16 py-1.5 leading-5")} value={shape.text} onChange={(event) => commit((draft) => withShape(draft, shape.id, { text: event.target.value }), { key: `text:${shape.id}` })} onBlur={closeEdit} />
     </label>
   );
 }

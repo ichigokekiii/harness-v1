@@ -2,9 +2,11 @@
 
 import { useState } from "react";
 import { selectionRoots, splitFrame, useSpace, withShape } from "@/components/space-store";
+import { newShapeId } from "@/components/space/space-utils";
 import type { AgentEntry, Shape } from "@/lib/domain";
 import { lockedIds } from "@/lib/space-ops";
 import { capLog, draftedLabel, frameCount } from "@/lib/space-log";
+import { clipText } from "@/lib/space-limits";
 
 /**
  * What a revision edits: for each selected top-level frame, its text part (or the frame itself when it has none), and each selected
@@ -37,10 +39,12 @@ export function useAgentDraft() {
     // A revision with nothing it may edit (all locked) does nothing; it never turns into a new frame.
     if (revise && !targets.length) return;
     const id = () => `log-${crypto.randomUUID().slice(0, 8)}`;
+    // The server refuses a text over its limit, and one refused save blocks every later one, so nothing the stub writes is longer than that.
+    const said = clipText(prompt);
     const logWith = (steps: string[]): AgentEntry[] =>
       capLog([
         ...board.log,
-        { id: id(), kind: "user", text: prompt || "Revise this section", at: new Date().toISOString() },
+        { id: id(), kind: "user", text: said || "Revise this section", at: new Date().toISOString() },
         ...steps.map((label): AgentEntry => ({ id: id(), kind: "step", label, state: "done" })),
         { id: id(), kind: "note", text: "Sample draft. No file was read. Teacher review required." },
       ]);
@@ -48,18 +52,18 @@ export function useAgentDraft() {
     if (targets.length) {
       const log = logWith(["Draft section", "Check gaps"]);
       commit((draft) => ({
-        ...targets.reduce((next, target) => withShape(next, target.id, { text: `${target.text} (Sample revision, check before use.)` }), draft),
+        ...targets.reduce((next, target) => withShape(next, target.id, { text: clipText(`${target.text} (Sample revision, check before use.)`) }), draft),
         log,
       }));
     } else {
       const frame: Shape = {
-        id: `shape-${crypto.randomUUID().slice(0, 8)}`,
+        id: newShapeId(),
         kind: "frame",
         x: 120 + board.shapes.length * 24,
         y: 140,
         w: 480,
         h: 240,
-        text: prompt || "Draft section",
+        text: said || "Draft section",
         fill: "#ffffff",
         color: "#1a1a18",
         fontSize: 22,
