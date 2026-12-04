@@ -1415,8 +1415,46 @@ test.describe("Draw", () => {
     const { canvas } = await open(page);
     await page.keyboard.press("p");
     await curve(page, canvas, { release: false });
+    // The stroke is live: the tool is armed and the preview is on screen, so the Esc below is what stops it.
+    await expect(canvas).toHaveAttribute("data-tool", "draw");
+    await expect(canvas.locator("[data-stroke-preview] polyline")).toHaveCount(1);
     await page.keyboard.press("Escape");
     await page.mouse.move(400, 400, { steps: 3 });
+    await page.mouse.up();
+    await expect(drawings(canvas)).toHaveCount(0);
+    await expect(shapesIn(canvas)).toHaveCount(1);
+    // Positive control: the same drag without Esc draws.
+    await page.keyboard.press("p");
+    await expect(canvas).toHaveAttribute("data-tool", "draw");
+    await curve(page, canvas);
+    await expect(drawings(canvas)).toHaveCount(1);
+  });
+
+  test("the live stroke paints above the shapes", async ({ page }) => {
+    const { canvas } = await open(page);
+    await page.keyboard.press("p");
+    await curve(page, canvas, { release: false });
+    const preview = canvas.locator("[data-stroke-preview]");
+    await expect(preview).toHaveCount(1);
+    const layers = await canvas.evaluate((stage) => {
+      const z = (node: Element) => Number.parseInt(getComputedStyle(node).zIndex, 10);
+      const shapes = [...stage.querySelectorAll("[data-shape-id]")].map(z).filter((value) => !Number.isNaN(value));
+      const live = stage.querySelector("[data-stroke-preview]");
+      return { preview: live ? z(live) : Number.NaN, shapes };
+    });
+    expect(layers.shapes.length).toBeGreaterThan(0);
+    expect(layers.preview).toBeGreaterThan(Math.max(...layers.shapes));
+    await page.mouse.up();
+    await expect(drawings(canvas)).toHaveCount(1);
+  });
+
+  test("at 375 px nothing draws", async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    const { canvas } = await open(page);
+    await page.keyboard.press("p");
+    await expect(canvas).toHaveAttribute("data-tool", "select");
+    await curve(page, canvas, { release: false });
+    await expect(canvas.locator("[data-stroke-preview]")).toHaveCount(0);
     await page.mouse.up();
     await expect(drawings(canvas)).toHaveCount(0);
     await expect(shapesIn(canvas)).toHaveCount(1);
@@ -3360,5 +3398,84 @@ test.describe("Fix wave: board title and log", () => {
     await expect(title).toHaveValue("");
     await title.blur();
     await expect(title).toHaveValue("Test board");
+  });
+});
+
+test.describe("Fix wave: gestures", () => {
+  const two: Partial<Shape>[] = [
+    { x: 200, y: 160, w: 160, h: 100, text: "Card A" },
+    { x: 520, y: 160, w: 160, h: 100, text: "Card B" },
+  ];
+
+  /** How many elements hold pointer capture for the mouse (pointer id 1) right now. */
+  const captures = (page: Page) => page.evaluate(() => [...document.querySelectorAll("*")].filter((node) => node.hasPointerCapture(1)).length);
+
+  async function open(page: Page, shapes: Partial<Shape>[] = two, opts: { mode?: "freeform" | "slides" } = {}) {
+    await login(page, "faculty");
+    const boardId = await seedBoard(page, shapes, opts);
+    await page.goto(`/space/${boardId}`);
+    await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
+    const canvas = page.getByRole("region", { name: "Canvas" });
+    await expect(canvas.locator('[data-shape-id="seed-1"]')).toBeVisible();
+    return canvas;
+  }
+
+  test("moving a shape holds pointer capture until the release", async ({ page }) => {
+    await open(page);
+    const box = await shapeBoxById(page, "seed-1");
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 50, box.y + box.height / 2 + 20, { steps: 6 });
+    expect(await captures(page)).toBe(1);
+    await page.mouse.up();
+    expect(await captures(page)).toBe(0);
+  });
+
+  test("resizing and rotating hold pointer capture too", async ({ page }) => {
+    const canvas = await open(page);
+    const shape = canvas.locator('[data-shape-id="seed-1"]');
+    // The south-east corner (the nw and se handles share a cursor).
+    const grip = shape.locator("span.cursor-nwse-resize").last();
+    const gripBox = await grip.boundingBox();
+    if (!gripBox) throw new Error("No resize handle");
+    await page.mouse.move(gripBox.x + gripBox.width / 2, gripBox.y + gripBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(gripBox.x + 40, gripBox.y + 30, { steps: 6 });
+    expect(await captures(page)).toBe(1);
+    await page.mouse.up();
+    expect(await captures(page)).toBe(0);
+
+    const turn = shape.locator("span.cursor-grab");
+    const turnBox = await turn.boundingBox();
+    if (!turnBox) throw new Error("No rotate handle");
+    await page.mouse.move(turnBox.x + turnBox.width / 2, turnBox.y + turnBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(turnBox.x + 60, turnBox.y + 20, { steps: 6 });
+    expect(await captures(page)).toBe(1);
+    await page.mouse.up();
+    expect(await captures(page)).toBe(0);
+  });
+
+  test("Shift-clicking empty canvas in Slides keeps the selection, a plain click clears it", async ({ page }) => {
+    const canvas = await open(
+      page,
+      [
+        { kind: "frame", x: 0, y: 0, w: 640, h: 360, text: "Slide one", slide: true },
+        { kind: "frame", x: 700, y: 0, w: 640, h: 360, text: "Slide two", slide: true },
+      ],
+      { mode: "slides" },
+    );
+    const selected = canvas.locator('[data-selected="true"]');
+    await expect(selected).toHaveCount(1);
+    const stage = await canvas.boundingBox();
+    if (!stage) throw new Error("No canvas box");
+    // Below the slide, clear of the tool pill.
+    const empty = { x: stage.x + 80, y: stage.y + stage.height - 130 };
+    await page.keyboard.down("Shift");
+    await page.mouse.click(empty.x, empty.y);
+    await page.keyboard.up("Shift");
+    await expect(selected).toHaveCount(1);
+    await page.mouse.click(empty.x, empty.y);
+    await expect(selected).toHaveCount(0);
   });
 });

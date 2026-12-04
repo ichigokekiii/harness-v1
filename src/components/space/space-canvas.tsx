@@ -253,7 +253,10 @@ export function SpaceCanvas({ phone, hidden, onGenerate, onRevise }: { phone: bo
           if (board.mode === "slides") {
             // Slides has no marquee: the drag pans, and says why once.
             startPan(event, {
-              onTap: () => select([]),
+              // Shift keeps the selection, like the Freeform marquee.
+              onTap: () => {
+                if (!event.shiftKey) select([]);
+              },
               onTravel: () => {
                 if (toldFreeform.current) return;
                 toldFreeform.current = true;
@@ -295,7 +298,7 @@ export function SpaceCanvas({ phone, hidden, onGenerate, onRevise }: { phone: bo
             <ShapeView key={shape.id} zoom={cam.z} shape={shape} readOnly={phone} />
           ))}
           {stroke ? (
-            <svg className="pointer-events-none absolute left-0 top-0 overflow-visible text-ink" width={1} height={1} aria-hidden="true" data-stroke-preview>
+            <svg className="pointer-events-none absolute left-0 top-0 z-10 overflow-visible text-ink" width={1} height={1} aria-hidden="true" data-stroke-preview>
               <polyline points={stroke.map((p) => `${p.x},${p.y}`).join(" ")} fill="none" stroke="currentColor" strokeWidth={STROKE_WIDTH} strokeLinecap="round" strokeLinejoin="round" />
             </svg>
           ) : null}

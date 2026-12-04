@@ -26,11 +26,16 @@ const SNAP_PX = 4;
 /**
  * A pointer gesture that changes the board live with `onMove`. The first move starts it (autosave waits),
  * pointer-up records one undo step from `before`, and pointer-cancel puts `before` back.
- * `onRelease` runs after a real pointer-up, once the step is recorded. The pointer handling (lost releases, board switches) is `trackPointer`'s.
+ * `onRelease` runs after a real pointer-up, once the step is recorded. The pointer handling (pointer capture on `capture.element`, lost releases, board switches) is `trackPointer`'s.
  * `onMove` also learns whether snapping is off: Cmd or Ctrl is read from the pointer, and from the keys too, so pressing or letting go
  * mid-drag runs `onMove` again at the last pointer position. Whatever ends the gesture clears the guides.
  */
-function trackGesture(before: Draft, onMove: (event: PointerEvent, skipSnap: boolean) => void, onRelease?: (event: PointerEvent) => void) {
+function trackGesture(
+  before: Draft,
+  capture: { element: Element; pointerId: number },
+  onMove: (event: PointerEvent, skipSnap: boolean) => void,
+  onRelease?: (event: PointerEvent) => void,
+) {
   let last: PointerEvent | null = null;
   let skip = false;
   const onKey = (event: KeyboardEvent) => {
@@ -63,7 +68,7 @@ function trackGesture(before: Draft, onMove: (event: PointerEvent, skipSnap: boo
       if (moved) useSpace.getState().abortGesture(before);
     },
     onLost: stop,
-  });
+  }, capture);
 }
 
 export function ShapeView({ shape, readOnly, zoom, parentRotation = 0, lockedAbove = false }: { shape: Shape; readOnly: boolean; zoom: number; parentRotation?: number; lockedAbove?: boolean }) {
@@ -111,7 +116,7 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0, lockedAbo
     closeEdit();
   }
 
-  function startResize(corner: Corner, event: React.PointerEvent) {
+  function startResize(corner: Corner, event: React.PointerEvent<HTMLSpanElement>) {
     event.stopPropagation();
     if (!board) return;
     const before = snapshot(board);
@@ -125,7 +130,7 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0, lockedAbo
     const snap = board.mode === "slides" || rotation !== 0 ? null : snapTargets(board.shapes, [shape.id]);
     const world = snap ? { x: snap.moving.x - start.sx, y: snap.moving.y - start.sy } : { x: 0, y: 0 };
     const edges = { left: sign.x < 0, right: sign.x > 0, top: sign.y < 0, bottom: sign.y > 0 };
-    trackGesture(before, (ev, skipSnap) => {
+    trackGesture(before, { element: event.currentTarget, pointerId: event.pointerId }, (ev, skipSnap) => {
       const parent = toParent(ev.clientX - start.x, ev.clientY - start.y);
       const local = rotateVec(parent.x, parent.y, -rotation);
       const w = Math.max(MIN_W, start.w + sign.x * local.x);
@@ -156,7 +161,7 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0, lockedAbo
     const cy = rect.top + rect.height / 2;
     const angleAt = (x: number, y: number) => (Math.atan2(y - cy, x - cx) * 180) / Math.PI;
     const startAngle = angleAt(event.clientX, event.clientY);
-    trackGesture(before, (ev) => {
+    trackGesture(before, { element: event.currentTarget, pointerId: event.pointerId }, (ev) => {
       let next = rotation + angleAt(ev.clientX, ev.clientY) - startAngle;
       if (ev.shiftKey) next = Math.round(next / 15) * 15;
       patch(shape.id, { rotation: normalizeDeg(next) });
@@ -260,6 +265,7 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0, lockedAbo
         const snap = board.mode === "slides" ? null : snapTargets(board.shapes, movers.map((mover) => mover.id));
         trackGesture(
           before,
+          { element: event.currentTarget, pointerId: event.pointerId },
           (ev, skipSnap) => {
             let dx = (ev.clientX - origin.x) / scale;
             let dy = (ev.clientY - origin.y) / scale;
