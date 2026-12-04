@@ -115,10 +115,32 @@ export function visibleShapes(shapes: Shape[]): Shape[] {
   return shapes.filter((shape) => !inherits(byId, shape, "hidden"));
 }
 
-/** The children of `scopeId` (the top level when null) that a click, a marquee or select all can reach: not hidden, not locked. */
-export function selectableChildren(shapes: Shape[], scopeId: string | null): string[] {
+/**
+ * The children of `scopeId` (the top level when null) that a click, a marquee or select all can reach: not hidden, not locked.
+ * In Slides only the top-level frames are drawn, so that is all select all reaches there, whatever the scope.
+ */
+export function selectableChildren(shapes: Shape[], scopeId: string | null, mode: Board["mode"] = "freeform"): string[] {
   const byId = indexOf(shapes);
-  return shapes.filter((shape) => (parentOf(byId, shape)?.id ?? null) === scopeId && !inherits(byId, shape, "hidden") && !inherits(byId, shape, "locked")).map((shape) => shape.id);
+  const slides = mode === "slides";
+  const scope = slides ? null : scopeId;
+  return shapes
+    .filter((shape) => (parentOf(byId, shape)?.id ?? null) === scope && (!slides || shape.kind === "frame") && !inherits(byId, shape, "hidden") && !inherits(byId, shape, "locked"))
+    .map((shape) => shape.id);
+}
+
+/** Whether the canvas draws this shape's place in the board. Freeform draws every shape; Slides only the top-level frames and what is inside them. An unknown id is false. */
+export function isDrawn(shapes: Shape[], mode: Board["mode"], id: string): boolean {
+  const byId = indexOf(shapes);
+  const shape = byId.get(id);
+  if (!shape) return false;
+  return mode !== "slides" || chainOf(byId, shape).at(-1)?.kind === "frame";
+}
+
+/** The shape a board opens with selected: the first one that is drawn and not hidden (Slides: the first top-level frame). Null when there is none. */
+export function firstSelectable(shapes: Shape[], mode: Board["mode"]): string | null {
+  const byId = indexOf(shapes);
+  const pick = shapes.find((shape) => !inherits(byId, shape, "hidden") && (mode !== "slides" || (shape.kind === "frame" && !shape.parentId)));
+  return pick?.id ?? null;
 }
 
 /** The children of `scopeId` (the top level when null) whose box the rectangle reaches. Touching counts. Hidden and locked are skipped. */

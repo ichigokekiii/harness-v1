@@ -3,8 +3,8 @@
 import { create } from "zustand";
 import { type Camera, clampZoom, FIT_PADDING, normalizeDeg, rotationOf, zoomAround } from "@/lib/space-math";
 import type { Board, BoardContent, Shape, Tool } from "@/lib/domain";
-import { type SnapLine, fitAllBounds, fitCamera, fitSelectionBounds, scopeOf, selectableChildren } from "@/lib/space-geometry";
-import { type Align, type Arrange, alignShapes, fitAllGroups, groupShapes, isHidden, isLocked, lockHolders, moveSelection, moveSiblings, selectionRoots, toggleHidden, toggleLocked, ungroupShapes } from "@/lib/space-ops";
+import { type SnapLine, firstSelectable, fitAllBounds, fitCamera, fitSelectionBounds, scopeOf, selectableChildren } from "@/lib/space-geometry";
+import { type Align, type Arrange, alignShapes, fitAllGroups, groupShapes, hiddenIds, holdsTopFrame, isHidden, isLocked, lockHolders, moveSelection, moveSiblings, selectionRoots, toggleHidden, toggleLocked, ungroupShapes } from "@/lib/space-ops";
 import { newShapeId } from "@/components/space/space-utils";
 
 /** What history, save and discard work on: the board without its identity. */
@@ -90,8 +90,8 @@ export type CommitOptions = {
   byValue?: boolean;
 };
 
-/** What group and ungroup did: `nothing` had nothing to act on, `slides` was refused because Slides has no groups. */
-export type GroupResult = "done" | "nothing" | "slides";
+/** What group and ungroup did: `nothing` had nothing to act on, `slides` was refused because Slides has no groups, `frame` because a slide cannot go into a group. */
+export type GroupResult = "done" | "nothing" | "slides" | "frame";
 
 /** The right-click menu: where it opens (screen pixels), what had focus (it gets it back), and whether it is for the selection or the empty canvas. */
 export type ContextMenuState = { x: number; y: number; from: HTMLElement | null; onShape: boolean };
@@ -174,8 +174,8 @@ type SpaceState = {
   markSaved: (content: Draft) => void;
   discard: () => void;
   addShape: (shape: Shape) => void;
+  /** Deletes the selected roots, except locked ones, ones that hold a locked shape, and hidden ones (which can be shown and then deleted). */
   removeSelected: () => void;
-  reorder: (id: string, direction: -1 | 1) => void;
   /** Moves the selected roots in the stacking order of their siblings. `nothing` when none can move (already at that end), which records no step. */
   arrange: (op: Arrange) => EditResult;
   /** Locks the selected roots, or unlocks them when all are locked. The selection stays, so the inspector can offer Unlock. */
@@ -184,7 +184,7 @@ type SpaceState = {
   toggleHide: () => EditResult;
   /** Lock or hide one Layers row, whatever is selected. One step. A flag a parent already imposes cannot be flipped from the child, so that returns `nothing`. */
   toggleLayerFlag: (id: string, flag: "locked" | "hidden") => EditResult;
-  /** Groups the selected roots (two or more, Freeform only) and selects the group. `nothing` when fewer than two can be grouped; `slides` is a refusal. */
+  /** Groups the selected roots (two or more, Freeform only) and selects the group. `nothing` when fewer than two can be grouped; `slides` and `frame` (a slide in the selection) are refusals. */
   groupSelected: () => GroupResult;
   /** Takes the selected groups apart and selects the freed children. `nothing` when no unlocked group is selected; `slides` is a refusal. */
   ungroupSelected: () => GroupResult;
@@ -249,6 +249,7 @@ export const useSpace = create<SpaceState>((set, get) => ({
     // The board keeps its identity only. `saved` lives beside it, so a copy on the board could go stale.
     const identity: Board = { ...incoming, shapes: [], log: [] };
     delete identity.saved;
+    const first = firstSelectable(content.shapes, content.mode);
     set((state) => ({
       epoch: state.epoch + 1,
       board: { ...identity, ...content },
@@ -261,7 +262,8 @@ export const useSpace = create<SpaceState>((set, get) => ({
       guides: [],
       contextMenu: null,
       shortcutSheet: null,
-      selectedIds: content.shapes[0] ? [content.shapes[0].id] : [],
+      // A board opens with a shape the canvas draws and shows, so Delete and the arrows never act on something unseen.
+      selectedIds: first ? [first] : [],
     }));
   },
   setTool: (tool) => set({ tool }),
@@ -293,12 +295,12 @@ export const useSpace = create<SpaceState>((set, get) => ({
       if (!state.board?.shapes.some((shape) => shape.id === id)) return state;
       return { openKey: null, selectedIds: state.selectedIds.includes(id) ? state.selectedIds.filter((item) => item !== id) : [...state.selectedIds, id] };
     }),
-  // The children of the selection's common parent (the top level when nothing is selected or the parents differ), without hidden or locked ones.
+  // The children of the selection's common parent (the top level when nothing is selected or the parents differ), without hidden or locked ones. Slides: its frames.
   selectAll: () =>
     set((state) => {
       if (!state.board) return state;
       const { shapes } = state.board;
-      return { openKey: null, selectedIds: selectableChildren(shapes, scopeOf(state.selectedIds, shapes)) };
+      return { openKey: null, selectedIds: selectableChildren(shapes, scopeOf(state.selectedIds, shapes), state.board.mode) };
     }),
   patch: (id, partial) =>
     set((state) => ({
@@ -352,24 +354,15 @@ export const useSpace = create<SpaceState>((set, get) => ({
   removeSelected: () => {
     const { board, selectedIds, commit } = get();
     if (!board || !selectedIds.length) return;
-    // A locked shape is not deleted from the canvas. Unlock it first.
+    // A locked shape is not deleted from the canvas. Unlock it first. A hidden one is not on the canvas either: show it first.
     commit((draft) => {
       // A shape that holds a locked one is kept too, or deleting it would take the locked one with it.
       const kept = lockHolders(draft.shapes);
-      return { ...draft, shapes: dropIds(draft.shapes, selectionRoots(draft.shapes, selectedIds).filter((id) => !kept.has(id))) };
+      const hidden = hiddenIds(draft.shapes);
+      const roots = selectionRoots(draft.shapes, selectedIds).filter((id) => !kept.has(id) && !hidden.has(id));
+      return roots.length ? { ...draft, shapes: dropIds(draft.shapes, roots) } : draft;
     });
   },
-  reorder: (id, direction) =>
-    get().commit((draft) => {
-      const index = draft.shapes.findIndex((shape) => shape.id === id);
-      const next = index + direction;
-      if (index < 0 || next < 0 || next >= draft.shapes.length) return draft;
-      const shapes = [...draft.shapes];
-      const [item] = shapes.splice(index, 1);
-      if (!item) return draft;
-      shapes.splice(next, 0, item);
-      return { ...draft, shapes };
-    }),
   arrange: (op) => {
     const { board, selectedIds, commit } = get();
     if (!board || !selectedIds.length) return "nothing";
@@ -413,6 +406,8 @@ export const useSpace = create<SpaceState>((set, get) => ({
     const { board, selectedIds, commit, select } = get();
     if (!board || !selectedIds.length) return "nothing";
     if (board.mode === "slides") return "slides";
+    // A slide put into a group would stop being one: Slides, the PDF and the PPTX list top-level frames only.
+    if (holdsTopFrame(board.shapes, selectedIds)) return "frame";
     let groupId = newShapeId();
     while (board.shapes.some((shape) => shape.id === groupId)) groupId = newShapeId();
     const next = groupShapes(board.shapes, selectedIds, groupId);

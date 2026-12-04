@@ -5,7 +5,8 @@ import { nestParts, selectionRoots, useSpace } from "@/components/space-store";
 import { newShapeId } from "@/components/space/space-utils";
 import type { Shape } from "@/lib/domain";
 import { scopeOf } from "@/lib/space-geometry";
-import { cloneSubtrees, isHidden, isLocked, lockHolders } from "@/lib/space-ops";
+import { MAX_SHAPES } from "@/lib/space-limits";
+import { cloneSubtrees, hiddenIds, isHidden, isLocked, isTopFrame, lockHolders } from "@/lib/space-ops";
 
 /**
  * The board's clipboard. It lives here, beside the board and outside it, so it survives opening another board.
@@ -22,8 +23,16 @@ type ClipboardState = {
 
 export const useSpaceClipboard = create<ClipboardState>(() => ({ shapes: [], roots: [], pastes: 0 }));
 
-/** What a clipboard action did: `nothing` had nothing to act on, `slides` was refused because Slides only holds whole slides. */
-export type ClipResult = "done" | "nothing" | "slides";
+/**
+ * What a clipboard action did: `nothing` had nothing to act on, `slides` was refused because Slides only holds whole slides,
+ * `frame` because a slide would land inside another shape, and `full` because the copies would take the board past `MAX_SHAPES`.
+ */
+export type ClipResult = "done" | "nothing" | "slides" | "frame" | "full";
+
+/** Forgets the copied shapes. The clipboard outlives a board, so it is emptied when a person signs out or in. */
+export function resetClipboard(): void {
+  useSpaceClipboard.setState({ shapes: [], roots: [], pastes: 0 });
+}
 
 /** One paste or duplicate moves the copy this far down and right, in world pixels. */
 const STEP = 10;
@@ -31,7 +40,7 @@ const STEP = 10;
 const clipId = () => `clip-${crypto.randomUUID().slice(0, 8)}`;
 
 /** A slide: a frame at the top level. */
-const isSlide = (shape: Shape | undefined) => shape?.kind === "frame" && !shape.parentId;
+const isSlide = isTopFrame;
 
 /** The ids of the copies that are roots: those whose parent is not itself a copy. */
 const rootIdsOf = (copies: Shape[]) => copies.filter((shape) => !copies.some((other) => other.id === shape.parentId)).map((shape) => shape.id);
@@ -44,12 +53,14 @@ function remember(shapes: Shape[], roots: string[]) {
   useSpaceClipboard.setState({ shapes: held, roots: rootIdsOf(held), pastes: 0 });
 }
 
-/** Adds the copies on top as one history step and selects them. */
-function place(copies: Shape[]) {
-  const { commit, select } = useSpace.getState();
+/** Adds the copies on top as one history step and selects them. `full` when the board could not hold them, and then nothing changes. */
+function place(copies: Shape[]): ClipResult {
+  const { board, commit, select } = useSpace.getState();
   const added = nestParts(copies);
+  if (!board || board.shapes.length + added.length > MAX_SHAPES) return "full";
   commit((draft) => ({ ...draft, shapes: [...draft.shapes, ...added] }));
   select(rootIdsOf(copies));
+  return "done";
 }
 
 /** Copies the selected objects. Locked and hidden ones are copied too. In Slides only slides can be copied. */
@@ -62,12 +73,13 @@ export function copySelection(): ClipResult {
   return "done";
 }
 
-/** Copies the selected objects and deletes them in one step. A locked object, or one that holds a locked object, stays (the same rule as Delete). */
+/** Copies the selected objects and deletes them in one step. A locked object, or one that holds a locked object, stays (the same rule as Delete), and so does a hidden one. */
 export function cutSelection(): ClipResult {
   const { board, selectedIds, removeSelected } = useSpace.getState();
   if (!board || !selectedIds.length) return "nothing";
   const held = lockHolders(board.shapes);
-  const roots = selectionRoots(board.shapes, selectedIds).filter((id) => !held.has(id));
+  const hidden = hiddenIds(board.shapes);
+  const roots = selectionRoots(board.shapes, selectedIds).filter((id) => !held.has(id) && !hidden.has(id));
   if (!roots.length) return "nothing";
   if (board.mode === "slides" && !roots.every((id) => isSlide(board.shapes.find((shape) => shape.id === id)))) return "slides";
   remember(board.shapes, roots);
@@ -86,19 +98,23 @@ export function pasteClipboard(): ClipResult {
   const slides = board.mode === "slides";
   if (slides && !roots.every((id) => isSlide(held.find((shape) => shape.id === id)))) return "slides";
   const scope = slides ? null : openParent(board.shapes, scopeOf(selectedIds, board.shapes));
+  // A slide pasted into a group or a frame would stop being one (the clipboard keeps no memory of where a frame sat, so any frame counts).
+  if (scope && roots.some((id) => held.find((shape) => shape.id === id)?.kind === "frame")) return "frame";
   const next = pastes + 1;
   // The clipboard's shapes sit beside the board's, so the scope and the world positions resolve in one list.
   const copies = cloneSubtrees([...board.shapes, ...held], roots, { offset: { x: next * STEP, y: next * STEP }, parentId: scope, newId: newShapeId });
-  place(copies);
-  useSpaceClipboard.setState({ pastes: next });
-  return "done";
+  const result = place(copies);
+  if (result === "done") useSpaceClipboard.setState({ pastes: next });
+  return result;
 }
 
-/** Copies the selected objects 10 px along, each into the parent it is in, and selects the copies. The clipboard is left alone. */
+/** Copies the selected objects 10 px along, each into the parent it is in, and selects the copies. The clipboard is left alone. A hidden one is not duplicated. */
 export function duplicateSelection(): ClipResult {
   const { board, selectedIds } = useSpace.getState();
   if (!board || !selectedIds.length) return "nothing";
-  const roots = selectionRoots(board.shapes, selectedIds);
+  const hidden = hiddenIds(board.shapes);
+  const roots = selectionRoots(board.shapes, selectedIds).filter((id) => !hidden.has(id));
+  if (!roots.length) return "nothing";
   if (board.mode === "slides" && !roots.every((id) => isSlide(board.shapes.find((shape) => shape.id === id)))) return "slides";
   const byParent = new Map<string | null, string[]>();
   for (const id of roots) {
@@ -113,6 +129,5 @@ export function duplicateSelection(): ClipResult {
     list = [...list, ...made];
     copies.push(...made);
   }
-  place(copies);
-  return "done";
+  return place(copies);
 }

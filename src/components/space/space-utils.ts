@@ -25,6 +25,12 @@ export type ShapeToolId = (typeof shapeTools)[number]["id"];
 /** What Slides says when someone tries a Freeform-only action: a marquee, snapping, align or group. One string, shared by every place that refuses. */
 export const FREEFORM_ONLY_NOTE = "Switch to Freeform to select several, snap, align or group.";
 
+/** What Paste and Group say when a slide would stop being one: a top-level frame is a slide only while it sits at the board's top level. */
+export const FRAMES_TOP_NOTE = "Frames stay on the board's top level.";
+
+/** What Paste and Duplicate say when the copies would not fit: the server holds at most `MAX_SHAPES` shapes per board. */
+export const BOARD_FULL_NOTE = "Board is full.";
+
 /** What Slides says when the Draw tool is used there: Slides only shows frames, so a stroke would not appear. */
 export const DRAW_FREEFORM_NOTE = "Switch to Freeform to draw.";
 

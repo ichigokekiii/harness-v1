@@ -3,7 +3,7 @@
 import { type ClipResult, copySelection, cutSelection, duplicateSelection, pasteClipboard } from "@/components/space-clipboard";
 import { selectionRoots, useSpace } from "@/components/space-store";
 import type { ShortcutId } from "@/components/space/space-shortcuts";
-import { FREEFORM_ONLY_NOTE, creationKind, newShape } from "@/components/space/space-utils";
+import { BOARD_FULL_NOTE, FRAMES_TOP_NOTE, FREEFORM_ONLY_NOTE, creationKind, newShape } from "@/components/space/space-utils";
 import { fitSelectionBounds } from "@/lib/space-geometry";
 
 /**
@@ -60,9 +60,18 @@ export function runCommand(id: CommandId): ClipResult {
   }
 }
 
-/** What to tell the person after a command: the Slides refusal, or the short confirmation of Copy, Cut and Paste. */
-export function noteFor(id: CommandId, result: ClipResult): string | null {
+/** Why a command was refused: Slides is not Freeform, a slide cannot go into a group, or the board is full. Null for a result that is not a refusal. */
+export function refusalNote(result: ClipResult): string | null {
   if (result === "slides") return FREEFORM_ONLY_NOTE;
+  if (result === "frame") return FRAMES_TOP_NOTE;
+  if (result === "full") return BOARD_FULL_NOTE;
+  return null;
+}
+
+/** What to tell the person after a command: why it was refused, or the short confirmation of Copy, Cut and Paste. */
+export function noteFor(id: CommandId, result: ClipResult): string | null {
+  const refusal = refusalNote(result);
+  if (refusal) return refusal;
   if (result !== "done") return null;
   return id === "copy" || id === "cut" || id === "paste" ? DONE_NOTE[id] : null;
 }

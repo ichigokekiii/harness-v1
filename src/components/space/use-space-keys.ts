@@ -2,12 +2,24 @@
 
 import { useEffect, useRef } from "react";
 import type { ClipResult } from "@/components/space-clipboard";
-import { selectionRoots, useSpace } from "@/components/space-store";
-import { DONE_NOTE, closeShortcutSheet, openContextMenuAtSelection, openShortcutSheet, placeArmedShape, runCommand } from "@/components/space/space-commands";
+import { useSpace } from "@/components/space-store";
+import { DONE_NOTE, closeShortcutSheet, openContextMenuAtSelection, openShortcutSheet, placeArmedShape, refusalNote, runCommand } from "@/components/space/space-commands";
 import { type ShortcutId, shortcutFor } from "@/components/space/space-shortcuts";
 import { FREEFORM_ONLY_NOTE } from "@/components/space/space-utils";
-import { lockedIds } from "@/lib/space-ops";
+import { isDrawn } from "@/lib/space-geometry";
+import { moveSelection } from "@/lib/space-ops";
 import { ZOOM_STEP } from "@/lib/space-math";
+
+/** The history key of a run of arrow presses: holding an arrow is one step, and it closes when the key comes up. */
+const NUDGE_KEY = "nudge";
+
+/** Keys that change the board or save it. While a pointer drag is changing the board live they do nothing, or the drag would record a second step. */
+const EDIT_IDS: readonly ShortcutId[] = [
+  "save", "undo", "redo", "redo-alt", "cut", "paste", "duplicate", "group", "ungroup", "bring-forward", "send-backward", "bring-to-front", "send-to-back", "lock", "hide", "delete", "nudge", "nudge-large", "place-armed", "select-all",
+];
+
+/** Keys that act once per press: a held key repeats, and a repeat of these would pile up copies or flicker a toggle. */
+const ONCE_IDS: readonly ShortcutId[] = ["cut", "paste", "duplicate", "group", "ungroup", "lock", "hide"];
 
 /** One keyboard nudge, and how far an arrow pans the view when nothing is selected, in screen pixels. */
 const NUDGE = 1;
@@ -30,17 +42,28 @@ function hasTextSelected() {
   return typeof window !== "undefined" && (window.getSelection()?.toString().trim() ?? "") !== "";
 }
 
-/** Takes the key and says what happened, unless there was nothing to act on. Slides says why it refused. */
+/** Takes the key and says what happened, unless there was nothing to act on. A refusal (Slides, a slide into a group, a full board) says why. */
 function reply(event: KeyboardEvent, ctx: { notify: (text: string) => void }, result: ClipResult, done: string | null) {
   if (result === "nothing") return;
   event.preventDefault();
-  if (result === "slides") ctx.notify(FREEFORM_ONLY_NOTE);
+  const refusal = refusalNote(result);
+  if (refusal) ctx.notify(refusal);
   else if (done) ctx.notify(done);
 }
 
 /** Runs one shortcut. Every id in the table has a case here; an id with none does not compile. */
 export function runShortcut(id: ShortcutId, event: KeyboardEvent, ctx: { onSave: () => void; notify: (text: string) => void }): void {
   const state = useSpace.getState();
+  // A held key repeats. Paste, Duplicate and the toggles must act once per press (the server refuses a board of more than 2000 shapes).
+  if (event.repeat === true && ONCE_IDS.includes(id)) {
+    event.preventDefault();
+    return;
+  }
+  // A drag that is still changing the board live would record a second step from an edit or a save made under it.
+  if (state.gesturing && EDIT_IDS.includes(id)) {
+    event.preventDefault();
+    return;
+  }
   // Save works without a board and while typing: the browser's own Save Page dialog would only get in the way.
   if (id === "save") {
     event.preventDefault();
@@ -179,19 +202,20 @@ export function runShortcut(id: ShortcutId, event: KeyboardEvent, ctx: { onSave:
         return;
       }
       const step = large ? NUDGE_LARGE : NUDGE;
-      // A locked shape does not nudge.
-      const locked = lockedIds(board.shapes);
-      const roots = new Set(selectionRoots(board.shapes, selectedIds).filter((rootId) => !locked.has(rootId)));
-      if (!roots.size) return;
-      state.commit((draft) => ({
-        ...draft,
-        shapes: draft.shapes.map((shape) => {
-          if (!roots.has(shape.id)) return shape;
-          if (key === "ArrowUp") return { ...shape, y: shape.y - step };
-          if (key === "ArrowDown") return { ...shape, y: shape.y + step };
-          return key === "ArrowLeft" ? { ...shape, x: shape.x - step } : { ...shape, x: shape.x + step };
-        }),
-      }));
+      const dx = key === "ArrowLeft" ? -step : key === "ArrowUp" || key === "ArrowDown" ? 0 : step;
+      const dy = key === "ArrowUp" ? -step : key === "ArrowDown" ? step : 0;
+      // Slides draws only its frames: a rectangle or group stored at the top level cannot be nudged, because nothing would move on screen.
+      const drawn = selectedIds.filter((rootId) => isDrawn(board.shapes, board.mode, rootId));
+      if (!drawn.length) {
+        if (!event.repeat) ctx.notify(FREEFORM_ONLY_NOTE);
+        return;
+      }
+      // One world delta for every root (a child of a turned frame or group moves along the screen axes), skipping locked and hidden ones.
+      // A run of presses with the key held is one history step; the key coming up closes it.
+      state.commit((draft) => {
+        const shapes = moveSelection(draft.shapes, drawn, dx, dy);
+        return shapes === draft.shapes ? draft : { ...draft, shapes };
+      }, { key: NUDGE_KEY });
       return;
     }
     case "place-armed":
@@ -241,12 +265,17 @@ export function useSpaceKeys({ phone, onSave, onNotify }: { phone: boolean; onSa
     // Space-hold ends when the key comes up, or when the window loses focus (the key-up would never arrive).
     function onKeyUp(event: KeyboardEvent) {
       if (event.key === " ") useSpace.getState().setSpaceHeld(false);
+      // A held arrow was one step. The next press, even on the same shape, is a new one.
+      if (event.key.startsWith("Arrow")) useSpace.getState().closeEdit();
     }
     // Shapes keep a press from selecting text, so words selected elsewhere would stay selected and keep taking Copy. Pressing the canvas puts the board back in charge.
     function onPress(event: PointerEvent) {
       if (event.target instanceof Element && event.target.closest('[aria-label="Canvas"]')) window.getSelection()?.removeAllRanges();
     }
-    const release = () => useSpace.getState().setSpaceHeld(false);
+    const release = () => {
+      useSpace.getState().setSpaceHeld(false);
+      useSpace.getState().closeEdit();
+    };
     window.addEventListener("pointerdown", onPress, true);
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("keyup", onKeyUp, true);

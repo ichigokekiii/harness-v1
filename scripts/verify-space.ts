@@ -1,26 +1,36 @@
-import { type Draft, nestParts, selectPrimary, selectUnsaved, selectUnsynced, selectionRoots, useSpace } from "../src/components/space-store";
+import { isDeepStrictEqual } from "node:util";
+import { type Draft, nestParts, snapshot, selectPrimary, selectUnsaved, selectUnsynced, selectionRoots, useSpace } from "../src/components/space-store";
 import { enqueue } from "../src/components/space/save-queue";
 import { formatKeys, shortcutFor, shortcuts } from "../src/components/space/space-shortcuts";
 import { announcement } from "../src/components/space/space-announcer";
 import { FIT_PADDING, MAX_ZOOM, MIN_ZOOM, creationKind, normalizeDeg } from "../src/components/space/space-utils";
 import { runShortcut } from "../src/components/space/use-space-keys";
 import type { Board, Shape } from "../src/lib/domain";
-import { boundsOf, displayLayout, fitAllBounds, fitCamera, fitSelectionBounds, marqueeHits, resolveTarget, scopeOf, snapMove, snapResize, snapTargets, toLocal, toWorld, visibleShapes, worldBounds, worldDeltaToLocal, worldOf } from "../src/lib/space-geometry";
-import { alignShapes, cloneSubtrees, fitAllGroups, fitGroupBounds, groupShapes, isHidden, isLocked, moveSelection, moveSibling, moveSiblings, simplifyStroke, strokeExtent, strokeToShape, toggleHidden, toggleLocked, ungroupShapes } from "../src/lib/space-ops";
+import { boundsOf, displayLayout, firstSelectable, fitAllBounds, fitCamera, fitSelectionBounds, marqueeHits, resolveTarget, scopeOf, snapMove, snapResize, snapTargets, toLocal, toWorld, visibleShapes, worldBounds, worldDeltaToLocal, worldOf } from "../src/lib/space-geometry";
+import { alignShapes, cloneSubtrees, fitAllGroups, fitGroupBounds, groupShapes, holdsTopFrame, isHidden, isLocked, moveSelection, moveSibling, moveSiblings, simplifyStroke, strokeExtent, strokeToShape, toggleHidden, toggleLocked, ungroupShapes } from "../src/lib/space-ops";
 import { LOG_LIMIT, capLog } from "../src/lib/space-log";
+import { MAX_SHAPES } from "../src/lib/space-limits";
 import { copySelection, cutSelection, duplicateSelection, pasteClipboard, useSpaceClipboard } from "../src/components/space-clipboard";
 
 // Space checks. Later Phase 4a tasks append blocks below, each marked `// P4.n topic`.
+/** Strict deep equality: NaN, Infinity, undefined and a missing key are all told apart (JSON would turn each into null or drop it). */
+const same = (actual: unknown, wanted: unknown) => isDeepStrictEqual(actual, wanted);
+const show = (value: unknown) => (typeof value === "number" || value === undefined ? String(value) : JSON.stringify(value));
 const check = (label: string, actual: unknown, wanted: unknown) => {
-  if (JSON.stringify(actual) !== JSON.stringify(wanted)) {
-    console.error(`${label}: expected ${JSON.stringify(wanted)}, got ${JSON.stringify(actual)}`);
+  if (!same(actual, wanted)) {
+    console.error(`${label}: expected ${show(wanted)}, got ${show(actual)}`);
     process.exit(1);
   }
 };
 
 // P4.0 harness self-test
 check("check passes on equal values", { a: [1, 2] }, { a: [1, 2] });
-check("check compares by serialization", [{ id: "a" }], [{ id: "a" }]);
+check("check compares by value", [{ id: "a" }], [{ id: "a" }]);
+check("check tells NaN from null", same(Number.NaN, null), false);
+check("check tells Infinity from null", same(Number.POSITIVE_INFINITY, null), false);
+check("check tells undefined from null", same(undefined, null), false);
+check("check tells a missing key from an undefined one", same({ a: 1 }, { a: 1, b: undefined }), false);
+check("check accepts NaN against NaN", same(Number.NaN, Number.NaN), true);
 
 const shape = (id: string, extra: Partial<Shape> = {}): Shape => ({
   id,
@@ -1528,4 +1538,164 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   check("Delete reads as the backspace glyph on a Mac", formatKeys(shortcuts.find((row) => row.id === "delete")?.keys ?? "", true), "⌫");
   check("Delete reads as Delete elsewhere", formatKeys(shortcuts.find((row) => row.id === "delete")?.keys ?? "", false), "Delete");
   check("a chord that ends in another key is untouched", formatKeys("Mod+Delete", true), "⌘⌫");
+}
+
+// Fix wave 2: keys, Slides, frames, hidden
+{
+  const store = useSpace;
+  const clip = useSpaceClipboard;
+  const around = (label: string, actual: number[], wanted: number[]) => check(label, actual.map((value) => Math.round(value * 1e6) / 1e6), wanted);
+  const keyEvent = (key: string, init: { mod?: boolean; shift?: boolean; alt?: boolean; repeat?: boolean; code?: string } = {}) =>
+    ({ key, code: init.code ?? "", shiftKey: init.shift ?? false, ctrlKey: false, metaKey: init.mod ?? false, altKey: init.alt ?? false, repeat: init.repeat ?? false, target: null, preventDefault() {} }) as unknown as KeyboardEvent;
+  const notes: string[] = [];
+  let saves = 0;
+  const ctx = { onSave: () => { saves += 1; }, notify: (text: string) => { notes.push(text); } };
+  const press = (event: KeyboardEvent) => {
+    const id = shortcutFor(event);
+    if (id) runShortcut(id, event, ctx);
+    return id;
+  };
+  const worldAt = (id: string) => {
+    const box = toWorld(store.getState().board?.shapes ?? [], id);
+    return [box.cx, box.cy];
+  };
+  const steps = () => store.getState().past.length;
+
+  // An arrow nudge is a move on the canvas: a child of a turned frame goes along the screen axes, not the frame's.
+  const turned = [shape("fr", { kind: "frame", x: 100, y: 100, w: 400, h: 300, rotation: 90 }), shape("kid", { parentId: "fr", x: 20, y: 30, w: 50, h: 40 })];
+  store.getState().load(boardOf(turned));
+  store.getState().select(["kid"]);
+  const kidAt = worldAt("kid");
+  press(keyEvent("ArrowRight"));
+  around("an arrow moves a child of a turned frame right on the canvas", worldAt("kid"), [kidAt[0] + 1, kidAt[1]]);
+  press(keyEvent("ArrowDown", { shift: true }));
+  around("Shift+arrow moves it 10 down on the canvas", worldAt("kid"), [kidAt[0] + 1, kidAt[1] + 10]);
+  // Holding an arrow is one history step; the key coming up (closeEdit) ends it.
+  store.getState().load(boardOf([shape("a"), shape("b", { x: 300 })]));
+  store.getState().select(["a"]);
+  for (let held = 0; held < 30; held += 1) press(keyEvent("ArrowRight", { repeat: held > 0 }));
+  check("a held arrow is one step and moved 30", [steps(), store.getState().board?.shapes[0].x], [1, 30]);
+  store.getState().closeEdit();
+  press(keyEvent("ArrowRight"));
+  check("the next press after the key came up is a new step", [steps(), store.getState().board?.shapes[0].x], [2, 31]);
+  store.getState().undo();
+  check("one undo takes back the press, not the whole run", store.getState().board?.shapes[0].x, 30);
+  store.getState().undo();
+  check("the next undo takes back the held run", [store.getState().board?.shapes[0].x, steps()], [0, 0]);
+  store.getState().select(["b"]);
+  press(keyEvent("ArrowRight"));
+  store.getState().select(["a"]);
+  press(keyEvent("ArrowRight"));
+  check("a changed selection starts a new step", steps(), 2);
+
+  // Slides draws only its top-level frames.
+  const deck = [shape("r1"), shape("g1", { kind: "group" }), shape("s1", { kind: "frame", w: 640, h: 360 }), shape("s2", { kind: "frame", w: 640, h: 360 })];
+  check("a Slides board opens on its first top-level frame", firstSelectable(deck, "slides"), "s1");
+  check("a Freeform board opens on its first shape", firstSelectable(deck, "freeform"), "r1");
+  check("a hidden first shape is skipped", firstSelectable([shape("h", { hidden: true }), shape("v")], "freeform"), "v");
+  check("a shape under a hidden parent is skipped", firstSelectable([shape("p", { kind: "group", hidden: true }), shape("k", { parentId: "p" }), shape("v")], "freeform"), "v");
+  check("Slides with no frame selects nothing", firstSelectable([shape("r1")], "slides"), null);
+  store.getState().load(boardOf(deck, "slides"));
+  check("load selects the drawn frame in Slides", store.getState().selectedIds, ["s1"]);
+  store.getState().selectAll();
+  check("select all in Slides takes the frames only", store.getState().selectedIds, ["s1", "s2"]);
+  store.getState().select(["r1"]);
+  const beforeNudge = store.getState().board?.shapes;
+  notes.length = 0;
+  press(keyEvent("ArrowRight"));
+  check("an arrow on an undrawn object does nothing and says why", [store.getState().board?.shapes === beforeNudge, steps(), notes], [true, 0, ["Switch to Freeform to select several, snap, align or group."]]);
+  notes.length = 0;
+  press(keyEvent("ArrowRight", { repeat: true }));
+  check("a repeat of that arrow stays quiet", notes, []);
+  store.getState().select(["s1", "r1"]);
+  press(keyEvent("ArrowRight"));
+  check("a drawn frame still takes the arrow beside an undrawn one", [store.getState().board?.shapes.find((item) => item.id === "s1")?.x, store.getState().board?.shapes.find((item) => item.id === "r1")?.x], [1, 0]);
+  store.getState().load(boardOf(deck));
+  store.getState().selectAll();
+  check("select all in Freeform still takes every top-level shape", store.getState().selectedIds, ["r1", "g1", "s1", "s2"]);
+
+  // A slide stays at the top level.
+  const slides = [shape("f1", { kind: "frame" }), shape("f2", { kind: "frame" }), shape("r1"), shape("r2", { x: 300 })];
+  check("holdsTopFrame sees a slide among the roots", [holdsTopFrame(slides, ["f1", "r1"]), holdsTopFrame(slides, ["r1", "r2"]), holdsTopFrame([...slides, shape("in", { kind: "frame", parentId: "f1" })], ["in"])], [true, false, false]);
+  store.getState().load(boardOf(slides));
+  store.getState().select(["f1", "r1"]);
+  const beforeGroup = store.getState().board?.shapes;
+  check("grouping a frame with a rectangle is refused", [store.getState().groupSelected(), store.getState().board?.shapes === beforeGroup, steps()], ["frame", true, 0]);
+  notes.length = 0;
+  press(keyEvent("g", { mod: true, code: "KeyG" }));
+  check("the group key says why", [notes, store.getState().board?.shapes === beforeGroup], [["Frames stay on the board's top level."], true]);
+  store.getState().select(["r1", "r2"]);
+  check("two rectangles still group", store.getState().groupSelected(), "done");
+  // Paste: a copied frame does not go into a group or another frame.
+  store.getState().load(boardOf([shape("g", { kind: "group" }), shape("k", { parentId: "g" }), shape("f1", { kind: "frame", x: 400 })]));
+  store.getState().select(["f1"]);
+  copySelection();
+  store.getState().select(["k"]);
+  const beforePaste = store.getState().board?.shapes;
+  check("pasting a frame into a group is refused", [pasteClipboard(), store.getState().board?.shapes === beforePaste], ["frame", true]);
+  store.getState().select(["f1"]);
+  check("pasting a frame at the top level works", pasteClipboard(), "done");
+  clip.setState({ shapes: [], roots: [], pastes: 0 });
+  store.getState().select(["k"]);
+  copySelection();
+  check("a rectangle still pastes into a group", [pasteClipboard(), store.getState().board?.shapes.filter((item) => item.parentId === "g").length], ["done", 2]);
+
+  // A held key does not repeat paste, duplicate or the toggles, and a full board refuses both.
+  store.getState().load(boardOf([shape("a"), shape("b", { x: 300 })]));
+  store.getState().select(["a"]);
+  copySelection();
+  for (let held = 0; held < 5; held += 1) press(keyEvent("v", { mod: true, code: "KeyV", repeat: held > 0 }));
+  check("a held Cmd+V pastes once", store.getState().board?.shapes.length, 3);
+  store.getState().select(["a"]);
+  for (let held = 0; held < 5; held += 1) press(keyEvent("d", { mod: true, code: "KeyD", repeat: held > 0 }));
+  check("a held Cmd+D duplicates once", store.getState().board?.shapes.length, 4);
+  store.getState().select(["a"]);
+  for (let held = 0; held < 4; held += 1) press(keyEvent("L", { mod: true, shift: true, code: "KeyL", repeat: held > 0 }));
+  check("a held Cmd+Shift+L locks once", isLocked(store.getState().board?.shapes ?? [], "a"), true);
+  store.getState().load(boardOf(Array.from({ length: MAX_SHAPES - 1 }, (_, index) => shape(`m${index}`, { x: index }))));
+  store.getState().select(["m0", "m1"]);
+  notes.length = 0;
+  press(keyEvent("d", { mod: true, code: "KeyD" }));
+  check("a duplicate that would pass the shape limit is refused with a note", [store.getState().board?.shapes.length, notes, steps()], [MAX_SHAPES - 1, ["Board is full."], 0]);
+  store.getState().select(["m0"]);
+  check("one more still fits", [duplicateSelection(), store.getState().board?.shapes.length], ["done", MAX_SHAPES]);
+  copySelection();
+  notes.length = 0;
+  press(keyEvent("v", { mod: true, code: "KeyV" }));
+  check("a paste at the limit is refused with a note", [store.getState().board?.shapes.length, notes, clip.getState().pastes], [MAX_SHAPES, ["Board is full."], 0]);
+
+  // While a drag is changing the board live, edit keys and save do nothing.
+  store.getState().load(boardOf([shape("a"), shape("b", { x: 300 })]));
+  store.getState().select(["a"]);
+  const live = store.getState().board;
+  if (!live) throw new Error("no board");
+  const beforeDrag = snapshot(live);
+  store.getState().beginGesture();
+  store.getState().patch("a", { x: 50 });
+  saves = 0;
+  press(keyEvent("z", { mod: true, code: "KeyZ" }));
+  press(keyEvent("Delete"));
+  press(keyEvent("s", { mod: true, code: "KeyS" }));
+  press(keyEvent("ArrowRight"));
+  check("undo, delete, save and arrows wait for the drag", [store.getState().board?.shapes.map((item) => item.id), store.getState().board?.shapes[0].x, saves, steps()], [["a", "b"], 50, 0, 0]);
+  store.getState().abortGesture(beforeDrag);
+  press(keyEvent("s", { mod: true, code: "KeyS" }));
+  check("save works again after the drag", saves, 1);
+
+  // Edit commands skip hidden roots, like locked ones.
+  const withHidden = [shape("v1"), shape("h1", { hidden: true, x: 200 }), shape("v2", { x: 400 })];
+  store.getState().load(boardOf(withHidden));
+  store.getState().select(["h1"]);
+  check("nudge skips a hidden root", [press(keyEvent("ArrowRight")), store.getState().board?.shapes[1].x, steps()], ["nudge", 200, 0]);
+  store.getState().removeSelected();
+  check("delete skips a hidden root and records no step", [ids(), steps()], [["v1", "h1", "v2"], 0]);
+  check("duplicate skips a hidden root", [duplicateSelection(), ids()?.length], ["nothing", 3]);
+  check("cut skips a hidden root", [cutSelection(), ids()?.length], ["nothing", 3]);
+  store.getState().select(["v1", "h1", "v2"]);
+  store.getState().alignSelected("left");
+  check("align leaves a hidden root out", store.getState().board?.shapes.map((item) => item.x), [0, 200, 0]);
+  check("the multi move leaves a hidden root", [moveSelection(withHidden, ["v1", "h1"], 10, 0).map((item) => item.x)], [[10, 200, 400]]);
+  store.getState().select(["v1", "h1"]);
+  store.getState().removeSelected();
+  check("delete takes the shown root and keeps the hidden one", ids(), ["h1", "v2"]);
 }

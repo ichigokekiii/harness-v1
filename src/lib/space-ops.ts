@@ -24,6 +24,18 @@ export const isHidden = (shapes: Shape[], id: string) => hasFlag(shapes, id, "hi
 /** Every shape that is locked, itself or through an ancestor, in one pass. */
 export const lockedIds = (shapes: Shape[]) => flaggedIds(shapes, "locked");
 
+/** Every shape that is hidden, itself or through an ancestor, in one pass. */
+export const hiddenIds = (shapes: Shape[]) => flaggedIds(shapes, "hidden");
+
+/** A frame at the top level: a slide. Put inside another shape it would drop out of Slides, the PDF and the PPTX. */
+export const isTopFrame = (shape: Shape | undefined) => shape?.kind === "frame" && !shape.parentId;
+
+/** Whether the roots of `ids` include a slide (a top-level frame), so they cannot be put into a group. */
+export function holdsTopFrame(shapes: Shape[], ids: string[]): boolean {
+  const byId = new Map(shapes.map((shape) => [shape.id, shape]));
+  return selectionRoots(shapes, ids.filter((id) => byId.has(id))).some((id) => isTopFrame(byId.get(id)));
+}
+
 /** Every shape that is locked (itself or through an ancestor) or holds a locked shape below it: none of them can be deleted. */
 export function lockHolders(shapes: Shape[]): Set<string> {
   const held = lockedIds(shapes);
@@ -331,15 +343,6 @@ function subtreeIds(shapes: Shape[], id: string): Set<string> {
   return tree;
 }
 
-const freshGroupId = (shapes: Shape[]) => {
-  const taken = new Set(shapes.map((shape) => shape.id));
-  for (let tries = 0; tries < 1000; tries += 1) {
-    const id = `group-${Math.random().toString(36).slice(2, 10)}`;
-    if (!taken.has(id)) return id;
-  }
-  throw new Error("No free group id");
-};
-
 /** A group shape with nothing of its own to draw. `fitGroupBounds` sizes it. */
 function emptyGroup(id: string): Shape {
   return { id, kind: "group", x: 0, y: 0, w: 1, h: 1, text: "", fill: "transparent", color: "#1a1a18", fontSize: 16, fontWeight: 400, align: "left", opacity: 1, radius: 0, stroke: "transparent", slide: false };
@@ -351,7 +354,7 @@ function emptyGroup(id: string): Shape {
  * their old order inside it. It starts unrotated in that parent and fits their box, and every member keeps its place and turn on the canvas.
  * Returns `shapes` itself when fewer than two can be grouped. `groupId` must be new; a taken id also returns `shapes`.
  */
-export function groupShapes(shapes: Shape[], ids: string[], groupId: string = freshGroupId(shapes)): Shape[] {
+export function groupShapes(shapes: Shape[], ids: string[], groupId: string): Shape[] {
   if (shapes.some((shape) => shape.id === groupId)) return shapes;
   const locked = lockedIds(shapes);
   const present = new Set(shapes.map((shape) => shape.id));
@@ -495,7 +498,9 @@ function applyWorldMoves(shapes: Shape[], moves: Map<string, { dx: number; dy: n
  */
 export function alignShapes(shapes: Shape[], ids: string[], how: Align): Shape[] {
   const present = new Set(shapes.map((shape) => shape.id));
-  const roots = selectionRoots(shapes, ids.filter((id) => present.has(id)));
+  // A hidden root is not on the canvas: it neither moves nor counts in the box.
+  const hidden = hiddenIds(shapes);
+  const roots = selectionRoots(shapes, ids.filter((id) => present.has(id))).filter((id) => !hidden.has(id));
   if (roots.length < 2) return shapes;
   const worlds = worldOf(shapes);
   const bounds = boundsOf(roots, worlds);
@@ -510,11 +515,15 @@ export function alignShapes(shapes: Shape[], ids: string[], how: Align): Shape[]
   return applyWorldMoves(shapes, moves);
 }
 
-/** Moves the roots of `ids` by one world delta (the inspector's X and Y for several shapes). Locked roots stay. Returns `shapes` itself when nothing moves. */
+/**
+ * Moves the roots of `ids` by one world delta (an arrow key, or the multi inspector's X and Y). The delta is on the canvas, so a shape inside a turned
+ * parent moves along the parent's axes. Locked and hidden roots stay. Returns `shapes` itself when nothing moves.
+ */
 export function moveSelection(shapes: Shape[], ids: string[], dx: number, dy: number): Shape[] {
   const present = new Set(shapes.map((shape) => shape.id));
   const locked = lockedIds(shapes);
+  const hidden = hiddenIds(shapes);
   const moves = new Map<string, { dx: number; dy: number }>();
-  for (const id of selectionRoots(shapes, ids.filter((one) => present.has(one)))) if (!locked.has(id)) moves.set(id, { dx, dy });
+  for (const id of selectionRoots(shapes, ids.filter((one) => present.has(one)))) if (!locked.has(id) && !hidden.has(id)) moves.set(id, { dx, dy });
   return applyWorldMoves(shapes, moves);
 }

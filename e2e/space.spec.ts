@@ -3543,3 +3543,211 @@ test.describe("Fix wave: layers, menus and hints", () => {
     await expect(menu.getByRole("menuitem", { name: /^Copy/ })).not.toHaveAttribute("aria-describedby", /.+/);
   });
 });
+
+test.describe("Fix wave 2: keys, Slides, frames and hidden", () => {
+  const rects: Partial<Shape>[] = [
+    { kind: "text", x: 80, y: 80, w: 160, h: 80, text: "Card A" },
+    { kind: "text", x: 360, y: 80, w: 160, h: 80, text: "Card B" },
+  ];
+
+  async function open(page: Page, shapes: Partial<Shape>[] = rects, opts: { mode?: "freeform" | "slides"; ready?: string } = {}) {
+    await login(page, "faculty");
+    const boardId = await seedBoard(page, shapes, opts);
+    await page.goto(`/space/${boardId}`);
+    await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
+    const canvas = page.getByRole("region", { name: "Canvas" });
+    await expect(canvas.locator(`[data-shape-id="${opts.ready ?? "seed-1"}"]`)).toBeVisible();
+    return { boardId, canvas };
+  }
+  const toast = (page: Page, text: string) => page.getByRole("status").getByText(text, { exact: true });
+  const undo = (page: Page) => history(page).getByRole("button", { name: "Undo", exact: true });
+  const layerRow = (page: Page, name: string) => page.getByRole("button", { name: `Layer ${name}`, exact: true });
+  const selectedIdsOf = (canvas: Locator) => canvas.locator('[data-selected="true"]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-shape-id")));
+
+  test("an arrow moves a child of a turned frame along the screen, and a held arrow is one undo step", async ({ page }) => {
+    const { canvas } = await open(page, [
+      { kind: "frame", x: 120, y: 80, w: 400, h: 300, rotation: 90, text: "" },
+      { kind: "text", parentId: "seed-1", x: 20, y: 30, w: 140, h: 60, text: "Kid" },
+    ]);
+    await page.getByRole("tab", { name: "Layers" }).click();
+    await layerRow(page, "Kid").click();
+    await expect(canvas.locator('[data-shape-id="seed-2"]')).toHaveAttribute("data-selected", "true");
+    const first = await shapeBoxById(page, "seed-2");
+    await page.keyboard.press("ArrowRight");
+    await expect.poll(async () => (await shapeBoxById(page, "seed-2")).x - first.x).toBeGreaterThan(0.4);
+    const moved = await shapeBoxById(page, "seed-2");
+    expect(Math.abs(moved.y - first.y)).toBeLessThan(0.1);
+    // Hold the key: thirty repeats, one step.
+    await page.keyboard.down("ArrowDown");
+    for (let repeat = 0; repeat < 29; repeat += 1) await page.keyboard.down("ArrowDown");
+    await page.keyboard.up("ArrowDown");
+    await expect.poll(async () => (await shapeBoxById(page, "seed-2")).y - moved.y).toBeGreaterThan(10);
+    expect(Math.abs((await shapeBoxById(page, "seed-2")).x - moved.x)).toBeLessThan(0.1);
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect.poll(async () => Math.abs((await shapeBoxById(page, "seed-2")).y - moved.y)).toBeLessThan(0.1);
+    // The arrow before the held run is still there, as its own step.
+    expect((await shapeBoxById(page, "seed-2")).x).toBeCloseTo(moved.x, 0);
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect.poll(async () => Math.abs((await shapeBoxById(page, "seed-2")).x - first.x)).toBeLessThan(0.1);
+    await expect(undo(page)).toBeDisabled();
+  });
+
+  test("in Slides select all takes the frames, and Delete leaves the stored rectangle alone", async ({ page }) => {
+    const { boardId, canvas } = await open(
+      page,
+      [
+        { kind: "rect", x: 0, y: 0, w: 120, h: 80, text: "" },
+        { kind: "frame", x: 0, y: 0, w: 640, h: 360, text: "", slide: true },
+        { kind: "frame", x: 0, y: 0, w: 640, h: 360, text: "", slide: true },
+      ],
+      { mode: "slides", ready: "seed-2" },
+    );
+    // The board opens on a frame the canvas draws, not on the rectangle it never shows.
+    expect(await selectedIdsOf(canvas)).toEqual(["seed-2"]);
+    await page.keyboard.press("ControlOrMeta+a");
+    await expect.poll(() => selectedIdsOf(canvas)).toEqual(["seed-2", "seed-3"]);
+    await page.keyboard.press("Delete");
+    await expect(canvas.locator("[data-shape-id]")).toHaveCount(0);
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect.poll(async () => (await readBoard(page, boardId)).saved?.shapes.map((shape) => shape.id)).toEqual(["seed-1"]);
+  });
+
+  test("in Slides a stored rectangle ignores the arrows and its inspector fields wait for Freeform", async ({ page }) => {
+    const { canvas } = await open(
+      page,
+      [
+        { kind: "frame", x: 0, y: 0, w: 640, h: 360, text: "", slide: true },
+        { kind: "rect", x: 10, y: 20, w: 120, h: 80, text: "" },
+      ],
+      { mode: "slides" },
+    );
+    await page.getByRole("tab", { name: "Layers" }).click();
+    await layerRow(page, "rect").click();
+    const inspector = page.getByRole("complementary", { name: "Inspector" });
+    await expect(inspector.getByLabel("X position")).toBeDisabled();
+    await expect(inspector.getByLabel("Y position")).toBeDisabled();
+    await expect(inspector.getByText("Switch to Freeform to select several, snap, align or group.", { exact: true })).toBeVisible();
+    await page.keyboard.press("ArrowRight");
+    await expect(toast(page, "Switch to Freeform to select several, snap, align or group.")).toBeVisible();
+    await expect(undo(page)).toBeDisabled();
+    await expect(inspector.getByLabel("X position")).toHaveValue("10");
+    // The frame beside it still takes the arrow, and its fields are on.
+    await layerRow(page, "Frame").click();
+    await expect(inspector.getByLabel("X position")).toBeEnabled();
+    expect(await selectedIdsOf(canvas)).toEqual(["seed-1"]);
+  });
+
+  test("a slide is not grouped, and not pasted into a group, and says why", async ({ page }) => {
+    const { canvas } = await open(page, [
+      { kind: "frame", x: 80, y: 240, w: 240, h: 140, text: "" },
+      { kind: "rect", x: 400, y: 240, w: 120, h: 80, text: "" },
+      { kind: "group", x: 80, y: 40, w: 220, h: 100, text: "" },
+      { kind: "text", parentId: "seed-3", x: 0, y: 0, w: 100, h: 60, text: "Kid" },
+    ]);
+    await page.getByRole("tab", { name: "Layers" }).click();
+    await layerRow(page, "Frame").click();
+    await layerRow(page, "rect").click({ modifiers: ["Shift"] });
+    await page.keyboard.press("ControlOrMeta+g");
+    await expect(toast(page, "Frames stay on the board's top level.")).toBeVisible();
+    await expect(undo(page)).toBeDisabled();
+    await expect(page.getByRole("button", { name: /^Layer Group$/ })).toHaveCount(1);
+    // Copy the frame, select the child in the group, and paste: refused.
+    await layerRow(page, "Frame").click();
+    await page.keyboard.press("ControlOrMeta+c");
+    await layerRow(page, "Kid").click();
+    await page.keyboard.press("ControlOrMeta+v");
+    await expect(toast(page, "Frames stay on the board's top level.").first()).toBeVisible();
+    await expect(canvas.locator("[data-shape-id]")).toHaveCount(4);
+    await expect(undo(page)).toBeDisabled();
+    // At the top level the same paste works.
+    await layerRow(page, "rect").click();
+    await page.keyboard.press("ControlOrMeta+v");
+    await expect(canvas.locator("[data-shape-id]")).toHaveCount(5);
+  });
+
+  test("a held Cmd+V pastes once and a full board says so", async ({ page }) => {
+    const { canvas } = await open(page);
+    await page.keyboard.press("ControlOrMeta+c");
+    await page.keyboard.down("ControlOrMeta");
+    for (let repeat = 0; repeat < 8; repeat += 1) await page.keyboard.down("v");
+    await page.keyboard.up("v");
+    await page.keyboard.up("ControlOrMeta");
+    await expect(canvas.locator("[data-shape-id]")).toHaveCount(3);
+    await page.keyboard.down("ControlOrMeta");
+    for (let repeat = 0; repeat < 8; repeat += 1) await page.keyboard.down("d");
+    await page.keyboard.up("d");
+    await page.keyboard.up("ControlOrMeta");
+    await expect(canvas.locator("[data-shape-id]")).toHaveCount(4);
+  });
+
+  test("Duplicate and Paste stop at the board's shape limit with a note", async ({ page }) => {
+    const crowd = Array.from({ length: 1999 }, (_, index): Partial<Shape> => ({ kind: "rect", x: (index % 50) * 20, y: Math.floor(index / 50) * 20, w: 16, h: 16, text: "" }));
+    const { canvas } = await open(page, crowd);
+    await expect(canvas.locator("[data-shape-id]")).toHaveCount(1999);
+    await page.keyboard.press("ControlOrMeta+d");
+    await expect(canvas.locator("[data-shape-id]")).toHaveCount(2000);
+    await page.keyboard.press("ControlOrMeta+d");
+    await expect(toast(page, "Board is full.")).toBeVisible();
+    await expect(canvas.locator("[data-shape-id]")).toHaveCount(2000);
+    await page.keyboard.press("ControlOrMeta+c");
+    await page.keyboard.press("ControlOrMeta+v");
+    await expect(toast(page, "Board is full.").first()).toBeVisible();
+    await expect(canvas.locator("[data-shape-id]")).toHaveCount(2000);
+  });
+
+  test("edit keys and Save wait while a drag is held, and the drag records one step", async ({ page }) => {
+    const { canvas } = await open(page);
+    const saves = watchPuts(page);
+    const a = await shapeBoxById(page, "seed-1");
+    const from = { x: a.x + a.width / 2, y: a.y + a.height / 2 };
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x + 80, from.y, { steps: 6 });
+    await page.keyboard.press("Delete");
+    await page.keyboard.press("ControlOrMeta+z");
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect(canvas.locator("[data-shape-id]")).toHaveCount(2);
+    await page.mouse.up();
+    await expect(canvas.locator("[data-shape-id]")).toHaveCount(2);
+    await expect.poll(async () => (await shapeBoxById(page, "seed-1")).x - a.x).toBeGreaterThan(40);
+    expect(saves.filter((put) => put.checkpoint)).toEqual([]);
+    // One step: a single Undo puts the card back, and the history is then empty.
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect.poll(async () => Math.abs((await shapeBoxById(page, "seed-1")).x - a.x)).toBeLessThan(0.1);
+    await expect(undo(page)).toBeDisabled();
+  });
+
+  test("a hidden layer can be selected but not deleted, nudged or duplicated, until it is shown", async ({ page }) => {
+    const { canvas } = await open(page);
+    await page.getByRole("tab", { name: "Layers" }).click();
+    await page.getByRole("button", { name: "Hide Card A", exact: true }).click();
+    await expect(canvas.locator('[data-shape-id="seed-1"]')).toHaveCount(0);
+    await layerRow(page, "Card A").click();
+    await expect(layerRow(page, "Card A")).toHaveAttribute("aria-pressed", "true");
+    const inspector = page.getByRole("complementary", { name: "Inspector" });
+    await expect(inspector.getByLabel("X position")).toHaveValue("80");
+    for (const chord of ["ArrowRight", "Shift+ArrowDown", "ControlOrMeta+d", "ControlOrMeta+x", "Delete"]) await page.keyboard.press(chord);
+    await expect(page.getByRole("button", { name: /^Layer Card/ })).toHaveCount(2);
+    await expect(inspector.getByLabel("X position")).toHaveValue("80");
+    await expect(inspector.getByLabel("Y position")).toHaveValue("80");
+    // Only the hide itself is in the history.
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect(page.getByRole("button", { name: "Hide Card A", exact: true })).toHaveAttribute("aria-pressed", "false");
+    await expect(undo(page)).toBeDisabled();
+    // Shown again, the same Delete works.
+    await layerRow(page, "Card A").click();
+    await page.keyboard.press("Delete");
+    await expect(page.getByRole("button", { name: /^Layer Card/ })).toHaveCount(1);
+  });
+
+  test("Lock then Unlock from the inspector leaves no edit behind", async ({ page }) => {
+    await open(page);
+    await page.keyboard.press("ControlOrMeta+Shift+l");
+    const inspector = page.getByRole("complementary", { name: "Inspector" });
+    await expect(badge(page)).toBeVisible();
+    await inspector.getByRole("button", { name: "Unlock" }).click();
+    await expect(inspector.getByRole("button", { name: "Unlock" })).toHaveCount(0);
+    await expect(badge(page)).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Save edits", exact: true })).toBeDisabled();
+  });
+});
