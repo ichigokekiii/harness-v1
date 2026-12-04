@@ -19,6 +19,7 @@ export const shortcuts = [
   { id: "tool-draw", label: "Draw tool", keys: "P", group: "Tools" },
   { id: "tool-comment", label: "Comment tool", keys: "C", group: "Tools" },
   { id: "tool-hand", label: "Hand tool", keys: "H", group: "Tools" },
+  { id: "place-armed", label: "Place the armed tool's shape at the center of the view", keys: "Enter", group: "Tools" },
   { id: "fit-all", label: "Fit all", keys: "Shift+1", group: "Camera" },
   { id: "fit-selection", label: "Fit selection", keys: "Shift+2", group: "Camera" },
   { id: "zoom-100", label: "Zoom to 100%", keys: "Mod+0", group: "Camera" },
@@ -48,6 +49,7 @@ export const shortcuts = [
   { id: "nudge", label: "Nudge the selection, or pan the view when nothing is selected", keys: "Arrows", group: "View" },
   { id: "nudge-large", label: "Nudge by 10, or pan by 200", keys: "Shift+Arrows", group: "View" },
   { id: "pan-hold", label: "Pan while held", keys: "Space+Drag", group: "View" },
+  { id: "shortcuts", label: "Show or hide this list", keys: "?", group: "View" },
 ] as const satisfies readonly Row[];
 
 export type ShortcutId = (typeof shortcuts)[number]["id"];
@@ -83,6 +85,8 @@ function keyMatches(key: string, event: KeyEvent, mod: boolean) {
       return event.code === "BracketLeft" || (!event.altKey && event.key === "[");
     case "ContextMenu":
       return event.key === "ContextMenu";
+    case "Enter":
+      return event.key === "Enter";
     // Cmd+= and Cmd++ (Shift+= on most keyboards) both zoom in; the typed character covers layouts that put them elsewhere.
     case "=":
       return event.code === "Equal" || event.code === "NumpadAdd" || event.key === "=" || event.key === "+";
@@ -101,7 +105,8 @@ export function shortcutFor(event: KeyEvent): ShortcutId | null {
   for (const row of parsed) {
     if (row.mod !== mod || row.alt !== event.altKey) continue;
     // Shift is part of the chord, except that zoom in and out accept it (Cmd++).
-    const lax = row.mod && (row.key === "=" || row.key === "-");
+    // The ? key is Shift plus another key on most layouts and its own key on others, so Shift is not part of it.
+    const lax = (row.mod && (row.key === "=" || row.key === "-")) || row.key === "?";
     if (!lax && row.shift !== event.shiftKey) continue;
     if (keyMatches(row.key, event, mod)) return row.id;
   }

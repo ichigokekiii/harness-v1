@@ -3,7 +3,7 @@
 import { type ClipResult, copySelection, cutSelection, duplicateSelection, pasteClipboard } from "@/components/space-clipboard";
 import { selectionRoots, useSpace } from "@/components/space-store";
 import type { ShortcutId } from "@/components/space/space-shortcuts";
-import { FREEFORM_ONLY_NOTE } from "@/components/space/space-utils";
+import { FREEFORM_ONLY_NOTE, creationKind, newShape } from "@/components/space/space-utils";
 import { fitSelectionBounds } from "@/lib/space-geometry";
 
 /**
@@ -92,4 +92,49 @@ export function openContextMenuAtSelection(): void {
   const x = Math.min(Math.max(center.x, rect.left), rect.right);
   const y = Math.min(Math.max(center.y, rect.top), rect.bottom);
   state.openContextMenu({ x, y, from: focusToReturn(), onShape: state.selectedIds.length > 0 });
+}
+
+/** Focus is where Enter places a shape: nowhere in particular, the canvas itself, or a shape on it. A button or field on the canvas keeps its own Enter. */
+function isCanvasFocus(target: EventTarget | null) {
+  if (typeof document === "undefined" || !(target instanceof Element)) return false;
+  if (target === document.body) return true;
+  if (target.matches('section[aria-label="Canvas"]')) return true;
+  return target.closest("[data-shape-id]") !== null && target.closest('section[aria-label="Canvas"]') !== null;
+}
+
+/**
+ * Enter with a creation tool armed: places that shape at the center of the view, selects it and hands the tool back to Move, like a click there.
+ * False when there was nothing to do (Move, Draw or Hand armed, no view yet, or focus on a control), so the key keeps its own meaning.
+ */
+export function placeArmedShape(target: EventTarget | null): boolean {
+  const { board, tool, camera, viewport, addShape, setTool } = useSpace.getState();
+  const kind = creationKind(tool);
+  if (!board || !kind || viewport.w <= 0 || !isCanvasFocus(target)) return false;
+  const made = newShape(kind, 0, 0);
+  // The view's center in board coordinates, then the shape's own center on it.
+  made.x = Math.round((viewport.w / 2 - camera.x) / camera.z - made.w / 2);
+  made.y = Math.round((viewport.h / 2 - camera.y) / camera.z - made.h / 2);
+  addShape(made);
+  setTool("select");
+  return true;
+}
+
+/** Opens the shortcut sheet, remembering what had focus. */
+export function openShortcutSheet(): void {
+  useSpace.getState().openShortcutSheet(typeof document === "undefined" ? null : focusToReturn());
+}
+
+/** Closes the shortcut sheet and gives focus back to what had it, unless something else has taken it since. */
+export function closeShortcutSheet(): void {
+  const state = useSpace.getState();
+  const from = state.shortcutSheet?.from ?? null;
+  // Read focus before the sheet goes: focus inside it (or nowhere) goes back, a control the person moved to meanwhile keeps it.
+  let holdsFocus = false;
+  if (typeof document !== "undefined") {
+    const active = document.activeElement;
+    const sheet = document.querySelector('[role="dialog"][aria-label="Keyboard shortcuts"]');
+    holdsFocus = !active || active === document.body || (sheet !== null && sheet.contains(active));
+  }
+  state.closeShortcutSheet();
+  if (holdsFocus && from?.isConnected) from.focus({ preventScroll: true });
 }

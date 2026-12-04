@@ -63,6 +63,27 @@ export function newShape(kind: Shape["kind"], x: number, y: number, text = "New 
   };
 }
 
+/** The kind a creation tool makes, or null for a tool that does not place a shape (Move, Draw, Hand). */
+export function creationKind(tool: Tool): Shape["kind"] | null {
+  switch (tool) {
+    case "frame":
+      return "frame";
+    case "rect":
+    case "ellipse":
+    case "text":
+    case "comment":
+      return tool;
+    case "select":
+    case "draw":
+    case "hand":
+      return null;
+    default: {
+      const unhandled: never = tool;
+      throw new Error(`No kind for the tool ${String(unhandled)}`);
+    }
+  }
+}
+
 export function layerName(shape: Shape) {
   if (shape.image && !shape.text) return "Picture";
   if (shape.kind === "frame") return "Frame";

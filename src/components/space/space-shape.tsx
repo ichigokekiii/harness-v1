@@ -84,6 +84,7 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0, lockedAbo
   // Deselecting ends a text edit. Derived at render so no effect has to sync it.
   const editing = editingState && selected;
   const fileRef = useRef<HTMLInputElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
   const [over, setOver] = useState(false);
   const scale = zoom || 1;
   const rotation = rotationOf(shape);
@@ -168,6 +169,7 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0, lockedAbo
   return (
     <>
     <div
+      ref={boxRef}
       role={editing || container ? "group" : "button"}
       tabIndex={editing ? -1 : 0}
       // The name carries the full visible text so it matches what is on screen (axe label-content-name-mismatch).
@@ -206,6 +208,21 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0, lockedAbo
         if (locked || !board || resolveTarget(board.shapes, shape.id, scopeOf(useSpace.getState().selectedIds, board.shapes)) !== shape.id) return;
         if (picture) fileRef.current?.click();
         else if (textLike) startTextEdit();
+      }}
+      onKeyDown={(event) => {
+        // Keys from a shape inside this one (a child, or its text box) are theirs. Only Enter on the shape itself acts here.
+        if (event.target !== event.currentTarget || editing || event.key !== "Enter" || event.ctrlKey || event.metaKey || event.altKey) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!board) return;
+        // The same target a click would hit: a group is opaque, and a locked shape is left alone (Layers can still select it).
+        const { selectedIds } = useSpace.getState();
+        const target = resolveTarget(board.shapes, shape.id, scopeOf(selectedIds, board.shapes));
+        if (isLocked(board.shapes, target)) return;
+        if (event.shiftKey && !readOnly) toggleSelect(target);
+        // Enter on the one selected text shape edits it, like a double-click.
+        else if (!readOnly && target === shape.id && textLike && selectedIds.length === 1 && selectedIds[0] === shape.id) startTextEdit();
+        else select([target]);
       }}
       onPointerEnter={() => setOver(true)}
       onPointerLeave={() => setOver(false)}
@@ -281,7 +298,8 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0, lockedAbo
           onBlur={finishTextEdit}
           onKeyDown={(event) => {
             event.stopPropagation();
-            if (event.key === "Escape") event.currentTarget.blur();
+            // The shape gets focus back, so a keyboard user is not left on the page.
+            if (event.key === "Escape") boxRef.current?.focus({ preventScroll: true });
           }}
         />
       ) : null}

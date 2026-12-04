@@ -2,6 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Response } from "@playwright/test";
 import type { Shape } from "../src/lib/domain";
 import { login, reset } from "./helpers";
+import { formatKeys, shortcuts } from "../src/components/space/space-shortcuts";
 import { dragBy, seedBoard, shapeBox, shapeBoxById } from "./space-helpers";
 
 test.beforeEach(async ({ page }) => {
@@ -3029,5 +3030,277 @@ test.describe("Layers", () => {
     const results = await new AxeBuilder({ page }).analyze();
     const serious = results.violations.filter((item) => item.impact === "serious" || item.impact === "critical");
     expect(serious.map((item) => `${item.id}: ${item.nodes.map((node) => node.target.join(" ")).join(", ")}`)).toEqual([]);
+  });
+});
+
+test.describe("Keyboard and help", () => {
+  const cards: Partial<Shape>[] = [
+    { kind: "text", x: 80, y: 80, w: 160, h: 80, text: "Card A" },
+    { kind: "text", x: 360, y: 80, w: 160, h: 80, text: "Card B" },
+    { kind: "text", x: 80, y: 260, w: 160, h: 80, text: "Card C" },
+  ];
+
+  async function open(page: Page, shapes: Partial<Shape>[] = cards) {
+    await login(page, "faculty");
+    const boardId = await seedBoard(page, shapes);
+    await page.goto(`/space/${boardId}`);
+    await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
+    const canvas = page.getByRole("region", { name: "Canvas" });
+    await expect(canvas.locator('[data-shape-id="seed-1"]')).toBeVisible();
+    return canvas;
+  }
+  const sheet = (page: Page) => page.getByRole("dialog", { name: "Keyboard shortcuts" });
+  const live = (page: Page) => page.locator("[data-space-announcer]");
+  const layer = (page: Page, name: string) => page.getByRole("button", { name: `Layer ${name}`, exact: true });
+  const selected = (canvas: ReturnType<Page["getByRole"]>) => canvas.locator('[data-selected="true"]');
+
+  test("? lists every shortcut in the table", async ({ page }) => {
+    await open(page);
+    await expect(sheet(page)).toHaveCount(0);
+    await page.keyboard.press("Shift+Slash");
+    await expect(sheet(page)).toBeVisible();
+    // Non-modal: nothing else is made inert, so the canvas stays usable.
+    await expect(sheet(page)).not.toHaveAttribute("aria-modal", /.*/);
+    await expect(sheet(page).locator("[data-shortcut]")).toHaveCount(shortcuts.length);
+    expect(await sheet(page).locator("[data-shortcut] dt").allTextContents()).toEqual(shortcuts.map((row) => row.label));
+    const mac = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
+    expect(await sheet(page).locator("[data-shortcut] dd").allTextContents()).toEqual(shortcuts.map((row) => formatKeys(row.keys, mac)));
+    // Grouped like the table.
+    for (const name of ["Tools", "Camera", "Edit", "View"]) await expect(sheet(page).getByRole("heading", { name, exact: true })).toBeVisible();
+    // The ? row itself is listed.
+    await expect(sheet(page).locator('[data-shortcut="shortcuts"]')).toHaveCount(1);
+  });
+
+  test("the empty inspector says where the shortcuts are", async ({ page }) => {
+    const canvas = await open(page);
+    // A shape is selected on load, so the hint waits for an empty selection.
+    await expect(page.getByRole("complementary", { name: "Inspector" }).getByText("Press ? for all shortcuts.")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(selected(canvas)).toHaveCount(0);
+    await expect(page.getByRole("complementary", { name: "Inspector" }).getByText("Press ? for all shortcuts.")).toBeVisible();
+  });
+
+  test("selection changes are announced", async ({ page }) => {
+    const canvas = await open(page);
+    const region = live(page);
+    await expect(region).toHaveAttribute("aria-live", "polite");
+    // Nothing is said for the selection a board opens with.
+    await expect(selected(canvas)).toHaveCount(1);
+    await expect(region).toHaveText("");
+    await canvas.locator('[data-shape-id="seed-2"]').click({ modifiers: ["Shift"], position: { x: 20, y: 20 } });
+    await expect(region).toHaveText("2 objects selected");
+    await page.keyboard.press("Escape");
+    await expect(region).toHaveText("Nothing selected");
+    await canvas.locator('[data-shape-id="seed-3"]').click({ position: { x: 20, y: 20 } });
+    await expect(region).toHaveText("1 object selected");
+  });
+
+  test("Enter selects a focused shape, Shift+Enter adds, Enter on selected text edits it", async ({ page }) => {
+    const canvas = await open(page);
+    const shape = (id: string) => canvas.locator(`[data-shape-id="${id}"]`);
+    await shape("seed-2").focus();
+    await page.keyboard.press("Enter");
+    await expect(shape("seed-2")).toHaveAttribute("data-selected", "true");
+    await expect(selected(canvas)).toHaveCount(1);
+    await shape("seed-3").focus();
+    await page.keyboard.press("Shift+Enter");
+    await expect(selected(canvas)).toHaveCount(2);
+    await expect(shape("seed-3")).toHaveAttribute("data-selected", "true");
+    // Enter on a shape that is not selected selects it alone; a second Enter edits the text.
+    await shape("seed-1").focus();
+    await page.keyboard.press("Enter");
+    await expect(selected(canvas)).toHaveCount(1);
+    await expect(shape("seed-1")).toHaveAttribute("data-selected", "true");
+    await expect(canvas.getByRole("textbox", { name: /^Edit / })).toHaveCount(0);
+    await page.keyboard.press("Enter");
+    // The box is named after its text, so it is found by the prefix.
+    const editor = canvas.getByRole("textbox", { name: /^Edit / });
+    await expect(editor).toBeFocused();
+    await page.keyboard.type("!");
+    await expect(editor).toHaveValue("!Card A");
+    // Escape ends the edit and focus is back on the shape.
+    await page.keyboard.press("Escape");
+    await expect(canvas.getByRole("textbox", { name: /^Edit / })).toHaveCount(0);
+    await expect(shape("seed-1")).toBeFocused();
+    await expect(shape("seed-1")).toHaveText("!Card A");
+  });
+
+  test("an armed tool places a shape with Enter, at the center of the view, and hands back Move", async ({ page }) => {
+    const canvas = await open(page);
+    await canvas.focus();
+    await page.keyboard.press("r");
+    await expect(canvas).toHaveAttribute("data-tool", "rect");
+    await page.keyboard.press("Enter");
+    await expect(canvas).toHaveAttribute("data-tool", "select");
+    await expect(canvas.locator("[data-shape-id]")).toHaveCount(4);
+    const made = selected(canvas);
+    await expect(made).toHaveCount(1);
+    const [stage, box] = await Promise.all([canvas.boundingBox(), made.boundingBox()]);
+    if (!stage || !box) throw new Error("No boxes");
+    expect(Math.abs(box.x + box.width / 2 - (stage.x + stage.width / 2))).toBeLessThan(2);
+    expect(Math.abs(box.y + box.height / 2 - (stage.y + stage.height / 2))).toBeLessThan(2);
+    // With Move armed, Enter on the canvas places nothing.
+    await canvas.focus();
+    await page.keyboard.press("Enter");
+    await expect(canvas.locator("[data-shape-id]")).toHaveCount(4);
+    // Text too, and it is one undo step.
+    await page.keyboard.press("t");
+    await page.keyboard.press("Enter");
+    await expect(canvas.locator("[data-shape-id]")).toHaveCount(5);
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect(canvas.locator("[data-shape-id]")).toHaveCount(4);
+  });
+
+  test("Enter with a tool armed and a shape focused places the shape and keeps the new one selected", async ({ page }) => {
+    const canvas = await open(page);
+    await canvas.locator('[data-shape-id="seed-2"]').focus();
+    await page.keyboard.press("r");
+    await page.keyboard.press("Enter");
+    await expect(canvas.locator("[data-shape-id]")).toHaveCount(4);
+    await expect(selected(canvas)).toHaveCount(1);
+    await expect(canvas.locator('[data-shape-id="seed-2"]')).not.toHaveAttribute("data-selected", "true");
+  });
+
+  test("Enter on a toolbar button does not place a shape", async ({ page }) => {
+    const canvas = await open(page);
+    await canvas.focus();
+    await page.keyboard.press("r");
+    await canvas.getByRole("group", { name: "History and zoom" }).getByRole("button", { name: "Zoom in" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(canvas.locator("[data-shape-id]")).toHaveCount(3);
+    await expect(canvas).toHaveAttribute("data-tool", "rect");
+  });
+
+  test("Esc and ? close the sheet and focus goes back", async ({ page }) => {
+    const canvas = await open(page);
+    const shape = canvas.locator('[data-shape-id="seed-2"]');
+    await shape.focus();
+    await page.keyboard.press("Shift+Slash");
+    await expect(sheet(page)).toBeVisible();
+    await expect(sheet(page).getByRole("button", { name: "Close" })).toBeFocused();
+    // Esc closes the sheet and does not also clear the selection.
+    await page.keyboard.press("Escape");
+    await expect(sheet(page)).toHaveCount(0);
+    await expect(shape).toBeFocused();
+    await expect(canvas.locator('[data-shape-id="seed-1"]')).toHaveAttribute("data-selected", "true");
+    await page.keyboard.press("Shift+Slash");
+    await expect(sheet(page)).toBeVisible();
+    await page.keyboard.press("Shift+Slash");
+    await expect(sheet(page)).toHaveCount(0);
+    await expect(shape).toBeFocused();
+    // The close button works too.
+    await page.keyboard.press("Shift+Slash");
+    await sheet(page).getByRole("button", { name: "Close" }).press("Enter");
+    await expect(sheet(page)).toHaveCount(0);
+    await expect(shape).toBeFocused();
+  });
+
+  test("? does nothing while typing and nothing on a phone", async ({ page }) => {
+    await open(page);
+    await page.getByRole("textbox", { name: "Board title" }).focus();
+    await page.keyboard.press("Shift+Slash");
+    await expect(sheet(page)).toHaveCount(0);
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.getByRole("textbox", { name: "Board title" }).blur();
+    await page.keyboard.press("Shift+Slash");
+    await expect(sheet(page)).toHaveCount(0);
+  });
+
+  test("axe finds nothing serious with the sheet and a menu open", async ({ page }) => {
+    const canvas = await open(page);
+    await canvas.locator('[data-shape-id="seed-2"]').focus();
+    await page.keyboard.press("Shift+Slash");
+    await expect(sheet(page)).toBeVisible();
+    await page.keyboard.press("Shift+F10");
+    await expect(page.getByRole("menu", { name: "Canvas menu" })).toBeVisible();
+    const results = await new AxeBuilder({ page }).analyze();
+    const serious = results.violations.filter((item) => item.impact === "serious" || item.impact === "critical");
+    expect(serious.map((item) => `${item.id}: ${item.nodes.map((node) => node.target.join(" ")).join(", ")}`)).toEqual([]);
+  });
+
+  test("arrow keys nudge every selected root and skip the locked one", async ({ page }) => {
+    const canvas = await open(page, [...cards.slice(0, 2), { ...cards[2], locked: true }]);
+    await page.getByRole("tab", { name: "Layers" }).focus();
+    await page.keyboard.press("Enter");
+    await layer(page, "Card A").focus();
+    await page.keyboard.press("Enter");
+    await layer(page, "Card B").focus();
+    await page.keyboard.press("Shift+Enter");
+    await layer(page, "Card C").focus();
+    await page.keyboard.press("Shift+Enter");
+    await expect(selected(canvas)).toHaveCount(3);
+    const before = await Promise.all(["seed-1", "seed-2", "seed-3"].map((id) => shapeBoxById(page, id)));
+    await page.keyboard.press("Shift+ArrowRight");
+    await expect.poll(async () => (await shapeBoxById(page, "seed-1")).x - before[0].x).toBeGreaterThan(5);
+    const after = await Promise.all(["seed-1", "seed-2", "seed-3"].map((id) => shapeBoxById(page, id)));
+    expect(after[1].x - before[1].x).toBeCloseTo(after[0].x - before[0].x, 1);
+    expect(after[2].x).toBeCloseTo(before[2].x, 1);
+  });
+
+  test("the whole editing path works with the keyboard alone", async ({ page }) => {
+    const canvas = await open(page);
+    const box = (id: string) => shapeBoxById(page, id);
+    // From here on: keys and focus only.
+    await page.getByRole("tab", { name: "Layers" }).focus();
+    await page.keyboard.press("Enter");
+    // Select two from Layers.
+    await layer(page, "Card A").focus();
+    await page.keyboard.press("Enter");
+    await layer(page, "Card B").focus();
+    await page.keyboard.press("Shift+Enter");
+    await expect(selected(canvas)).toHaveCount(2);
+    await expect(page.getByText("2 objects selected", { exact: true }).first()).toBeVisible();
+    // Group, then duplicate the group.
+    await page.keyboard.press("ControlOrMeta+g");
+    await expect(layer(page, "Group")).toHaveCount(1);
+    await page.keyboard.press("ControlOrMeta+d");
+    await expect(layer(page, "Group")).toHaveCount(2);
+    await expect(selected(canvas)).toHaveCount(1);
+    // Add Card C to the selection from Layers, so there are two objects to align.
+    await layer(page, "Card C").focus();
+    await page.keyboard.press("Shift+Enter");
+    await expect(selected(canvas)).toHaveCount(2);
+    const centers = async () => {
+      const boxes = await Promise.all((await selected(canvas).evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-shape-id") ?? ""))).map((id) => box(id)));
+      return boxes.map((item) => item.x + item.width / 2);
+    };
+    const apart = await centers();
+    expect(Math.abs(apart[0] - apart[1])).toBeGreaterThan(20);
+    // Tab inside the inspector's align row, then Enter on "Align horizontal centers".
+    const align = page.getByRole("group", { name: "Align" });
+    await align.getByRole("button", { name: "Align left" }).focus();
+    await page.keyboard.press("Tab");
+    await expect(align.getByRole("button", { name: "Align horizontal centers" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect.poll(async () => {
+      const now = await centers();
+      return Math.abs(now[0] - now[1]) < 1;
+    }).toBe(true);
+    // Shift+F10 opens the menu on the selection; Lock by keyboard.
+    await page.keyboard.press("Shift+F10");
+    const menu = page.getByRole("menu", { name: "Canvas menu" });
+    await expect(menu).toBeVisible();
+    await menu.getByRole("menuitem", { name: /^Lock/ }).focus();
+    await page.keyboard.press("Enter");
+    await expect(menu).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Lock Card C", exact: true })).toHaveAttribute("aria-pressed", "true");
+    // Undo takes the lock back.
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect(page.getByRole("button", { name: "Lock Card C", exact: true })).toHaveAttribute("aria-pressed", "false");
+    // Save by keyboard: Save edits goes quiet once the version is recorded.
+    const saveEdits = page.getByRole("button", { name: "Save edits" });
+    await expect(saveEdits).toBeEnabled();
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect(saveEdits).toBeDisabled();
+    // A change after the save, then Discard by keyboard puts the saved version back.
+    const startX = (await centers())[0];
+    await page.keyboard.press("Shift+ArrowRight");
+    await expect.poll(async () => (await centers())[0] - startX).toBeGreaterThan(5);
+    await expect(saveEdits).toBeEnabled();
+    await page.getByRole("button", { name: "Discard" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByText("Edits discarded")).toBeVisible();
+    await expect.poll(async () => Math.abs((await centers())[0] - startX)).toBeLessThan(1);
+    await expect(saveEdits).toBeDisabled();
   });
 });

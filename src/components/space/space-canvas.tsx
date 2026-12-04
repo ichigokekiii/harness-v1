@@ -8,7 +8,7 @@ import { SpaceContextMenu } from "@/components/space/space-context-menu";
 import { SpaceGuides } from "@/components/space/space-guides";
 import { ShapeView } from "@/components/space/space-shape";
 import { CanvasToolbar, ZoomControls } from "@/components/space/space-toolbar";
-import { DRAW_FREEFORM_NOTE, FREEFORM_ONLY_NOTE, MAX_STROKE_POINTS, STROKE_STEP, STROKE_WIDTH, newShape } from "@/components/space/space-utils";
+import { DRAW_FREEFORM_NOTE, FREEFORM_ONLY_NOTE, MAX_STROKE_POINTS, STROKE_STEP, STROKE_WIDTH, creationKind, newShape } from "@/components/space/space-utils";
 import { usePointerDrag } from "@/components/space/use-pointer-drag";
 import { cn } from "@/lib/cn";
 import { displayLayout, marqueeHits, resolveTarget, scopeOf } from "@/lib/space-geometry";
@@ -246,7 +246,7 @@ export function SpaceCanvas({ phone, hidden, onGenerate, onRevise }: { phone: bo
           if (tool === "draw" || tool === "hand") return;
           if (tool !== "select") {
             const at = toBoard(event);
-            addShape(newShape(tool === "rect" || tool === "ellipse" || tool === "text" || tool === "comment" ? tool : "frame", at.x, at.y));
+            addShape(newShape(creationKind(tool) ?? "frame", at.x, at.y));
             setTool("select");
             return;
           }

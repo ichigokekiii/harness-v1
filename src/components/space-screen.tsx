@@ -6,9 +6,11 @@ import { call } from "@/api/client";
 import { useToast } from "@/components/providers";
 import { Shell, StateMessage } from "@/components/shell";
 import { shouldLoad, useSpace } from "@/components/space-store";
+import { SpaceAnnouncer } from "@/components/space/space-announcer";
 import { SpaceCanvas } from "@/components/space/space-canvas";
 import { PrintDeck, SpaceHeader } from "@/components/space/space-header";
 import { SpaceInspector } from "@/components/space/space-inspector";
+import { SpaceShortcutSheet } from "@/components/space/space-shortcut-sheet";
 import { SpaceSidePanel } from "@/components/space/space-side-panel";
 import { useAgentDraft } from "@/components/space/use-agent-draft";
 import { type BoardSync, useBoardSync } from "@/components/space/use-board-sync";
@@ -108,6 +110,8 @@ function Workspace({ documents, sync }: { documents: LibraryDocument[]; sync: Bo
         <SpaceInspector hidden={compact && mobilePane !== "inspector"} sync={sync} onRevise={() => agent.generate(true)} />
       </div>
       <PrintDeck />
+      <SpaceShortcutSheet />
+      <SpaceAnnouncer />
     </div>
   );
 }

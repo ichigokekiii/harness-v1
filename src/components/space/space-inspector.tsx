@@ -150,6 +150,8 @@ export function SpaceInspector({ hidden, onRevise, sync }: { hidden: boolean; on
           <p className="mt-3 text-12">
             {board.shapes.filter((shape) => !shape.parentId).length} objects, <span className="capitalize">{board.mode}</span>. Arrow keys nudge, Shift+arrow nudges 10px, Delete removes, Escape deselects.
           </p>
+          {/* The ? key does nothing on a phone, so the hint is not shown there. */}
+          <p className="mt-2 text-12 max-md:hidden">Press ? for all shortcuts.</p>
         </div>
       )}
       </div>

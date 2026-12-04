@@ -120,6 +120,8 @@ type SpaceState = {
   tool: Tool;
   /** The open right-click menu, or null. Not content. */
   contextMenu: ContextMenuState | null;
+  /** The open shortcut sheet and what had focus (it gets it back), or null. Not content. */
+  shortcutSheet: { from: HTMLElement | null } | null;
   /** Which side panel tab is open. Not content. */
   panelTab: PanelTab;
   /** Bumped by every `focusAgent()`. The side panel focuses the prompt when it changes, and a compact screen shows the Agent pane. */
@@ -136,6 +138,8 @@ type SpaceState = {
   setGuides: (guides: SnapLine[]) => void;
   openContextMenu: (menu: ContextMenuState) => void;
   closeContextMenu: () => void;
+  openShortcutSheet: (from: HTMLElement | null) => void;
+  closeShortcutSheet: () => void;
   setPanelTab: (tab: PanelTab) => void;
   /** Opens the Agent tab and asks for the prompt to take focus (and, on a compact screen, for the Agent pane). */
   focusAgent: () => void;
@@ -233,6 +237,7 @@ export const useSpace = create<SpaceState>((set, get) => ({
   selectedIds: [],
   tool: "select",
   contextMenu: null,
+  shortcutSheet: null,
   panelTab: "agent",
   agentFocus: 0,
   spaceHeld: false,
@@ -255,6 +260,7 @@ export const useSpace = create<SpaceState>((set, get) => ({
       gesturing: false,
       guides: [],
       contextMenu: null,
+      shortcutSheet: null,
       selectedIds: content.shapes[0] ? [content.shapes[0].id] : [],
     }));
   },
@@ -262,6 +268,8 @@ export const useSpace = create<SpaceState>((set, get) => ({
   setGuides: (guides) => set((state) => (state.guides.length === 0 && guides.length === 0 ? state : { guides })),
   openContextMenu: (contextMenu) => set({ contextMenu }),
   closeContextMenu: () => set((state) => (state.contextMenu === null ? state : { contextMenu: null })),
+  openShortcutSheet: (from) => set({ shortcutSheet: { from } }),
+  closeShortcutSheet: () => set((state) => (state.shortcutSheet === null ? state : { shortcutSheet: null })),
   setPanelTab: (panelTab) => set({ panelTab }),
   focusAgent: () => set((state) => ({ panelTab: "agent", agentFocus: state.agentFocus + 1 })),
   setSpaceHeld: (spaceHeld) => set((state) => (state.spaceHeld === spaceHeld ? state : { spaceHeld })),

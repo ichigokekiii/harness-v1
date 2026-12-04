@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 import type { ClipResult } from "@/components/space-clipboard";
 import { selectionRoots, useSpace } from "@/components/space-store";
-import { DONE_NOTE, openContextMenuAtSelection, runCommand } from "@/components/space/space-commands";
+import { DONE_NOTE, closeShortcutSheet, openContextMenuAtSelection, openShortcutSheet, placeArmedShape, runCommand } from "@/components/space/space-commands";
 import { type ShortcutId, shortcutFor } from "@/components/space/space-shortcuts";
 import { FREEFORM_ONLY_NOTE } from "@/components/space/space-utils";
 import { lockedIds } from "@/lib/space-ops";
@@ -146,6 +146,12 @@ export function runShortcut(id: ShortcutId, event: KeyboardEvent, ctx: { onSave:
       runCommand(id);
       return;
     case "deselect":
+      // Esc closes the open sheet first, and leaves the selection alone.
+      if (state.shortcutSheet) {
+        event.preventDefault();
+        closeShortcutSheet();
+        return;
+      }
       if (!selectedIds.length && state.tool === "select") return;
       event.preventDefault();
       state.select([]);
@@ -188,6 +194,19 @@ export function runShortcut(id: ShortcutId, event: KeyboardEvent, ctx: { onSave:
       }));
       return;
     }
+    case "place-armed":
+      // Only with a creation tool armed and focus on the canvas; anywhere else Enter is the focused control's own key.
+      // The key is spent: a focused shape must not also take it as "select me" and replace the new shape's selection.
+      if (placeArmedShape(event.target)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      return;
+    case "shortcuts":
+      event.preventDefault();
+      if (state.shortcutSheet) closeShortcutSheet();
+      else openShortcutSheet();
+      return;
     case "pan-hold":
       // Space on a focused button or field is that control's own key.
       if (isInteractive(event.target)) return;

@@ -1,7 +1,8 @@
 import { type Draft, nestParts, selectPrimary, selectUnsaved, selectUnsynced, selectionRoots, useSpace } from "../src/components/space-store";
 import { enqueue } from "../src/components/space/save-queue";
 import { formatKeys, shortcutFor, shortcuts } from "../src/components/space/space-shortcuts";
-import { FIT_PADDING, MAX_ZOOM, MIN_ZOOM, normalizeDeg } from "../src/components/space/space-utils";
+import { announcement } from "../src/components/space/space-announcer";
+import { FIT_PADDING, MAX_ZOOM, MIN_ZOOM, creationKind, normalizeDeg } from "../src/components/space/space-utils";
 import { runShortcut } from "../src/components/space/use-space-keys";
 import type { Board, Shape } from "../src/lib/domain";
 import { boundsOf, displayLayout, fitCamera, marqueeHits, resolveTarget, scopeOf, snapMove, snapResize, snapTargets, toLocal, toWorld, visibleShapes, worldBounds, worldDeltaToLocal, worldOf } from "../src/lib/space-geometry";
@@ -758,7 +759,7 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   const idsList = shortcuts.map((row) => row.id);
   check("the shortcut table has no duplicate ids", idsList.filter((value, index) => idsList.indexOf(value) !== index), []);
   check("every row has a label and a group", shortcuts.filter((row) => !row.label || !row.group).length, 0);
-  check("the tools are V F R O T P C H", shortcuts.filter((row) => row.group === "Tools").map((row) => row.keys), ["V", "F", "R", "O", "T", "P", "C", "H"]);
+  check("the tools are V F R O T P C H", shortcuts.filter((row) => row.id.startsWith("tool-")).map((row) => row.keys), ["V", "F", "R", "O", "T", "P", "C", "H"]);
   check("the camera keys come from the same table", ["fit-all", "fit-selection", "zoom-100", "zoom-in", "zoom-out"].map((id) => shortcuts.find((row) => row.id === id)?.keys), ["Shift+1", "Shift+2", "Mod+0", "Mod+=", "Mod+-"]);
 
   // Every id is handled: the dispatcher throws on one it does not know.
@@ -1435,4 +1436,30 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   check("moveSelection leaves locked roots", moveSelection(lockedList, ["A", "B"], 10, 0).map((item) => item.x), [10, 210, 300]);
   const insideParent = moveSelection(nested, ["K", "L"], 0, 30);
   check("moveSelection turns a world move into the parent's axes", [worldBox(insideParent, "K").y - kBox.y, worldBox(insideParent, "K").x - kBox.x], [30, 0]);
+}
+
+// P4.16 help and keyboard
+{
+  const press = (init: Partial<KeyboardEvent>) => shortcutFor({ key: "", code: "", shiftKey: false, ctrlKey: false, metaKey: false, altKey: false, ...init } as KeyboardEvent);
+  check("? is the shortcut sheet, with or without Shift", [press({ key: "?", shiftKey: true }), press({ key: "?" })], ["shortcuts", "shortcuts"]);
+  check("Ctrl+? is not the sheet", press({ key: "?", ctrlKey: true, shiftKey: true }), null);
+  check("Enter places the armed shape, Shift+Enter does not", [press({ key: "Enter" }), press({ key: "Enter", shiftKey: true })], ["place-armed", null]);
+  check("the ? row is in the table", shortcuts.find((row) => row.id === "shortcuts")?.keys, "?");
+  check("the announcements", [0, 1, 2, 3].map(announcement), ["Nothing selected", "1 object selected", "2 objects selected", "3 objects selected"]);
+  check("the creation tools make a kind, the others none", (["select", "frame", "rect", "ellipse", "text", "draw", "comment", "hand"] as const).map(creationKind), [null, "frame", "rect", "ellipse", "text", null, "comment", null]);
+
+  const store = useSpace;
+  store.getState().load(boardOf([shape("a"), shape("b", { x: 200 })]));
+  const fake = (init: Partial<KeyboardEvent> = {}) => ({ preventDefault() {}, shiftKey: false, key: "", code: "", repeat: false, target: null, ...init }) as unknown as KeyboardEvent;
+  const ctx = { onSave: () => undefined, notify: () => undefined };
+  runShortcut("shortcuts", fake(), ctx);
+  check("? opens the sheet", store.getState().shortcutSheet !== null, true);
+  runShortcut("shortcuts", fake(), ctx);
+  check("? again closes it", store.getState().shortcutSheet, null);
+  runShortcut("shortcuts", fake(), ctx);
+  runShortcut("deselect", fake({ key: "Escape" }), ctx);
+  check("Esc closes the sheet and keeps the selection", [store.getState().shortcutSheet, store.getState().selectedIds], [null, ["a"]]);
+  runShortcut("shortcuts", fake(), ctx);
+  store.getState().load(boardOf([shape("a")]));
+  check("a new board starts with the sheet closed", store.getState().shortcutSheet, null);
 }
