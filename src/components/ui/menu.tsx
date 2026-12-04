@@ -12,13 +12,37 @@ type MenuAt = { x: number; y: number } | { anchor: HTMLElement } | null;
 
 const EDGE = 8;
 const GAP = 4;
-const ITEMS = "[role=menuitem]:not([aria-disabled=true]), [role=menuitemcheckbox]:not([aria-disabled=true])";
+/** Every item, disabled ones too: the arrows reach a disabled item so its reason (aria-describedby) can be read, but it never runs. */
+const ITEMS = "[role=menuitem], [role=menuitemcheckbox]";
+const ENABLED = "[role=menuitem]:not([aria-disabled=true]), [role=menuitemcheckbox]:not([aria-disabled=true])";
+
+/** Whether the native popover API exists here. Without it the menu is shown and hidden by style, and the `:popover-open` selector (a syntax error there) is never asked. */
+const hasPopover = () => typeof HTMLElement !== "undefined" && typeof HTMLElement.prototype.showPopover === "function";
+
+function isShown(el: HTMLElement): boolean {
+  if (!hasPopover()) return el.style.display !== "none";
+  try {
+    return el.matches(":popover-open");
+  } catch {
+    return false;
+  }
+}
+
+function show(el: HTMLElement) {
+  if (hasPopover()) el.showPopover();
+  else el.style.display = "block";
+}
+
+function hide(el: HTMLElement) {
+  if (hasPopover()) el.hidePopover();
+  else el.style.display = "none";
+}
 
 /**
  * A menu that opens at the pointer (a context menu) or under an anchor button. It uses the native popover
  * so it sits in the top layer; it is opened imperatively, so the caller only holds `at` (null = closed).
- * Esc, Tab, a pointer press outside and a resize close it; focus goes to the first enabled item on open and
- * back to `restoreFocus` on close. A press on the anchor itself is left to the caller, so a button can toggle it.
+ * Esc, Tab, a pointer press outside and a resize close it; focus goes to the first enabled item on open (the first item when none is enabled,
+ * so Esc still reaches the menu) and back to `restoreFocus` on close. Arrows reach disabled items; Enter, Space and a click on one do nothing. A press on the anchor itself is left to the caller, so a button can toggle it.
  */
 export function Menu({
   label,
@@ -49,6 +73,11 @@ export function Menu({
   const y = at && "y" in at ? at.y : null;
   const anchor = at && "anchor" in at ? at.anchor : null;
 
+  // Without the popover API the menu starts hidden by style (not in the markup: the server cannot tell, and the two must match).
+  useLayoutEffect(() => {
+    if (panel.current && !hasPopover()) panel.current.style.display = "none";
+  }, []);
+
   useLayoutEffect(() => {
     const el = panel.current;
     if (!el) return;
@@ -58,13 +87,13 @@ export function Menu({
         // Give focus back only if the menu still holds it (or nothing does); an item that moved focus keeps it.
         const active = document.activeElement;
         const holdsFocus = !active || active === document.body || el.contains(active);
-        if (el.matches(":popover-open")) el.hidePopover();
+        if (isShown(el)) hide(el);
         if (holdsFocus) restore.current?.focus({ preventScroll: true });
       }
       return;
     }
     wasOpen.current = true;
-    if (!el.matches(":popover-open")) el.showPopover();
+    if (!isShown(el)) show(el);
     const view = document.documentElement;
     const maxHeight = view.clientHeight - EDGE * 2;
     el.style.maxHeight = `${maxHeight}px`;
@@ -84,7 +113,7 @@ export function Menu({
     }
     el.style.left = `${Math.max(EDGE, Math.min(left, view.clientWidth - width - EDGE))}px`;
     el.style.top = `${Math.max(EDGE, Math.min(top, view.clientHeight - height - EDGE))}px`;
-    el.querySelector<HTMLElement>(ITEMS)?.focus({ preventScroll: true });
+    (el.querySelector<HTMLElement>(ENABLED) ?? el.querySelector<HTMLElement>(ITEMS))?.focus({ preventScroll: true });
   }, [open, x, y, anchor]);
 
   useLayoutEffect(() => {

@@ -3751,3 +3751,76 @@ test.describe("Fix wave 2: keys, Slides, frames and hidden", () => {
     await expect(page.getByRole("button", { name: "Save edits", exact: true })).toBeDisabled();
   });
 });
+
+test.describe("Fix wave 2: menus, sign-out, limits and sync", () => {
+  const cardsTwo: Partial<Shape>[] = [
+    { kind: "text", x: 80, y: 80, w: 160, h: 80, text: "Card A" },
+    { kind: "text", x: 360, y: 80, w: 160, h: 80, text: "Card B" },
+  ];
+
+  test("a menu whose items are all disabled still takes focus, so Esc closes it and not the board", async ({ page }) => {
+    await login(page, "faculty");
+    // An empty Slides board: Paste has nothing to paste and Select all has nothing to select.
+    const boardId = await seedBoard(page, [], { mode: "slides" });
+    await page.goto(`/space/${boardId}`);
+    await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
+    const canvas = page.getByRole("region", { name: "Canvas" });
+    const box = await canvas.boundingBox();
+    if (!box) throw new Error("No canvas box");
+    await page.mouse.click(box.x + 200, box.y + 200, { button: "right" });
+    const menu = page.getByRole("menu", { name: "Canvas menu" });
+    await expect(menu).toBeVisible();
+    await expect(menu.getByRole("menuitem", { name: /^Paste/ })).toHaveAttribute("aria-disabled", "true");
+    await expect(menu.getByRole("menuitem", { name: /^Paste/ })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+  });
+
+  test("the menu works where the popover API is missing", async ({ page }) => {
+    await login(page, "faculty");
+    await page.addInitScript(() => {
+      // A browser without popover support: no method, and the selector is a syntax error.
+      Reflect.deleteProperty(HTMLElement.prototype, "showPopover");
+      Reflect.deleteProperty(HTMLElement.prototype, "hidePopover");
+      const matches = Element.prototype.matches;
+      Element.prototype.matches = function (this: Element, selector: string) {
+        if (selector.includes(":popover-open")) throw new DOMException("not a valid selector", "SyntaxError");
+        return matches.call(this, selector);
+      };
+    });
+    const boardId = await seedBoard(page, cardsTwo);
+    await page.goto(`/space/${boardId}`);
+    const canvas = page.getByRole("region", { name: "Canvas" });
+    await expect(canvas.locator('[data-shape-id="seed-1"]')).toBeVisible();
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await canvas.locator('[data-shape-id="seed-1"]').click({ button: "right" });
+    const menu = page.getByRole("menu", { name: "Canvas menu" });
+    await expect(menu).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    expect(errors).toEqual([]);
+  });
+
+  test("Group is reachable with the arrows in Slides and its reason is described, but Enter does nothing", async ({ page }) => {
+    await login(page, "faculty");
+    const boardId = await seedBoard(page, [{ kind: "frame", x: 0, y: 0, w: 640, h: 360, text: "", slide: true }], { mode: "slides" });
+    await page.goto(`/space/${boardId}`);
+    const canvas = page.getByRole("region", { name: "Canvas" });
+    await expect(canvas.locator('[data-shape-id="seed-1"]')).toBeVisible();
+    await canvas.locator('[data-shape-id="seed-1"]').click({ button: "right", position: { x: 40, y: 40 } });
+    const menu = page.getByRole("menu", { name: "Canvas menu" });
+    const group = menu.getByRole("menuitem", { name: /^Group/ });
+    await expect(menu).toBeVisible();
+    for (let step = 0; step < 12 && !(await group.evaluate((node) => node === document.activeElement)); step += 1) await page.keyboard.press("ArrowDown");
+    await expect(group).toBeFocused();
+    const described = await group.evaluate((node) => {
+      const id = node.getAttribute("aria-describedby");
+      return id ? document.getElementById(id)?.textContent : null;
+    });
+    expect(described).toBe("Switch to Freeform to select several, snap, align or group.");
+    await page.keyboard.press("Enter");
+    await expect(menu).toBeVisible();
+    await expect(group).toBeFocused();
+  });
+});

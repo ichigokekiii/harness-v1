@@ -56,28 +56,55 @@ test.describe("Kit Menu", () => {
     expect(flipped.y + flipped.height).toBeLessThanOrEqual(far.y + 1);
   });
 
-  test("arrows skip disabled items and Enter runs one", async ({ page }) => {
+  // Changed from "arrows skip disabled items": a disabled item is reached by the arrows (so its reason, attached with aria-describedby, can be read
+  // from the keyboard) but Enter, Space and a click on it do nothing and leave the menu open.
+  test("arrows reach disabled items, only Enter on an enabled one runs", async ({ page }) => {
     await area(page).scrollIntoViewIfNeeded();
     const box = await area(page).boundingBox();
     if (!box) throw new Error("no box");
     await page.mouse.click(box.x + 30, box.y + 30, { button: "right" });
     await expect(menu(page).getByRole("menuitem", { name: "Cut" })).toBeFocused();
-    for (const name of ["Copy", "Paste", "Delete"]) {
+    for (const name of ["Copy", "Paste", "Delete", "Duplicate"]) {
       await page.keyboard.press("ArrowDown");
       await expect(menu(page).getByRole("menuitem", { name })).toBeFocused();
     }
-    await expect(menu(page).getByRole("menuitem", { name: "Duplicate" })).toHaveAttribute("aria-disabled", "true");
+    const duplicate = menu(page).getByRole("menuitem", { name: "Duplicate" });
+    await expect(duplicate).toHaveAttribute("aria-disabled", "true");
+    // Enter and Space on the disabled item do nothing: the menu stays open, focus stays, no action ran.
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Space");
+    await duplicate.click({ force: true });
+    await expect(menu(page)).toBeVisible();
+    await expect(duplicate).toBeFocused();
+    await expect(page.getByText("No action yet")).toBeVisible();
     await page.keyboard.press("ArrowDown");
     await expect(menu(page).getByRole("menuitemcheckbox", { name: "Show grid" })).toBeFocused();
     await page.keyboard.press("ArrowDown");
     await expect(menu(page).getByRole("menuitem", { name: "Cut" })).toBeFocused();
     await page.keyboard.press("ArrowUp");
     await page.keyboard.press("ArrowUp");
+    await expect(duplicate).toBeFocused();
+    await page.keyboard.press("ArrowUp");
     await expect(menu(page).getByRole("menuitem", { name: "Delete" })).toBeFocused();
 
     await page.keyboard.press("Enter");
     await expect(menu(page)).toBeHidden();
     await expect(page.getByText("Last action: Delete, 1 run")).toBeVisible();
+  });
+
+  test("a disabled item names its reason to a keyboard user who has focused it", async ({ page }) => {
+    await area(page).scrollIntoViewIfNeeded();
+    const box = await area(page).boundingBox();
+    if (!box) throw new Error("no box");
+    await page.mouse.click(box.x + 30, box.y + 30, { button: "right" });
+    for (let step = 0; step < 4; step += 1) await page.keyboard.press("ArrowDown");
+    const focused = await page.evaluate(() => {
+      const el = document.activeElement;
+      const why = el?.getAttribute("aria-describedby");
+      return { label: el?.getAttribute("data-label"), disabled: el?.getAttribute("aria-disabled"), reason: why ? document.getElementById(why)?.textContent : null };
+    });
+    expect(focused.disabled).toBe("true");
+    expect(focused.reason).toBeTruthy();
   });
 
   test("Esc closes and returns focus", async ({ page }) => {

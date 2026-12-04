@@ -55,7 +55,7 @@ export function KitShowcase() {
     { type: "item", label: "Paste", shortcut: "⌘V", onSelect: run("Paste") },
     { type: "separator" },
     { type: "item", label: "Delete", shortcut: "⌫", tone: "danger", onSelect: run("Delete") },
-    { type: "item", label: "Duplicate", shortcut: "⌘D", disabled: true, onSelect: run("Duplicate") },
+    { type: "item", label: "Duplicate", shortcut: "⌘D", disabled: true, title: "Nothing is selected to duplicate.", onSelect: run("Duplicate") },
     { type: "item", label: "Show grid", checked: grid, onSelect: run("Show grid", () => setGrid((on) => !on)) },
   ];
   const withMenu: Column<Doc>[] = [
