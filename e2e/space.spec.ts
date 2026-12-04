@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page, type Response } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Response } from "@playwright/test";
 import type { Shape } from "../src/lib/domain";
 import { login, reset } from "./helpers";
 import { formatKeys, shortcuts } from "../src/components/space/space-shortcuts";
@@ -2091,16 +2091,19 @@ test.describe("Groups", () => {
   test("grouping inside a rotated frame keeps positions", async ({ page }) => {
     const { canvas } = await open(page, [
       { kind: "frame", x: 300, y: 100, w: 400, h: 300, text: "", rotation: 30 },
-      { parentId: "seed-1", x: 30, y: 30, w: 100, h: 60, text: "Kid A" },
-      { parentId: "seed-1", x: 200, y: 150, w: 100, h: 60, text: "Kid B", rotation: 12.5 },
-      { parentId: "seed-1", x: 40, y: 220, w: 100, h: 60, text: "Kid C" },
+      { kind: "text", parentId: "seed-1", x: 30, y: 30, w: 100, h: 60, text: "Kid A" },
+      { kind: "text", parentId: "seed-1", x: 200, y: 150, w: 100, h: 60, text: "Kid B", rotation: 12.5 },
+      { kind: "text", parentId: "seed-1", x: 40, y: 220, w: 100, h: 60, text: "Kid C" },
     ]);
     const all = ["seed-1", "seed-2", "seed-3", "seed-4"];
     const before = await boxesOf(page, all);
     await page.getByRole("tab", { name: "Layers" }).click();
-    await page.getByRole("button", { name: "Layer rect" }).nth(0).click();
-    await page.getByRole("button", { name: "Layer rect" }).nth(1).click({ modifiers: ["Shift"] });
+    // Layers lists topmost first, so rows are picked by name: Kid A and Kid B are the two that get grouped.
+    await page.getByRole("button", { name: "Layer Kid A", exact: true }).click();
+    await page.getByRole("button", { name: "Layer Kid B", exact: true }).click({ modifiers: ["Shift"] });
     await expect(canvas.locator('[data-selected="true"]')).toHaveCount(2);
+    await expect(canvas.locator('[data-shape-id="seed-2"]')).toHaveAttribute("data-selected", "true");
+    await expect(canvas.locator('[data-shape-id="seed-3"]')).toHaveAttribute("data-selected", "true");
     await page.keyboard.press("ControlOrMeta+g");
     await expect(canvas.locator('[data-selected="true"] [data-shape-id]')).toHaveCount(2);
     // The group sits inside the frame, and the frame still holds all three kids.
@@ -2866,13 +2869,13 @@ test.describe("Align", () => {
 
   test("a locked card stays while the others align to it", async ({ page }) => {
     const canvas = await open(page, [
-      { x: 80, y: 80, w: 120, h: 80, text: "Card A", locked: true },
-      { x: 360, y: 120, w: 140, h: 60, text: "Card B" },
+      { kind: "text", x: 80, y: 80, w: 120, h: 80, text: "Card A", locked: true },
+      { kind: "text", x: 360, y: 120, w: 140, h: 60, text: "Card B" },
     ]);
-    // Select all skips locked cards, so pick both from Layers.
+    // Select all skips locked cards, so pick both from Layers, by name (the list is topmost first).
     await page.getByRole("tab", { name: "Layers" }).click();
-    await page.getByRole("button", { name: "Layer rect" }).nth(0).click();
-    await page.getByRole("button", { name: "Layer rect" }).nth(1).click({ modifiers: ["Shift"] });
+    await page.getByRole("button", { name: "Layer Card A", exact: true }).click();
+    await page.getByRole("button", { name: "Layer Card B", exact: true }).click({ modifiers: ["Shift"] });
     await expect(selectedOf(canvas)).toHaveCount(2);
     const a = await shapeBoxById(page, "seed-1");
     await alignButton(page, "Align left").click();
@@ -3477,5 +3480,66 @@ test.describe("Fix wave: gestures", () => {
     await expect(selected).toHaveCount(1);
     await page.mouse.click(empty.x, empty.y);
     await expect(selected).toHaveCount(0);
+  });
+});
+
+test.describe("Fix wave: layers, menus and hints", () => {
+  const grouped: Partial<Shape>[] = [
+    { kind: "group", x: 80, y: 80, w: 300, h: 100, text: "" },
+    { kind: "text", parentId: "seed-1", x: 0, y: 0, w: 140, h: 100, text: "Kid A" },
+    { kind: "text", parentId: "seed-1", x: 160, y: 0, w: 140, h: 100, text: "Kid B" },
+  ];
+
+  async function open(page: Page, shapes: Partial<Shape>[], opts: { mode?: "freeform" | "slides" } = {}) {
+    await login(page, "faculty");
+    const boardId = await seedBoard(page, shapes, opts);
+    await page.goto(`/space/${boardId}`);
+    await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Canvas" }).locator('[data-shape-id="seed-1"]')).toBeVisible();
+  }
+
+  const look = (button: Locator) => button.evaluate((node) => ({ color: getComputedStyle(node).color, opacity: getComputedStyle(node).opacity }));
+
+  test("an inherited lock or hide looks different from its own and says why to a screen reader", async ({ page }) => {
+    await open(page, grouped);
+    await page.getByRole("tab", { name: "Layers" }).click();
+    const lock = (name: string) => page.getByRole("button", { name: `Lock ${name}`, exact: true });
+    const hide = (name: string) => page.getByRole("button", { name: `Hide ${name}`, exact: true });
+    await lock("Group").click();
+    await expect(lock("Kid A")).toHaveAttribute("aria-disabled", "true");
+    // Both are on. The one the shape holds itself is full strength; the one its group imposes is dimmer.
+    const own = await look(lock("Group"));
+    const inherited = await look(lock("Kid A"));
+    expect(inherited).not.toEqual(own);
+    expect(Number(inherited.opacity)).toBeLessThan(Number(own.opacity));
+    // The reason is attached to the button, not only a pointer tooltip.
+    const lockWhy = await lock("Kid A").getAttribute("aria-describedby");
+    expect(lockWhy).toBeTruthy();
+    await expect(page.locator(`[id="${lockWhy}"]`)).toHaveText("Locked by its group. Unlock the group first.");
+    await expect(lock("Group")).not.toHaveAttribute("aria-describedby", /.+/);
+    await lock("Group").click();
+    await expect(lock("Kid A")).not.toHaveAttribute("aria-describedby", /.+/);
+
+    await hide("Group").click();
+    await expect(hide("Kid B")).toHaveAttribute("aria-disabled", "true");
+    expect(await look(hide("Kid B"))).not.toEqual(await look(hide("Group")));
+    const hideWhy = await hide("Kid B").getAttribute("aria-describedby");
+    expect(hideWhy).toBeTruthy();
+    await expect(page.locator(`[id="${hideWhy}"]`)).toHaveText("Hidden by its group. Show the group first.");
+  });
+
+  test("a disabled menu item names its reason through aria-describedby", async ({ page }) => {
+    await open(page, [{ kind: "frame", x: 0, y: 0, w: 640, h: 360, text: "", slide: true }], { mode: "slides" });
+    const canvas = page.getByRole("region", { name: "Canvas" });
+    await canvas.locator('[data-shape-id="seed-1"]').click({ button: "right", position: { x: 40, y: 40 } });
+    const menu = page.getByRole("menu", { name: "Canvas menu" });
+    await expect(menu).toBeVisible();
+    const group = menu.getByRole("menuitem", { name: /^Group/ });
+    await expect(group).toHaveAttribute("aria-disabled", "true");
+    const why = await group.getAttribute("aria-describedby");
+    expect(why).toBeTruthy();
+    await expect(page.locator(`[id="${why}"]`)).toHaveText("Switch to Freeform to select several, snap, align or group.");
+    // An item with nothing to explain has no description.
+    await expect(menu.getByRole("menuitem", { name: /^Copy/ })).not.toHaveAttribute("aria-describedby", /.+/);
   });
 });

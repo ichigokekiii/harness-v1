@@ -4,7 +4,7 @@ import { useToast } from "@/components/providers";
 import { useSpaceClipboard } from "@/components/space-clipboard";
 import { selectionRoots, useSpace } from "@/components/space-store";
 import { type CommandId, noteFor, runCommand } from "@/components/space/space-commands";
-import { isMacPlatform, keysFor } from "@/components/space/space-shortcuts";
+import { keysFor } from "@/components/space/space-shortcuts";
 import { FREEFORM_ONLY_NOTE } from "@/components/space/space-utils";
 import { reviseTargets } from "@/components/space/use-agent-draft";
 import { Menu, type MenuEntry } from "@/components/ui/menu";
@@ -39,10 +39,10 @@ export function SpaceContextMenu({ onRevise }: { onRevise: () => void }) {
     const deletable = roots.some((id) => !held.has(id));
     const locked = roots.length > 0 && roots.every((id) => isLocked(shapes, id));
     const hidden = roots.length > 0 && roots.every((id) => isHidden(shapes, id));
-    const item = (label: string, id: CommandId, disabled = false, title?: string, shortcut = keysFor(id)): MenuEntry => ({
+    const item = (label: string, id: CommandId, disabled = false, title?: string): MenuEntry => ({
       type: "item",
       label,
-      shortcut,
+      shortcut: keysFor(id),
       onSelect: () => run(id),
       disabled,
       title,
@@ -55,8 +55,7 @@ export function SpaceContextMenu({ onRevise }: { onRevise: () => void }) {
       item("Copy", "copy", !roots.length),
       paste,
       item("Duplicate", "duplicate", !roots.length),
-      // The key row reads "Delete", but the key people press and expect to see on a Mac is the backspace glyph.
-      item("Delete", "delete", !deletable, undefined, isMacPlatform() ? "⌫" : "Delete"),
+      item("Delete", "delete", !deletable),
       separator,
       item("Group", "group", !groupable, slides ? FREEFORM_ONLY_NOTE : undefined),
       item("Ungroup", "ungroup", !ungroupable, slides ? FREEFORM_ONLY_NOTE : undefined),

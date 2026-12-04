@@ -117,7 +117,7 @@ export function isMacPlatform() {
   return typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 }
 
-/** `Mod+Shift+Z` as "⌘⇧Z" on macOS and "Ctrl+Shift+Z" elsewhere. */
+/** `Mod+Shift+Z` as "⌘⇧Z" on macOS and "Ctrl+Shift+Z" elsewhere. Delete is "⌫" on macOS. */
 export function formatKeys(keys: string, mac: boolean): string {
   const parts = keys.split("+");
   if (!mac) return parts.map((part) => (part === "Mod" ? "Ctrl" : part)).join("+");
@@ -128,7 +128,8 @@ export function formatKeys(keys: string, mac: boolean): string {
     lead += glyph[parts[index]];
     index += 1;
   }
-  return lead + parts.slice(index).join("+");
+  // The key itself: the backspace glyph is what a Mac shows for Delete.
+  return lead + parts.slice(index).map((part) => (part === "Delete" ? "⌫" : part)).join("+");
 }
 
 /** The keys of a row as shown to people: "F", "⌘Z" on macOS, "Ctrl+Z" elsewhere. */

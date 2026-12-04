@@ -1,7 +1,7 @@
 "use client";
 
 import { Check } from "@phosphor-icons/react";
-import { useLayoutEffect, useRef } from "react";
+import { useId, useLayoutEffect, useRef } from "react";
 import { cn } from "@/lib/cn";
 
 export type MenuEntry =
@@ -34,6 +34,7 @@ export function Menu({
   restoreFocus?: HTMLElement | null;
 }) {
   const panel = useRef<HTMLDivElement>(null);
+  const reasonId = useId();
   const close = useRef(onClose);
   const restore = useRef(restoreFocus);
   const wasOpen = useRef(false);
@@ -161,6 +162,8 @@ export function Menu({
       {entries.map((entry, index) => {
         if (entry.type === "separator") return <div key={index} role="separator" className="-mx-1.5 my-1.5 h-px bg-line" />;
         const disabled = entry.disabled === true;
+        // The title is a pointer tooltip only, so the reason is also attached to the item for keyboard and screen-reader users.
+        const reason = entry.title ? `${reasonId}-${index}` : undefined;
         return (
           <button
             key={index}
@@ -170,6 +173,7 @@ export function Menu({
             aria-disabled={disabled || undefined}
             data-label={entry.label}
             title={entry.title}
+            aria-describedby={reason}
             tabIndex={-1}
             className={cn(
               "flex h-7 w-full items-center gap-2 rounded-lg px-2.5 text-left text-14 focus:bg-soft focus:outline-none",
@@ -191,6 +195,14 @@ export function Menu({
           </button>
         );
       })}
+      {/* The reasons the items above point at. Hidden, so they are read only as descriptions and are not menu content. */}
+      {entries.map((entry, index) =>
+        entry.type === "item" && entry.title ? (
+          <span key={index} id={`${reasonId}-${index}`} hidden>
+            {entry.title}
+          </span>
+        ) : null,
+      )}
     </div>
   );
 }

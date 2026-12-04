@@ -10,8 +10,17 @@ import { flaggedIds } from "@/lib/space-geometry";
 
 type Flag = "locked" | "hidden";
 
-const flagButton =
-  "inline-flex size-6 shrink-0 items-center justify-center rounded-md text-secondary hover:bg-soft hover:text-ink aria-pressed:text-ink opacity-0 focus-visible:opacity-100 group-focus-within/layer:opacity-100 group-hover/layer:opacity-100 aria-pressed:opacity-100 pointer-coarse:opacity-100 aria-disabled:cursor-default aria-disabled:hover:bg-transparent";
+const LOCKED_ABOVE = "Locked by its group. Unlock the group first.";
+const HIDDEN_ABOVE = "Hidden by its group. Show the group first.";
+
+const flagButton = "inline-flex size-6 shrink-0 items-center justify-center rounded-md";
+
+/** A flag the shape holds itself: shown on hover and focus, and at full strength while on. */
+const ownFlag =
+  "text-secondary hover:bg-soft hover:text-ink aria-pressed:text-ink opacity-0 focus-visible:opacity-100 group-focus-within/layer:opacity-100 group-hover/layer:opacity-100 aria-pressed:opacity-100 pointer-coarse:opacity-100";
+
+/** A flag its group imposes: always shown, dimmer than an own one, and not a control (it does nothing). */
+const inheritedFlag = "cursor-default text-muted opacity-50";
 
 /**
  * The Layers list: topmost first, so each parent's children are the array order reversed (the store keeps array order, later is on top).
@@ -75,8 +84,9 @@ export function LayerTree({
             aria-label={`Lock ${name}`}
             aria-pressed={isLocked}
             aria-disabled={lockedAbove || undefined}
-            title={lockedAbove ? "Locked by its group. Unlock the group first." : undefined}
-            className={cn(flagButton, lockedAbove && "text-muted")}
+            aria-describedby={lockedAbove ? `${shape.id}-lock-why` : undefined}
+            title={lockedAbove ? LOCKED_ABOVE : undefined}
+            className={cn(flagButton, lockedAbove ? inheritedFlag : ownFlag)}
             onClick={() => {
               if (!lockedAbove) onToggle(shape.id, "locked");
             }}
@@ -88,14 +98,26 @@ export function LayerTree({
             aria-label={`Hide ${name}`}
             aria-pressed={isHidden}
             aria-disabled={hiddenAbove || undefined}
-            title={hiddenAbove ? "Hidden by its group. Show the group first." : undefined}
-            className={cn(flagButton, hiddenAbove && "text-muted")}
+            aria-describedby={hiddenAbove ? `${shape.id}-hide-why` : undefined}
+            title={hiddenAbove ? HIDDEN_ABOVE : undefined}
+            className={cn(flagButton, hiddenAbove ? inheritedFlag : ownFlag)}
             onClick={() => {
               if (!hiddenAbove) onToggle(shape.id, "hidden");
             }}
           >
             {isHidden ? <EyeSlash size={14} /> : <Eye size={14} />}
           </button>
+          {/* The reasons the two buttons above point at, for keyboard and screen-reader users (the title is a pointer tooltip). */}
+          {lockedAbove ? (
+            <span id={`${shape.id}-lock-why`} className="sr-only">
+              {LOCKED_ABOVE}
+            </span>
+          ) : null}
+          {hiddenAbove ? (
+            <span id={`${shape.id}-hide-why`} className="sr-only">
+              {HIDDEN_ABOVE}
+            </span>
+          ) : null}
         </div>
         {kids.length ? <ul>{kids.map((child) => render(child, depth + 1))}</ul> : null}
       </li>

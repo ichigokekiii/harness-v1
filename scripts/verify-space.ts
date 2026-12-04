@@ -1522,3 +1522,10 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   pasteClipboard();
   check("paste into a parent under a hidden ancestor lands at the top level", first().filter((item) => !beforeDeep.some((old) => old.id === item.id)).map((item) => item.parentId ?? null), [null]);
 }
+
+// Fix wave: the Delete hint comes from the table
+{
+  check("Delete reads as the backspace glyph on a Mac", formatKeys(shortcuts.find((row) => row.id === "delete")?.keys ?? "", true), "⌫");
+  check("Delete reads as Delete elsewhere", formatKeys(shortcuts.find((row) => row.id === "delete")?.keys ?? "", false), "Delete");
+  check("a chord that ends in another key is untouched", formatKeys("Mod+Delete", true), "⌘⌫");
+}
