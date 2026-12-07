@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { type Draft, contentOf, nestParts, shouldLoad, snapshot, selectFlushable, selectPrimary, selectUnsaved, selectUnsynced, selectionRoots, useSpace } from "../src/components/space-store";
+import { type Draft, contentOf, nestParts, resetSpace, shouldLoad, snapshot, selectFlushable, selectPrimary, selectUnsaved, selectUnsynced, selectionRoots, useSpace } from "../src/components/space-store";
 import { enqueue } from "../src/components/space/save-queue";
 import { formatKeys, shortcutFor, shortcuts } from "../src/components/space/space-shortcuts";
 import { announcement } from "../src/components/space/space-announcer";
@@ -8,7 +8,7 @@ import { runShortcut } from "../src/components/space/use-space-keys";
 import { type Board, type Shape, templateIds } from "../src/lib/domain";
 import { boundsOf, displayLayout, firstSelectable, fitAllBounds, fitCamera, fitSelectionBounds, marqueeHits, placeIsShown, resolveTarget, scopeOf, snapMove, snapResize, snapTargets, toLocal, toWorld, visibleShapes, worldBounds, worldDeltaToLocal, worldOf } from "../src/lib/space-geometry";
 import { alignShapes, cloneSubtrees, fitAllGroups, fitGroupBounds, groupShapes, holdsTopFrame, isHidden, isLocked, moveSelection, moveSibling, moveSiblings, simplifyStroke, strokeExtent, strokeToShape, toggleHidden, toggleLocked, ungroupShapes } from "../src/lib/space-ops";
-import { LOG_LIMIT, capLog, frameCount } from "../src/lib/space-log";
+import { LOG_LIMIT, NO_FILE_NOTE, capLog, draftFrame, frameCount } from "../src/lib/space-log";
 import { GRID, moveSlides, needsReview, slideTitle, slides, viewOf } from "../src/lib/space-slides";
 import { splitFrame } from "../src/lib/space-parts";
 import { buildTemplate, framePresets, templates } from "../src/lib/space-templates";
@@ -1885,4 +1885,156 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   check("slides templates are one row of 640 x 360 frames, 40 px apart", buildTemplate("deck-16x9", newId).map((item) => [item.x, item.y, item.w, item.h]), Array.from({ length: 7 }, (_, index) => [96 + index * 680, 96, 640, 360]));
   check("the template modes", templateIds.map((id) => templates[id].mode), ["freeform", "freeform", "slides", "slides", "slides"]);
   check("the frame presets", framePresets, [{ id: "slide", label: "Slide 16:9", w: 640, h: 360 }, { id: "a4", label: "A4 portrait", w: 595, h: 842 }, { id: "letter", label: "Letter", w: 612, h: 792 }]);
+}
+
+// P4b.3 store
+{
+  const store = useSpace;
+  const frameOf = (id: string, extra: Partial<Shape> = {}) => shape(id, { kind: "frame", w: 640, h: 360, ...extra });
+  const deck = [frameOf("s1"), shape("kid", { parentId: "s1" }), frameOf("s2", { x: 700, y: 20 }), shape("loose"), frameOf("s3", { x: 1400 })];
+  const view = () => store.getState().slidesView;
+  const picked = () => store.getState().selectedIds;
+  const steps = () => store.getState().past.length;
+  const liveBoard = () => {
+    const board = store.getState().board;
+    if (!board) throw new Error("no board");
+    return board;
+  };
+  const open = (id: string) => store.getState().openSlide(id);
+
+  store.getState().load(boardOf(deck, "slides"));
+  check("a board loads on the grid", view() === GRID, true);
+
+  store.getState().setViewport({ w: 800, h: 600 });
+  open("s2");
+  check("openSlide shows the slide and selects it", [view(), picked(), steps()], [{ kind: "slide", id: "s2" }, ["s2"], 0]);
+  check("openSlide fits the camera to the slide's stored box", store.getState().camera, fitCamera({ x: 700, y: 20, w: 640, h: 360 }, { w: 800, h: 600 }, FIT_PADDING));
+  const kept = view();
+  const camera = store.getState().camera;
+  open("kid");
+  open("loose");
+  open("nope");
+  check("openSlide ignores what is not a slide", [view() === kept, picked(), store.getState().camera === camera], [true, ["s2"], true]);
+  store.getState().load(boardOf(deck, "slides"));
+  check("another load goes back to the grid", view() === GRID, true);
+  store.getState().setViewport({ w: 0, h: 0 });
+  const unfitted = store.getState().camera;
+  open("s1");
+  check("with no measured stage the camera stays put", [view(), store.getState().camera === unfitted], [{ kind: "slide", id: "s1" }, true]);
+
+  store.getState().select(["kid"]);
+  store.getState().closeSlide();
+  check("closeSlide returns to the grid with the open slide selected", [view() === GRID, picked(), steps()], [true, ["s1"], 0]);
+  store.getState().select(["s3"]);
+  store.getState().closeSlide();
+  check("closeSlide on the grid changes nothing", picked(), ["s3"]);
+
+  // A mode change resets the view, from either side of the history. The same mode again is no change.
+  open("s2");
+  store.getState().updateBoard({ mode: "slides" });
+  check("choosing the current mode keeps the slide open", view(), { kind: "slide", id: "s2" });
+  store.getState().updateBoard({ mode: "freeform" });
+  check("a mode change goes back to the grid", view() === GRID, true);
+  open("s2");
+  store.getState().undo();
+  check("undoing a mode change goes back to the grid", [liveBoard().mode, view() === GRID], ["slides", true]);
+  open("s2");
+  store.getState().redo();
+  check("redoing a mode change goes back to the grid", [liveBoard().mode, view() === GRID], ["freeform", true]);
+
+  // The view is re-derived from the shapes on every step.
+  store.getState().load(boardOf(deck, "slides"));
+  open("s2");
+  store.getState().commit((draft) => ({ ...draft, shapes: draft.shapes.map((item) => (item.id === "s2" ? { ...item, fill: "#000000" } : item)) }));
+  check("an edit of the open slide keeps it open", view(), { kind: "slide", id: "s2" });
+  store.getState().undo();
+  store.getState().redo();
+  check("undo and redo keep a slide that is still there open", view(), { kind: "slide", id: "s2" });
+  store.getState().load(boardOf(deck, "slides"));
+  open("s2");
+  store.getState().removeSelected();
+  check("deleting the open slide shows the grid", [view() === GRID, ids()], [true, ["s1", "kid", "loose", "s3"]]);
+  store.getState().undo();
+  check("Undo brings the slide back in place and does not reopen it", [view() === GRID, ids()], [true, ["s1", "kid", "s2", "loose", "s3"]]);
+  open("s2");
+  store.getState().toggleHide();
+  check("hiding the open slide shows the grid", view() === GRID, true);
+  store.getState().load(boardOf(deck, "slides"));
+  store.getState().addShape(frameOf("new", { x: 2100 }));
+  open("new");
+  store.getState().undo();
+  check("undoing the slide that is open shows the grid", view() === GRID, true);
+  open("s1");
+  store.getState().commit((draft) => ({ ...draft, shapes: draft.shapes.filter((item) => item.id !== "s2") }));
+  open("s3");
+  store.getState().undo();
+  store.getState().redo();
+  check("a redo that keeps the open slide keeps it open", view(), { kind: "slide", id: "s3" });
+  resetSpace();
+  check("signing out forgets the view", view() === GRID, true);
+  check("with no board there is nothing to move", store.getState().moveSlides("later"), "nothing");
+
+  // moveSlides acts on the selected slides, one step each time.
+  store.getState().load(boardOf(deck, "slides"));
+  const order = () => slides(liveBoard().shapes).map((item) => item.id);
+  store.getState().select(["s2"]);
+  const before = liveBoard().shapes;
+  check("a slide moves earlier", [store.getState().moveSlides("earlier"), order(), steps(), picked()], ["done", ["s2", "s1", "s3"], 1, ["s2"]]);
+  check("the first slide says so and records nothing", [store.getState().moveSlides("earlier"), steps()], ["first", 1]);
+  store.getState().undo();
+  check("Undo restores the exact order", liveBoard().shapes, before);
+  store.getState().select(["s3"]);
+  check("the last slide says so and records nothing", [store.getState().moveSlides("later"), steps()], ["last", 0]);
+  check("a slide moves to a place", [store.getState().moveSlides({ index: 0 }), order(), steps()], ["done", ["s3", "s1", "s2"], 1]);
+  check("the place it already has records nothing", [store.getState().moveSlides({ index: 0 }), steps()], ["nothing", 1]);
+  store.getState().select([]);
+  check("no selection moves nothing", [store.getState().moveSlides("earlier"), steps()], ["nothing", 1]);
+  store.getState().select(["kid", "loose"]);
+  check("a selection without a slide moves nothing", [store.getState().moveSlides("later"), store.getState().moveSlides("earlier"), steps()], ["nothing", "nothing", 1]);
+
+  // draftFrame: pure, with ids from the caller.
+  const counter = () => {
+    let made = 0;
+    return () => `n${++made}`;
+  };
+  const board: Board = { ...boardOf(deck, "slides"), log: [{ id: "old", kind: "note", text: "Earlier" }] };
+  const untouched = JSON.stringify(board);
+  const drafted = draftFrame(board, "Water cycle\nTwo examples", counter());
+  const added = drafted.shapes.slice(deck.length);
+  const made = added[0];
+  if (!made) throw new Error("no drafted frame");
+  check("a draft keeps every shape it had", drafted.shapes.slice(0, deck.length), deck);
+  check("a drafted frame is a generated 640 x 360 top-level slide", [made.kind, made.parentId, made.w, made.h, made.generated, made.slide, made.id], ["frame", undefined, 640, 360, true, true, "shape-n1"]);
+  check("its words are its text part, which is not itself marked", added.slice(1).map((item) => [item.parentId, item.kind, item.text, item.w, item.h, "generated" in item]), [["shape-n1", "text", "Water cycle\nTwo examples", 592, 304, false]]);
+  check("the draft is the newest slide", slides(drafted.shapes).at(-1)?.id, "shape-n1");
+  check("the drafted step links to the new slide by its title", drafted.log.find((entry) => entry.kind === "step"), { id: "log-n3", kind: "step", label: "Drafted 1 frame", state: "done", items: [{ text: "Water cycle", shapeId: "shape-n1" }] });
+  check("a draft adds the ask, the steps and the note, in that order", drafted.log.map((entry) => (entry.kind === "step" ? entry.label : entry.text)), ["Earlier", "Water cycle\nTwo examples", "Drafted 1 frame", "Check gaps", NO_FILE_NOTE]);
+  check("the note is last", drafted.log.at(-1)?.kind, "note");
+  check("a draft with no words is a Draft section", [draftFrame(board, "", counter()).shapes.at(-1)?.text, draftFrame(board, "", counter()).log.find((entry) => entry.kind === "user")?.kind], ["Draft section", "user"]);
+  const long = draftFrame(board, "w".repeat(MAX_TEXT + 10), counter());
+  check("nothing a draft writes is longer than the server takes", [long.shapes.at(-1)?.text.length, JSON.stringify(long.log.find((entry) => entry.kind === "step")).length < MAX_TEXT + 200], [MAX_TEXT, true]);
+
+  const revisable = [frameOf("f1", { generated: undefined }), shape("f1-text", { kind: "text", parentId: "f1", text: "Hook" }), frameOf("f2", { text: "Bare" }), frameOf("f3"), shape("f3-text", { kind: "text", parentId: "f3", text: "Left alone" }), shape("note", { kind: "text", text: "Loose" }), frameOf("shut", { locked: true, text: "Shut" })];
+  const source: Board = boardOf(revisable);
+  const revised = draftFrame(source, "Shorter", counter(), ["f1", "f2", "note", "shut"]);
+  const byId = (id: string) => revised.shapes.find((item) => item.id === id);
+  const SUFFIX = " (Sample revision, check before use.)";
+  check("a revision tags the words it may edit", ["f1-text", "f2", "note", "f3-text", "shut"].map((id) => byId(id)?.text), [`Hook${SUFFIX}`, `Bare${SUFFIX}`, `Loose${SUFFIX}`, "Left alone", "Shut"]);
+  check("a revision marks the frame of what it edited, and only a frame", ["f1", "f1-text", "f2", "note", "f3", "shut"].map((id) => byId(id)?.generated ?? false), [true, false, true, false, false, false]);
+  check("a revision of a part marks its slide", draftFrame(source, "", counter(), ["f3-text"]).shapes.find((item) => item.id === "f3")?.generated, true);
+  check("a revision adds no shape and logs its steps with the note last", [revised.shapes.length, revised.log.map((entry) => (entry.kind === "step" ? entry.label : entry.text))], [revisable.length, ["Shorter", "Draft section", "Check gaps", NO_FILE_NOTE]]);
+  const nothing = draftFrame(source, "Shorter", counter(), ["shut"]);
+  check("a revision with nothing it may edit changes nothing", [nothing.shapes === source.shapes, nothing.log === source.log, draftFrame(source, "", counter(), []).log === source.log], [true, true, true]);
+  check("draftFrame leaves the board as it was", [JSON.stringify(board), source.shapes === revisable && revisable[1]?.text], [untouched, "Hook"]);
+
+  // A draft stays Draft-AI until it is saved as it is.
+  store.getState().load(boardOf(deck, "slides"));
+  const next = draftFrame(liveBoard(), "Review me", counter());
+  store.getState().commit((draft) => ({ ...draft, ...next }));
+  const review = () => needsReview(liveBoard().shapes, store.getState().saved?.shapes ?? null, "shape-n1");
+  check("a new draft needs review, as one step", [review(), steps()], [true, 1]);
+  store.getState().markSaved(contentOf(liveBoard()));
+  check("a saved draft does not", review(), false);
+  store.getState().commit((draft) => ({ ...draft, shapes: draft.shapes.map((item) => (item.parentId === "shape-n1" ? { ...item, text: "Edited" } : item)) }));
+  check("an edit asks for review again", review(), true);
 }

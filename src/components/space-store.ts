@@ -3,10 +3,11 @@
 import { create } from "zustand";
 import { type Camera, clampZoom, FIT_PADDING, normalizeDeg, rotationOf, zoomAround } from "@/lib/space-math";
 import type { Board, BoardContent, Shape, Tool } from "@/lib/domain";
-import { type SnapLine, firstSelectable, fitAllBounds, fitCamera, fitSelectionBounds, scopeOf, selectableChildren } from "@/lib/space-geometry";
+import { type SnapLine, boundsOf, firstSelectable, fitAllBounds, fitCamera, fitSelectionBounds, scopeOf, selectableChildren, worldOf } from "@/lib/space-geometry";
 import { type Align, type Arrange, alignShapes, fitAllGroups, groupShapes, hiddenIds, holdsTopFrame, isHidden, isLocked, lockHolders, moveSelection, moveSiblings, selectionRoots, toggleHidden, toggleLocked, ungroupShapes } from "@/lib/space-ops";
 import { newShapeId } from "@/components/space/space-utils";
 import { nestParts, sortKeys, splitFrame } from "@/lib/space-parts";
+import { GRID, type SlideMove, type SlidesView, moveSlides, slides, viewOf } from "@/lib/space-slides";
 
 /** What history, save and discard work on: the board without its identity. */
 export type Draft = BoardContent;
@@ -74,6 +75,11 @@ function pushPast(past: Draft[], step: Draft) {
   return [...past, step].slice(-HISTORY_LIMIT);
 }
 
+/** The view for the content about to be shown: a mode change goes back to the grid, and so does a slide that is no longer one. */
+function viewAfter(view: SlidesView, from: Draft, to: Draft): SlidesView {
+  return from.mode === to.mode ? viewOf(to.shapes, view) : GRID;
+}
+
 /** The side panel's tabs. The tab lives here so the toolbar's Chat button can open the Agent. */
 export type PanelTab = "agent" | "library" | "layers";
 
@@ -95,6 +101,9 @@ export type ContextMenuState = { x: number; y: number; from: HTMLElement | null;
 /** What an edit that has nothing to refuse did: `nothing` had nothing to act on. */
 export type EditResult = "done" | "nothing";
 
+/** What moving slides did: `first` and `last` are already at that end; `nothing` had no slide to move, or it already sits at that place. */
+export type SlideMoveResult = EditResult | "first" | "last";
+
 type SpaceState = {
   board: Board | null;
   past: Draft[];
@@ -111,6 +120,8 @@ type SpaceState = {
   gesturing: boolean;
   /** The guides a move or resize is snapping to right now. Only while a pointer drags; never content, never in history. */
   guides: SnapLine[];
+  /** The grid of slides, or the one that is open. Only Slides shows it. Not content. */
+  slidesView: SlidesView;
   /** [] is nothing; order is selection order, and the first id is the primary. */
   selectedIds: string[];
   tool: Tool;
@@ -150,6 +161,12 @@ type SpaceState = {
   zoomTo: (percent: number) => void;
   /** Multiplies the zoom, keeping the stage point `around` (the center by default) fixed on screen. */
   zoomBy: (factor: number, around?: { x: number; y: number }) => void;
+  /** Opens a slide, selects it and fits the camera to its box. Ignores an id that is not a slide. */
+  openSlide: (id: string) => void;
+  /** Back to the grid, with the slide that was open selected. */
+  closeSlide: () => void;
+  /** Reorders the selected slides in the deck, as one step. */
+  moveSlides: (to: SlideMove) => SlideMoveResult;
   select: (ids: string[]) => void;
   toggleSelect: (id: string) => void;
   selectAll: () => void;
@@ -234,6 +251,7 @@ export const useSpace = create<SpaceState>((set, get) => ({
   epoch: 0,
   gesturing: false,
   guides: [],
+  slidesView: GRID,
   selectedIds: [],
   tool: "select",
   contextMenu: null,
@@ -262,6 +280,7 @@ export const useSpace = create<SpaceState>((set, get) => ({
       guides: [],
       contextMenu: null,
       shortcutSheet: null,
+      slidesView: GRID,
       // A board opens with a shape the canvas draws and shows, so Delete and the arrows never act on something unseen.
       selectedIds: first ? [first] : [],
     }));
@@ -289,6 +308,29 @@ export const useSpace = create<SpaceState>((set, get) => ({
     }),
   zoomTo: (percent) => set((state) => zoomedTo(state, percent / 100)),
   zoomBy: (factor, around) => set((state) => zoomedTo(state, state.camera.z * factor, around)),
+  openSlide: (id) =>
+    set((state) => {
+      if (!state.board) return state;
+      const { shapes } = state.board;
+      const slidesView = viewOf(shapes, { kind: "slide", id });
+      if (slidesView === GRID) return state;
+      // The slide's stored box: an open slide is drawn where it is.
+      const bounds = boundsOf([id], worldOf(shapes));
+      const camera = bounds && state.viewport.w > 0 ? fitCamera(bounds, state.viewport, FIT_PADDING) : state.camera;
+      return { slidesView, selectedIds: [id], openKey: null, camera };
+    }),
+  closeSlide: () => set((state) => (state.slidesView.kind === "slide" ? { slidesView: GRID, selectedIds: [state.slidesView.id], openKey: null } : state)),
+  moveSlides: (to) => {
+    const { board, selectedIds, commit } = get();
+    if (!board) return "nothing";
+    const next = moveSlides(board.shapes, selectedIds, to);
+    if (next !== board.shapes) {
+      commit((draft) => ({ ...draft, shapes: next }));
+      return "done";
+    }
+    if (typeof to !== "string" || !slides(board.shapes).some((slide) => selectedIds.includes(slide.id))) return "nothing";
+    return to === "earlier" ? "first" : "last";
+  },
   select: (ids) => set((state) => ({ selectedIds: existing(state.board?.shapes ?? [], ids), openKey: null })),
   toggleSelect: (id) =>
     set((state) => {
@@ -331,6 +373,7 @@ export const useSpace = create<SpaceState>((set, get) => ({
         future: [],
         openKey: opts?.key ?? null,
         selectedIds: existing(next.shapes, state.selectedIds),
+        slidesView: viewAfter(state.slidesView, current, next),
       };
     }),
   closeEdit: () => set((state) => (state.openKey === null ? state : { openKey: null })),
@@ -460,6 +503,7 @@ export const useSpace = create<SpaceState>((set, get) => ({
         future: [contentOf(state.board), ...state.future],
         openKey: null,
         selectedIds: existing(previous.shapes, state.selectedIds),
+        slidesView: viewAfter(state.slidesView, state.board, previous),
         board: { ...state.board, ...contentOf(previous) },
       };
     }),
@@ -472,6 +516,7 @@ export const useSpace = create<SpaceState>((set, get) => ({
         future: state.future.slice(1),
         openKey: null,
         selectedIds: existing(next.shapes, state.selectedIds),
+        slidesView: viewAfter(state.slidesView, state.board, next),
         board: { ...state.board, ...contentOf(next) },
       };
     }),
@@ -492,6 +537,7 @@ export function resetSpace(): void {
     epoch: state.epoch + 1,
     gesturing: false,
     guides: [],
+    slidesView: GRID,
     selectedIds: [],
     tool: "select",
     contextMenu: null,

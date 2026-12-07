@@ -1,5 +1,9 @@
-import type { Shape } from "@/lib/domain";
-import { slides } from "@/lib/space-slides";
+import type { AgentEntry, Board, Shape } from "@/lib/domain";
+import { clipText } from "@/lib/space-limits";
+import { lockedIds, selectionRoots } from "@/lib/space-ops";
+import { splitFrame } from "@/lib/space-parts";
+import { slideTitle, slides } from "@/lib/space-slides";
+import { slideFrame } from "@/lib/space-templates";
 
 /** The note under every draft: the agent's output is a sample until a teacher has read it. */
 export const REVIEW_NOTE = "Draft-AI, teacher review required.";
@@ -26,3 +30,72 @@ export const LOG_LIMIT = 5000;
 
 /** The newest `LOG_LIMIT` lines. The log is only appended to, so the oldest are the ones to drop. */
 export const capLog = <T>(log: T[]): T[] => (log.length > LOG_LIMIT ? log.slice(log.length - LOG_LIMIT) : log);
+
+/**
+ * What a revision edits: for each selected top-level frame, its text part (or the frame itself when it has none), and each selected
+ * text shape. Locked shapes and every other kind are left out. Each shape appears once.
+ */
+export function reviseTargets(shapes: Shape[], ids: readonly string[]): Shape[] {
+  const locked = lockedIds(shapes);
+  const targets = new Map<string, Shape>();
+  for (const id of selectionRoots(shapes, [...ids])) {
+    const shape = shapes.find((item) => item.id === id);
+    if (!shape || locked.has(id) || (shape.kind !== "frame" && shape.kind !== "text")) continue;
+    const target = shape.kind === "frame" ? shapes.find((item) => item.parentId === shape.id && item.kind === "text" && !locked.has(item.id)) ?? shape : shape;
+    targets.set(target.id, target);
+  }
+  return [...targets.values()];
+}
+
+/** The top-level shape that holds this one, or the shape itself. */
+function rootOf(shapes: Shape[], shape: Shape): Shape {
+  const parent = shape.parentId ? shapes.find((item) => item.id === shape.parentId) : undefined;
+  return parent ? rootOf(shapes, parent) : shape;
+}
+
+/** Tags the targets' words as a sample revision and marks the frame that holds each as generated. */
+function revised(shapes: Shape[], targets: Shape[]): Shape[] {
+  const edited = new Set(targets.map((target) => target.id));
+  const marked = new Set(targets.map((target) => rootOf(shapes, target)).filter((root) => root.kind === "frame").map((root) => root.id));
+  return shapes.map((shape) => {
+    if (!edited.has(shape.id) && !marked.has(shape.id)) return shape;
+    const next: Shape = edited.has(shape.id) ? { ...shape, text: clipText(`${shape.text} (Sample revision, check before use.)`) } : { ...shape };
+    if (marked.has(shape.id)) next.generated = true;
+    return next;
+  });
+}
+
+/**
+ * The Space agent is still a stub, and no file is read. Without `revise` it adds one sample slide; with the selected ids it tags what it may
+ * edit among them as a sample revision. Returns the board's shapes and log after that, or the board's own arrays when nothing may be edited.
+ * `newId` gives the unique part of every new id.
+ */
+export function draftFrame(board: Board, said: string, newId: () => string, revise?: readonly string[]): { shapes: Shape[]; log: AgentEntry[] } {
+  const targets = revise ? reviseTargets(board.shapes, revise) : [];
+  if (revise && !targets.length) return { shapes: board.shapes, log: board.log };
+  // The server refuses a text over its limit, and one refused save blocks every later one, so nothing the stub writes is longer than that.
+  const words = clipText(said);
+  let shapes: Shape[];
+  let drafted: Pick<Extract<AgentEntry, { kind: "step" }>, "label" | "items">;
+  if (revise) {
+    shapes = revised(board.shapes, targets);
+    drafted = { label: "Draft section" };
+  } else {
+    const frame: Shape = {
+      ...slideFrame({ id: `shape-${newId()}`, x: 120 + board.shapes.length * 24, y: 140, text: words || "Draft section", fontSize: 22, fontWeight: 600 }),
+      generated: true,
+    };
+    shapes = [...board.shapes, ...splitFrame(frame)];
+    // The log names the frames this draft put on the board, counted from the board itself.
+    drafted = { label: draftedLabel(frameCount(shapes) - frameCount(board.shapes)), items: [{ text: slideTitle(shapes, frame), shapeId: frame.id }] };
+  }
+  const id = () => `log-${newId()}`;
+  const log = capLog<AgentEntry>([
+    ...board.log,
+    { id: id(), kind: "user", text: words || "Revise this section", at: new Date().toISOString() },
+    { id: id(), kind: "step", state: "done", ...drafted },
+    { id: id(), kind: "step", state: "done", label: "Check gaps" },
+    { id: id(), kind: "note", text: NO_FILE_NOTE },
+  ]);
+  return { shapes, log };
+}
