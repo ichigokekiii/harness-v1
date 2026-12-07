@@ -1,17 +1,20 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { ArrowLeft } from "@phosphor-icons/react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useToast } from "@/components/providers";
-import { useSpace } from "@/components/space-store";
-import { focusToReturn } from "@/components/space/space-commands";
+import { selectLayout, selectOpenSlide, useSpace } from "@/components/space-store";
+import { focusToReturn, placeShape } from "@/components/space/space-commands";
 import { SpaceContextMenu } from "@/components/space/space-context-menu";
 import { SpaceGuides } from "@/components/space/space-guides";
 import { ShapeView } from "@/components/space/space-shape";
+import { SpaceSlidesGrid } from "@/components/space/space-slides-grid";
 import { CanvasToolbar, ZoomControls } from "@/components/space/space-toolbar";
-import { DRAW_FREEFORM_NOTE, FREEFORM_ONLY_NOTE, MAX_STROKE_POINTS, STROKE_STEP, STROKE_WIDTH, creationKind, newShape } from "@/components/space/space-utils";
+import { DRAW_FREEFORM_NOTE, MAX_STROKE_POINTS, STROKE_STEP, STROKE_WIDTH, creationKind, newShape } from "@/components/space/space-utils";
 import { usePointerDrag } from "@/components/space/use-pointer-drag";
+import { Button } from "@/components/ui";
 import { cn } from "@/lib/cn";
-import { displayLayout, marqueeHits, resolveTarget, scopeOf } from "@/lib/space-geometry";
+import { marqueeHits, resolveTarget, scopeOf } from "@/lib/space-geometry";
 import { isLocked, simplifyStroke, strokeToShape } from "@/lib/space-ops";
 
 /** A press that travels less than this many screen pixels is a click, not a drag. */
@@ -26,11 +29,14 @@ export function SpaceCanvas({ phone, hidden, onGenerate, onRevise }: { phone: bo
   const setCamera = useSpace((state) => state.setCamera);
   const select = useSpace((state) => state.select);
   const spaceHeld = useSpace((state) => state.spaceHeld);
+  const layout = useSpace(selectLayout);
+  const openId = useSpace(selectOpenSlide);
+  const closeSlide = useSpace((state) => state.closeSlide);
   const stageRef = useRef<HTMLElement>(null);
   const drag = usePointerDrag();
   const toast = useToast();
-  /** The Freeform note is said once per canvas, on the first empty drag in Slides. */
-  const toldFreeform = useRef(false);
+  /** A slide that opened while the stage had no size (a hidden pane), to fit once it has one. */
+  const unfitted = useRef<string | null>(null);
   const toldDraw = useRef(false);
   /** The stroke being drawn, in board coordinates, while the Draw tool drags. */
   const [stroke, setStroke] = useState<{ x: number; y: number }[] | null>(null);
@@ -46,12 +52,17 @@ export function SpaceCanvas({ phone, hidden, onGenerate, onRevise }: { phone: bo
     setCamera({ x: 48, y: 48, z: 1 });
     const observer = new ResizeObserver(([entry]) => {
       const { width, height } = entry.contentRect;
-      if (width > 0) useSpace.getState().setViewport({ w: width, h: height });
-      if (fitted || width === 0) return;
+      if (width === 0) return;
+      useSpace.getState().setViewport({ w: width, h: height });
+      const openNow = selectOpenSlide(useSpace.getState());
+      if (unfitted.current && unfitted.current === openNow) useSpace.getState().fitAll();
+      unfitted.current = null;
+      if (fitted) return;
       fitted = true;
       const current = useSpace.getState().board;
-      if (!current) return;
-      const shapes = current.mode === "slides" ? current.shapes.filter((shape) => shape.kind === "frame").slice(0, 1).map(() => ({ x: 40, y: 40, w: 640, h: 360 })) : current.shapes;
+      // An open slide has its own fit. This one is for the Freeform canvas, which a Slides board can switch to.
+      if (!current || openNow) return;
+      const shapes = current.shapes;
       if (!shapes.length) return;
       const minX = Math.min(...shapes.map((shape) => shape.x));
       const minY = Math.min(...shapes.map((shape) => shape.y));
@@ -64,14 +75,43 @@ export function SpaceCanvas({ phone, hidden, onGenerate, onRevise }: { phone: bo
     return () => observer.disconnect();
   }, [setCamera]);
 
+  // An open slide is fitted to the stage as it is measured now. Without a size yet, the observer above does it later.
+  useLayoutEffect(() => {
+    const stage = stageRef.current;
+    if (!stage || !openId) return;
+    const { width, height } = stage.getBoundingClientRect();
+    if (width === 0) {
+      unfitted.current = openId;
+      return;
+    }
+    useSpace.getState().setViewport({ w: width, h: height });
+    useSpace.getState().fitAll();
+  }, [openId]);
+
+  // Opening a slide, or leaving it, takes away what had focus. The stage, or the tile of that slide, takes it over.
+  const wasOpen = useRef(openId);
+  useEffect(() => {
+    const before = wasOpen.current;
+    wasOpen.current = openId;
+    const stage = stageRef.current;
+    if (!stage || before === openId) return;
+    const active = document.activeElement;
+    // A control elsewhere (Layers, the agent prompt) keeps its focus.
+    if (active && active !== document.body && !stage.contains(active)) return;
+    if (openId) stage.focus({ preventScroll: true });
+    else Array.from(stage.querySelectorAll<HTMLElement>("[data-slide-id]")).find((tile) => tile.dataset.slideId === before)?.focus();
+  }, [openId]);
+
   // Wheel pans; ctrl+wheel (and trackpad pinch) zooms about the pointer.
   useEffect(() => {
     const stage = stageRef.current;
     if (!stage) return;
     function onWheel(event: WheelEvent) {
-      event.preventDefault();
       // The view moves under an open menu, so the menu would point at the wrong place: it closes.
       useSpace.getState().closeContextMenu();
+      // The grid scrolls the way any page does.
+      if (selectLayout(useSpace.getState()) === "grid") return;
+      event.preventDefault();
       const { camera, zoomBy, setCamera: pan } = useSpace.getState();
       if (event.ctrlKey) {
         const rect = stage!.getBoundingClientRect();
@@ -202,108 +242,122 @@ export function SpaceCanvas({ phone, hidden, onGenerate, onRevise }: { phone: bo
     window.addEventListener("keydown", onKey, true);
   }
 
-  const visible = displayLayout(board.shapes, board.mode).filter((shape) => !shape.parentId);
+  // An open slide draws only itself (and so what is inside it), where it is stored.
+  const visible = board.shapes.filter((shape) => (openId ? shape.id === openId : !shape.parentId));
   const panning = tool === "hand" || spaceHeld;
 
   return (
     <section ref={stageRef} tabIndex={-1} className={cn("relative min-h-[480px] overflow-hidden bg-root focus:outline-none", hidden && "hidden")} aria-label="Canvas" data-tool={tool}>
-      <div
-        className={cn("dots absolute inset-0 select-none", panning && "cursor-grab")}
-        // Middle button, the hand tool and Space-hold pan from anywhere, over a shape too, so this runs before the shape sees the press.
-        onPointerDownCapture={(event) => {
-          if (phone) return;
-          const now = useSpace.getState();
-          if (event.button !== 1 && !(event.button === 0 && (now.tool === "hand" || now.spaceHeld))) {
-            // Draw draws from anywhere, over a shape too. Slides only shows frames, so there the drag pans and says why once.
-            if (event.button !== 0 || now.tool !== "draw") return;
-            event.preventDefault();
-            event.stopPropagation();
-            if (board.mode !== "slides") {
-              startStroke(event);
+      {layout === "grid" ? (
+        <SpaceSlidesGrid phone={phone} />
+      ) : (
+        <div
+          className={cn("dots absolute inset-0 select-none", panning && "cursor-grab")}
+          // Middle button, the hand tool and Space-hold pan from anywhere, over a shape too, so this runs before the shape sees the press.
+          onPointerDownCapture={(event) => {
+            if (phone) return;
+            const now = useSpace.getState();
+            if (event.button !== 1 && !(event.button === 0 && (now.tool === "hand" || now.spaceHeld))) {
+              // In an open slide a creation tool adds wherever it is pressed, on the slide too: what it adds belongs to that slide.
+              const adding = openId && event.button === 0 ? creationKind(now.tool) : null;
+              if (adding) {
+                event.preventDefault();
+                event.stopPropagation();
+                const at = toBoard(event);
+                // Focus leaves the tool button, as it does for a press on the Freeform canvas.
+                stageRef.current?.focus({ preventScroll: true });
+                placeShape(newShape(adding, at.x, at.y));
+                return;
+              }
+              // Draw draws from anywhere, over a shape too. Slides only shows frames, so there the drag pans and says why once.
+              if (event.button !== 0 || now.tool !== "draw") return;
+              event.preventDefault();
+              event.stopPropagation();
+              if (board.mode !== "slides") {
+                startStroke(event);
+                return;
+              }
+              startPan(event, {
+                onTravel: () => {
+                  if (toldDraw.current) return;
+                  toldDraw.current = true;
+                  toast.push(DRAW_FREEFORM_NOTE);
+                },
+              });
               return;
             }
-            startPan(event, {
-              onTravel: () => {
-                if (toldDraw.current) return;
-                toldDraw.current = true;
-                toast.push(DRAW_FREEFORM_NOTE);
-              },
-            });
-            return;
-          }
-          event.preventDefault();
-          event.stopPropagation();
-          startPan(event);
-        }}
-        // The browser's middle-click autoscroll starts on mousedown.
-        onMouseDown={(event) => {
-          if (event.button === 1) event.preventDefault();
-        }}
-        onPointerDown={(event) => {
-          if (event.target !== event.currentTarget) return;
-          if (phone || event.button !== 0) return;
-          // Draw and the hand tool start from the capture handler above.
-          if (tool === "draw" || tool === "hand") return;
-          if (tool !== "select") {
-            const at = toBoard(event);
-            addShape(newShape(creationKind(tool) ?? "frame", at.x, at.y));
-            setTool("select");
-            return;
-          }
-          if (board.mode === "slides") {
-            // Slides has no marquee: the drag pans, and says why once.
-            startPan(event, {
-              // Shift keeps the selection, like the Freeform marquee.
-              onTap: () => {
-                if (!event.shiftKey) select([]);
-              },
-              onTravel: () => {
-                if (toldFreeform.current) return;
-                toldFreeform.current = true;
-                toast.push(FREEFORM_ONLY_NOTE);
-              },
-            });
-            return;
-          }
-          startMarquee(event);
-        }}
-        // Right-click: an unselected shape is selected first, like Figma; a shape that is locked, and the empty canvas, get the short menu.
-        onContextMenu={(event) => {
-          if (phone) return;
-          event.preventDefault();
-          const { board: current, selectedIds, select, openContextMenu } = useSpace.getState();
-          if (!current) return;
-          const hit = event.target instanceof Element ? event.target.closest("[data-shape-id]")?.getAttribute("data-shape-id") : null;
-          let onShape = false;
-          if (hit) {
-            const target = resolveTarget(current.shapes, hit, scopeOf(selectedIds, current.shapes));
-            if (selectedIds.includes(target)) onShape = true;
-            else if (!isLocked(current.shapes, target)) {
-              select([target]);
-              onShape = true;
+            event.preventDefault();
+            event.stopPropagation();
+            startPan(event);
+          }}
+          // The browser's middle-click autoscroll starts on mousedown.
+          onMouseDown={(event) => {
+            if (event.button === 1) event.preventDefault();
+          }}
+          onPointerDown={(event) => {
+            if (event.target !== event.currentTarget) return;
+            if (phone || event.button !== 0) return;
+            // Draw and the hand tool start from the capture handler above.
+            if (tool === "draw" || tool === "hand") return;
+            if (tool !== "select") {
+              const at = toBoard(event);
+              placeShape(newShape(creationKind(tool) ?? "frame", at.x, at.y));
+              return;
             }
-          }
-          openContextMenu({ x: event.clientX, y: event.clientY, from: focusToReturn(), onShape });
-        }}
-        onDragOver={(event) => event.preventDefault()}
-        onDrop={(event) => {
-          event.preventDefault();
-          if (phone) return;
-          const at = toBoard(event);
-          addShape(newShape("frame", at.x, at.y, event.dataTransfer.getData("text/plain") || "Source"));
-        }}
-      >
-        <div style={{ transform: `translate(${cam.x}px, ${cam.y}px) scale(${cam.z})`, transformOrigin: "0 0" }}>
-          {visible.map((shape) => (
-            <ShapeView key={shape.id} zoom={cam.z} shape={shape} readOnly={phone} />
-          ))}
-          {stroke ? (
-            <svg className="pointer-events-none absolute left-0 top-0 z-10 overflow-visible text-ink" width={1} height={1} aria-hidden="true" data-stroke-preview>
-              <polyline points={stroke.map((p) => `${p.x},${p.y}`).join(" ")} fill="none" stroke="currentColor" strokeWidth={STROKE_WIDTH} strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          ) : null}
+            if (board.mode === "slides") {
+              // Slides has no marquee: the drag pans. Shift keeps the selection, like the Freeform marquee.
+              startPan(event, {
+                onTap: () => {
+                  if (!event.shiftKey) select([]);
+                },
+              });
+              return;
+            }
+            startMarquee(event);
+          }}
+          // Right-click: an unselected shape is selected first, like Figma; a shape that is locked, and the empty canvas, get the short menu.
+          onContextMenu={(event) => {
+            if (phone) return;
+            event.preventDefault();
+            const { board: current, selectedIds, select, openContextMenu } = useSpace.getState();
+            if (!current) return;
+            const hit = event.target instanceof Element ? event.target.closest("[data-shape-id]")?.getAttribute("data-shape-id") : null;
+            let onShape = false;
+            if (hit) {
+              const target = resolveTarget(current.shapes, hit, scopeOf(selectedIds, current.shapes));
+              if (selectedIds.includes(target)) onShape = true;
+              else if (!isLocked(current.shapes, target)) {
+                select([target]);
+                onShape = true;
+              }
+            }
+            openContextMenu({ x: event.clientX, y: event.clientY, from: focusToReturn(), onShape });
+          }}
+          onDragOver={(event) => event.preventDefault()}
+          onDrop={(event) => {
+            event.preventDefault();
+            if (phone) return;
+            const at = toBoard(event);
+            addShape(newShape("frame", at.x, at.y, event.dataTransfer.getData("text/plain") || "Source"));
+          }}
+        >
+          <div style={{ transform: `translate(${cam.x}px, ${cam.y}px) scale(${cam.z})`, transformOrigin: "0 0" }}>
+            {visible.map((shape) => (
+              <ShapeView key={shape.id} zoom={cam.z} shape={shape} readOnly={phone} />
+            ))}
+            {stroke ? (
+              <svg className="pointer-events-none absolute left-0 top-0 z-10 overflow-visible text-ink" width={1} height={1} aria-hidden="true" data-stroke-preview>
+                <polyline points={stroke.map((p) => `${p.x},${p.y}`).join(" ")} fill="none" stroke="currentColor" strokeWidth={STROKE_WIDTH} strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            ) : null}
+          </div>
         </div>
-      </div>
+      )}
+      {openId ? (
+        <Button className="absolute left-3 top-3 shadow-pop max-sm:h-11" size="sm" variant="secondary" onClick={closeSlide}>
+          <ArrowLeft size={14} aria-hidden /> All slides
+        </Button>
+      ) : null}
       {marquee ? <div className="pointer-events-none absolute border border-ink bg-ink/5" style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }} data-marquee aria-hidden="true" /> : null}
       <SpaceGuides />
       <ZoomControls phone={phone} />

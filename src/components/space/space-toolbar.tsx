@@ -2,16 +2,20 @@
 
 import { ArrowClockwise, ArrowCounterClockwise, CaretDown, ChatCenteredText, Sparkle } from "@phosphor-icons/react";
 import { useState } from "react";
-import { useSpace } from "@/components/space-store";
+import { selectLayout, selectOpenSlide, useSpace } from "@/components/space-store";
+import { toolRefusal } from "@/components/space/space-commands";
 import { hintFor, keysFor, type ShortcutId } from "@/components/space/space-shortcuts";
 import { ToolIcon } from "@/components/space/tool-icon";
 import { frameTool, moveTool, type ShapeToolId, shapeTools, textTools, ZOOM_STEP } from "@/components/space/space-utils";
 import { Menu, type MenuEntry } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import type { Tool } from "@/lib/domain";
+import { isLocked } from "@/lib/space-ops";
 
 const buttonClass = "inline-flex size-9 items-center justify-center rounded-lg transition-colors";
 const quiet = "text-secondary hover:bg-soft hover:text-ink";
+/** A tool that is off still shows its title, which says why. */
+const off = "disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent";
 
 /**
  * The pill is centered; the cluster sits 16 px from the right edge. They share a row until the gap between them would drop under
@@ -32,25 +36,36 @@ export function CanvasToolbar({ phone, onGenerate }: { phone: boolean; onGenerat
   const tool = useSpace((state) => state.tool);
   const setTool = useSpace((state) => state.setTool);
   const focusAgent = useSpace((state) => state.focusAgent);
+  const layout = useSpace(selectLayout);
+  const slideLocked = useSpace((state) => {
+    const openId = selectOpenSlide(state);
+    return Boolean(openId && state.board && isLocked(state.board.shapes, openId));
+  });
   const [shape, setShape] = useState<ShapeToolId>("rect");
   const [menu, setMenu] = useState<{ anchor: HTMLElement } | null>(null);
   // The Shape button shows the last shape tool picked, by key or by menu.
   if ((tool === "rect" || tool === "ellipse") && tool !== shape) setShape(tool);
   const chosen = shapeTools.find((item) => item.id === shape) ?? shapeTools[0];
 
-  const toolButton = (item: { id: Tool; label: string; shortcut: ShortcutId }) => (
-    <button
-      key={item.id}
-      className={cn(buttonClass, tool === item.id ? "bg-primary text-primary-ink" : quiet)}
-      type="button"
-      aria-label={item.label}
-      title={hintFor(item.label, item.shortcut)}
-      aria-pressed={tool === item.id}
-      onClick={() => setTool(item.id)}
-    >
-      <ToolIcon tool={item.id} />
-    </button>
-  );
+  const toolButton = (item: { id: Tool; label: string; shortcut: ShortcutId }) => {
+    const refusal = toolRefusal(item.id, layout, slideLocked);
+    return (
+      <button
+        key={item.id}
+        className={cn(buttonClass, tool === item.id ? "bg-primary text-primary-ink" : quiet, off)}
+        type="button"
+        aria-label={item.label}
+        title={refusal ?? hintFor(item.label, item.shortcut)}
+        aria-pressed={tool === item.id}
+        disabled={refusal !== null}
+        onClick={() => setTool(item.id)}
+      >
+        <ToolIcon tool={item.id} />
+      </button>
+    );
+  };
+  /** The shapes menu goes off with the Shape button. */
+  const shapesRefusal = toolRefusal(chosen.id, layout, slideLocked);
 
   const entries: MenuEntry[] = shapeTools.map((item) => ({ type: "item", label: item.label, shortcut: keysFor(item.shortcut), onSelect: () => setTool(item.id) }));
 
@@ -63,10 +78,11 @@ export function CanvasToolbar({ phone, onGenerate }: { phone: boolean; onGenerat
             {toolButton(frameTool)}
             {toolButton(chosen)}
             <button
-              className={cn("inline-flex h-9 w-5 items-center justify-center rounded-lg transition-colors", quiet, menu && "bg-soft text-ink")}
+              className={cn("inline-flex h-9 w-5 items-center justify-center rounded-lg transition-colors", quiet, off, menu && "bg-soft text-ink")}
               type="button"
               aria-label="More shapes"
-              title="More shapes"
+              title={shapesRefusal ?? "More shapes"}
+              disabled={shapesRefusal !== null}
               aria-haspopup="menu"
               aria-expanded={menu !== null}
               onClick={(event) => {
@@ -100,7 +116,7 @@ export function CanvasToolbar({ phone, onGenerate }: { phone: boolean; onGenerat
   );
 }
 
-/** One pill at the bottom right: Undo, Redo, then the zoom. A phone is view-only, so it keeps the zoom alone. */
+/** One pill at the bottom right: Undo, Redo, then the zoom. A phone is view-only, so it keeps the zoom alone. The grid has no zoom. */
 export function ZoomControls({ phone }: { phone: boolean }) {
   const zoom = useSpace((state) => state.camera.z);
   const zoomBy = useSpace((state) => state.zoomBy);
@@ -110,6 +126,8 @@ export function ZoomControls({ phone }: { phone: boolean }) {
   const canUndo = useSpace((state) => state.past.length > 0);
   const canRedo = useSpace((state) => state.future.length > 0);
   const width = useSpace((state) => state.viewport.w);
+  const grid = useSpace(selectLayout) === "grid";
+  if (grid && phone) return null;
   const button = "inline-flex size-7 items-center justify-center rounded-md text-secondary hover:bg-soft hover:text-ink disabled:pointer-events-none disabled:opacity-40";
   // Too narrow for the pill and the cluster side by side: the cluster lifts above the pill.
   const lifted = !phone && width > 0 && width < SIDE_BY_SIDE;
@@ -123,18 +141,22 @@ export function ZoomControls({ phone }: { phone: boolean }) {
           <button className={button} type="button" aria-label="Redo" title={hintFor("Redo", "redo")} disabled={!canRedo} onClick={redo}>
             <ArrowClockwise size={16} />
           </button>
-          <span className="mx-0.5 h-4 w-px bg-line" aria-hidden />
+          {grid ? null : <span className="mx-0.5 h-4 w-px bg-line" aria-hidden />}
         </>
       )}
-      <button className={button} type="button" aria-label="Zoom out" onClick={() => zoomBy(1 / ZOOM_STEP)}>
-        −
-      </button>
-      <button className="h-7 rounded-md px-1.5 text-11 tabular-nums text-muted hover:bg-soft hover:text-ink" type="button" aria-label={`Reset zoom from ${Math.round(zoom * 100)}%`} onClick={() => zoomTo(100)}>
-        {Math.round(zoom * 100)}%
-      </button>
-      <button className={button} type="button" aria-label="Zoom in" onClick={() => zoomBy(ZOOM_STEP)}>
-        +
-      </button>
+      {grid ? null : (
+        <>
+          <button className={button} type="button" aria-label="Zoom out" onClick={() => zoomBy(1 / ZOOM_STEP)}>
+            −
+          </button>
+          <button className="h-7 rounded-md px-1.5 text-11 tabular-nums text-muted hover:bg-soft hover:text-ink" type="button" aria-label={`Reset zoom from ${Math.round(zoom * 100)}%`} onClick={() => zoomTo(100)}>
+            {Math.round(zoom * 100)}%
+          </button>
+          <button className={button} type="button" aria-label="Zoom in" onClick={() => zoomBy(ZOOM_STEP)}>
+            +
+          </button>
+        </>
+      )}
     </div>
   );
 }

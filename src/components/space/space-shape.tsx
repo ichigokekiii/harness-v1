@@ -1,12 +1,12 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { type Draft, normalizeDeg, rotationOf, selectionRoots, snapshot, useSpace, withShape } from "@/components/space-store";
+import { type Draft, normalizeDeg, rotationOf, selectLayout, selectionRoots, snapshot, useSpace, withShape } from "@/components/space-store";
 import { MIN_H, MIN_W, STROKE_WIDTH, rotateVec } from "@/components/space/space-utils";
 import { trackPointer } from "@/components/space/use-pointer-drag";
 import { cn } from "@/lib/cn";
 import type { Shape } from "@/lib/domain";
-import { placeIsShown, resolveTarget, scopeOf, snapMove, snapResize, snapTargets, worldDeltaToLocal } from "@/lib/space-geometry";
+import { placeIsFixed, resolveTarget, scopeOf, snapMove, snapResize, snapTargets, worldDeltaToLocal } from "@/lib/space-geometry";
 import { isLocked, strokeExtent } from "@/lib/space-ops";
 
 const corners = ["nw", "ne", "sw", "se"] as const;
@@ -144,6 +144,7 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0, lockedAbo
   const commit = useSpace((state) => state.commit);
   const closeEdit = useSpace((state) => state.closeEdit);
   const board = useSpace((state) => state.board);
+  const layout = useSpace(selectLayout);
   const selected = useSpace((state) => state.selectedIds.includes(shape.id));
   // Handles show for a lone selection only: moving or resizing several at once is not built yet.
   const alone = useSpace((state) => state.selectedIds.length === 1);
@@ -162,8 +163,8 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0, lockedAbo
   const locked = lockedAbove || shape.locked === true;
   /** Frames and groups hold other shapes, so they are groups, not buttons (axe nested-interactive). */
   const container = shape.kind === "frame" || shape.kind === "group";
-  /** In Slides a slide sits in the strip whatever its stored box, so moving, resizing or turning it would change data nothing shows. Only what is inside a slide has a place to edit. */
-  const placeEditable = board?.mode !== "slides" || Boolean(shape.parentId);
+  /** In Slides a slide's place is its order, so it has no drag, resize or turn handles. Freeform asks nothing, which keeps a big board cheap. */
+  const placeEditable = layout === "free" || !placeIsFixed(board?.shapes ?? [], layout, shape.id);
   /** A drawing is its polyline alone: no border, fill or text. */
   const drawing = shape.kind === "draw";
 
@@ -194,7 +195,7 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0, lockedAbo
     const anchorX = start.sx + start.w / 2 + anchor.x;
     const anchorY = start.sy + start.h / 2 + anchor.y;
     // Only Freeform snaps, and only a box that is straight: a rotated shape, or one in a rotated parent, has no edge to line up.
-    const snap = board.mode === "slides" || rotation !== 0 ? null : snapTargets(board.shapes, [shape.id]);
+    const snap = layout !== "free" || rotation !== 0 ? null : snapTargets(board.shapes, [shape.id]);
     const world = snap ? { x: snap.moving.x - start.sx, y: snap.moving.y - start.sy } : { x: 0, y: 0 };
     const edges = { left: sign.x < 0, right: sign.x > 0, top: sign.y < 0, bottom: sign.y > 0 };
     trackGesture(before, { element: event.currentTarget, pointerId: event.pointerId }, (ev, skipSnap) => {
@@ -258,8 +259,8 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0, lockedAbo
       onDoubleClick={(event) => {
         event.stopPropagation();
         event.preventDefault();
-        // A locked shape is not edited, and a shape inside a group is not edited from the canvas (the group is the target).
-        if (locked || !board || resolveTarget(board.shapes, shape.id, scopeOf(useSpace.getState().selectedIds, board.shapes)) !== shape.id) return;
+        // A phone is view-only. A locked shape is not edited, and a shape inside a group is not edited from the canvas (the group is the target).
+        if (readOnly || locked || !board || resolveTarget(board.shapes, shape.id, scopeOf(useSpace.getState().selectedIds, board.shapes)) !== shape.id) return;
         if (picture) fileRef.current?.click();
         else if (textLike) startTextEdit();
       }}
@@ -303,7 +304,7 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0, lockedAbo
         if (!inSelection) select([target]);
         // Each selected object moves once, the locked ones stay, and every one moves in its own parent's space (it may be rotated).
         const movers = selectionRoots(board.shapes, inSelection ? selectedIds : [target])
-          .filter((id) => !isLocked(board.shapes, id) && placeIsShown(board.shapes, board.mode, id))
+          .filter((id) => !isLocked(board.shapes, id) && (layout === "free" || !placeIsFixed(board.shapes, layout, id)))
           .flatMap((id) => {
             const found = board.shapes.find((item) => item.id === id);
             return found ? [{ id, x: found.x, y: found.y }] : [];
@@ -313,7 +314,7 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0, lockedAbo
         const before = snapshot(board);
         const origin = { x: event.clientX, y: event.clientY };
         // Only Freeform snaps. The selection snaps as one box, and the snapped delta is what every mover gets.
-        const snap = board.mode === "slides" ? null : snapTargets(board.shapes, movers.map((mover) => mover.id));
+        const snap = layout !== "free" ? null : snapTargets(board.shapes, movers.map((mover) => mover.id));
         trackGesture(
           before,
           { element: event.currentTarget, pointerId: event.pointerId },

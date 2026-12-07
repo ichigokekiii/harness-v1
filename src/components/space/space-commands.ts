@@ -1,10 +1,12 @@
 "use client";
 
 import { type ClipResult, copySelection, cutSelection, duplicateSelection, pasteClipboard } from "@/components/space-clipboard";
-import { selectionRoots, useSpace } from "@/components/space-store";
+import { selectLayout, selectOpenSlide, selectionRoots, useSpace } from "@/components/space-store";
 import type { ShortcutId } from "@/components/space/space-shortcuts";
-import { BOARD_FULL_NOTE, FRAMES_TOP_NOTE, FREEFORM_ONLY_NOTE, creationKind, newShape } from "@/components/space/space-utils";
-import { fitSelectionBounds } from "@/lib/space-geometry";
+import { BOARD_FULL_NOTE, FRAMES_TOP_NOTE, FRAME_IN_SLIDE_NOTE, FREEFORM_ONLY_NOTE, GRID_TOOLS_NOTE, LOCKED_NOTE, creationKind, newShape } from "@/components/space/space-utils";
+import type { Shape, Tool } from "@/lib/domain";
+import { type CanvasLayout, fitSelectionBounds, toLocal, toWorld } from "@/lib/space-geometry";
+import { isLocked } from "@/lib/space-ops";
 
 /**
  * The edits that a key chord and the right-click menu both run. One function per command, so the two cannot differ: the shortcut id dispatches
@@ -76,13 +78,73 @@ export function noteFor(id: CommandId, result: ClipResult): string | null {
   return id === "copy" || id === "cut" || id === "paste" ? DONE_NOTE[id] : null;
 }
 
-/** The element that gets focus back when the menu closes: what has focus now, else the primary selected shape, else the canvas. */
+/**
+ * Why a tool is off here, or null when it can be used. The grid has nothing to draw on, an open slide takes no frame,
+ * and a locked slide takes nothing new. Move and Hand are always on.
+ */
+export function toolRefusal(tool: Tool, layout: CanvasLayout, slideLocked: boolean): string | null {
+  const adds = creationKind(tool) !== null;
+  switch (layout) {
+    case "free":
+      return null;
+    case "grid":
+      return adds || tool === "draw" ? GRID_TOOLS_NOTE : null;
+    case "slide":
+      if (tool === "frame") return FRAME_IN_SLIDE_NOTE;
+      return adds && slideLocked ? LOCKED_NOTE : null;
+    default:
+      return layout satisfies never;
+  }
+}
+
+/** `toolRefusal` for the board as it is now. */
+export function toolRefusalNow(tool: Tool): string | null {
+  const state = useSpace.getState();
+  const openId = selectOpenSlide(state);
+  return toolRefusal(tool, selectLayout(state), Boolean(openId && state.board && isLocked(state.board.shapes, openId)));
+}
+
+/**
+ * Adds a shape a tool made at its place on the canvas, selects it and hands the tool back to Move. In an open slide the shape belongs
+ * to that slide, in the slide's own coordinates: a loose shape would not be drawn there. False when the tool is off here.
+ */
+export function placeShape(made: Shape): boolean {
+  const state = useSpace.getState();
+  if (!state.board || toolRefusalNow(state.tool)) return false;
+  const openId = selectOpenSlide(state);
+  let shape = made;
+  if (openId) {
+    const { rotation, x, y } = toLocal(toWorld(state.board.shapes, openId), { cx: made.x + made.w / 2, cy: made.y + made.h / 2, w: made.w, h: made.h, rot: 0 }, made);
+    shape = { ...made, parentId: openId, x, y, ...(rotation ? { rotation } : {}) };
+  }
+  state.addShape(shape);
+  state.setTool("select");
+  return true;
+}
+
+/** The element that gets focus back when the menu closes: what has focus now, else the primary selected shape or tile, else the canvas. */
 export function focusToReturn(): HTMLElement | null {
   const active = document.activeElement;
   if (active instanceof HTMLElement && active !== document.body) return active;
   const primary = useSpace.getState().selectedIds[0];
-  const shape = primary ? Array.from(document.querySelectorAll<HTMLElement>("[data-shape-id]")).find((el) => el.dataset.shapeId === primary) : undefined;
+  const shape = primary ? Array.from(document.querySelectorAll<HTMLElement>("[data-shape-id], [data-slide-id]")).find((el) => (el.dataset.shapeId ?? el.dataset.slideId) === primary) : undefined;
   return shape ?? document.querySelector<HTMLElement>('section[aria-label="Canvas"]');
+}
+
+/** The center, on screen, of the selected tile (on the grid) or of the selection's box (on the canvas), or null when there is none. */
+function selectionCenter(stage: HTMLElement, rect: DOMRect): { x: number; y: number } | null {
+  const state = useSpace.getState();
+  if (!state.board) return null;
+  const roots = selectionRoots(state.board.shapes, state.selectedIds);
+  if (selectLayout(state) === "grid") {
+    const tile = Array.from(stage.querySelectorAll<HTMLElement>("[data-slide-id]")).find((el) => el.dataset.slideId === roots[0]);
+    if (!tile) return null;
+    const box = tile.getBoundingClientRect();
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  }
+  const bounds = roots.length ? fitSelectionBounds(state.board.shapes, roots, selectOpenSlide(state)) : null;
+  const { camera } = state;
+  return bounds ? { x: rect.left + camera.x + (bounds.x + bounds.w / 2) * camera.z, y: rect.top + camera.y + (bounds.y + bounds.h / 2) * camera.z } : null;
 }
 
 /** Opens the menu from the keyboard: at the center of the selection on screen, else the center of the canvas. Does nothing when the canvas is not shown. */
@@ -93,10 +155,7 @@ export function openContextMenuAtSelection(): void {
   if (!stage || !state.board) return;
   const rect = stage.getBoundingClientRect();
   if (rect.width === 0 || rect.height === 0) return;
-  const roots = selectionRoots(state.board.shapes, state.selectedIds);
-  const bounds = roots.length ? fitSelectionBounds(state.board.shapes, state.board.mode, roots) : null;
-  const { camera } = state;
-  const center = bounds ? { x: rect.left + camera.x + (bounds.x + bounds.w / 2) * camera.z, y: rect.top + camera.y + (bounds.y + bounds.h / 2) * camera.z } : { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+  const center = selectionCenter(stage, rect) ?? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
   // A selection that is scrolled out of view still opens the menu inside the canvas.
   const x = Math.min(Math.max(center.x, rect.left), rect.right);
   const y = Math.min(Math.max(center.y, rect.top), rect.bottom);
@@ -116,16 +175,14 @@ function isCanvasFocus(target: EventTarget | null) {
  * False when there was nothing to do (Move, Draw or Hand armed, no view yet, or focus on a control), so the key keeps its own meaning.
  */
 export function placeArmedShape(target: EventTarget | null): boolean {
-  const { board, tool, camera, viewport, addShape, setTool } = useSpace.getState();
+  const { board, tool, camera, viewport } = useSpace.getState();
   const kind = creationKind(tool);
   if (!board || !kind || viewport.w <= 0 || !isCanvasFocus(target)) return false;
   const made = newShape(kind, 0, 0);
   // The view's center in board coordinates, then the shape's own center on it.
   made.x = Math.round((viewport.w / 2 - camera.x) / camera.z - made.w / 2);
   made.y = Math.round((viewport.h / 2 - camera.y) / camera.z - made.h / 2);
-  addShape(made);
-  setTool("select");
-  return true;
+  return placeShape(made);
 }
 
 /** Opens the shortcut sheet, remembering what had focus. */

@@ -1316,7 +1316,7 @@ test.describe("Pointer and tools", () => {
     await expect(canvas.locator('[data-shape-id="seed-3"]')).not.toHaveAttribute("data-selected", "true");
   });
 
-  test("in Slides view the empty drag pans and a toast names Freeform", async ({ page }) => {
+  test("in an open slide the empty drag pans and says nothing", async ({ page }) => {
     const canvas = await open(
       page,
       [
@@ -1333,7 +1333,8 @@ test.describe("Pointer and tools", () => {
     const moved = await shapeBoxById(page, "seed-1");
     expect(moved.x).toBeCloseTo(frame.x + 50, 0);
     expect(moved.y).toBeCloseTo(frame.y - 20, 0);
-    await expect(page.getByRole("status").getByText("Switch to Freeform to select several, snap, align or group.")).toBeVisible();
+    await settle(page);
+    await expect(page.getByRole("status").getByText("Switch to Freeform to select several, snap, align or group.")).toHaveCount(0);
     // Nothing got selected by the drag.
     await expect(selected(canvas)).toHaveCount(1);
   });
@@ -2001,7 +2002,8 @@ test.describe("Clipboard", () => {
   });
 
   test("a slide duplicates in Slides, and a part inside it says to switch", async ({ page }) => {
-    const { canvas } = await open(
+    await login(page, "faculty");
+    const boardId = await seedBoard(
       page,
       [
         { kind: "frame", x: 0, y: 0, w: 640, h: 360, text: "" },
@@ -2009,15 +2011,21 @@ test.describe("Clipboard", () => {
       ],
       { mode: "slides" },
     );
-    await expect(canvas.locator('[data-shape-id="seed-1"]')).toHaveAttribute("data-selected", "true");
+    await page.goto(`/space/${boardId}`);
+    const canvas = page.getByRole("region", { name: "Canvas" });
+    const tiles = page.getByRole("listbox", { name: "Slides" }).getByRole("option");
+    await expect(tiles).toHaveAttribute("aria-selected", "true");
     await page.keyboard.press("ControlOrMeta+d");
-    await expect(shapesOf(canvas)).toHaveCount(4);
-    await expect(canvas.getByLabel("Slide text", { exact: true })).toHaveCount(2);
+    await expect(tiles).toHaveCount(2);
+    for (const index of [0, 1]) await expect(tiles.nth(index)).toHaveAccessibleName(/Slide text/);
     await openSlide(page, /Slide text/);
-    await canvas.getByLabel("Slide text", { exact: true }).first().click();
+    await expect(shapesOf(canvas)).toHaveCount(2);
+    await canvas.getByLabel("Slide text", { exact: true }).click();
     await page.keyboard.press("ControlOrMeta+d");
     await expect(page.getByText("Switch to Freeform to select several, snap, align or group.", { exact: true })).toBeVisible();
-    await expect(shapesOf(canvas)).toHaveCount(4);
+    await expect(shapesOf(canvas)).toHaveCount(2);
+    await page.getByRole("button", { name: "All slides" }).click();
+    await expect(tiles).toHaveCount(2);
   });
 
   test("the keys do nothing on a phone", async ({ page }) => {
@@ -2177,8 +2185,9 @@ test.describe("Groups", () => {
     expectSame(await boxesOf(page, ids), before);
   });
 
-  test("in Slides view group refuses with the Freeform note", async ({ page }) => {
-    const { canvas } = await open(
+  test("on the Slides grid group refuses because frames stay at the top level", async ({ page }) => {
+    await login(page, "faculty");
+    const boardId = await seedBoard(
       page,
       [
         { kind: "frame", x: 0, y: 0, w: 640, h: 360, text: "" },
@@ -2186,11 +2195,15 @@ test.describe("Groups", () => {
       ],
       { mode: "slides" },
     );
+    await page.goto(`/space/${boardId}`);
+    const grid = page.getByRole("listbox", { name: "Slides" });
+    await expect(grid.getByRole("option")).toHaveCount(2);
     await page.keyboard.press("ControlOrMeta+a");
+    await expect(grid.locator('[aria-selected="true"]')).toHaveCount(2);
     await page.keyboard.press("ControlOrMeta+g");
     // The toast; the Inspector shows the same note under the disabled align buttons.
-    await expect(page.getByRole("status").getByText("Switch to Freeform to select several, snap, align or group.", { exact: true })).toBeVisible();
-    await expect(shapesOf(canvas)).toHaveCount(2);
+    await expect(page.getByRole("status").getByText("Frames stay on the board's top level.", { exact: true })).toBeVisible();
+    await expect(grid.getByRole("option")).toHaveCount(2);
     await page.getByRole("tab", { name: "Layers" }).click();
     await expect(page.getByRole("button", { name: "Layer Group", exact: true })).toHaveCount(0);
   });
@@ -2491,7 +2504,8 @@ test.describe("Context menu", () => {
     // Whole slides still cut, copy, reorder, lock and hide.
     for (const name of ["Cut", "Copy", "Duplicate", "Delete", "Bring forward", "Lock", "Hide"]) await expect(item(page, new RegExp(`^${name}`))).not.toHaveAttribute("aria-disabled", "true");
     await item(page, /^Group/).click({ force: true });
-    await expect(canvas.locator("[data-shape-id]")).toHaveCount(2);
+    // The open slide is the only frame drawn.
+    await expect(canvas.locator("[data-shape-id]")).toHaveCount(1);
     await page.keyboard.press("Escape");
     // The chord says why.
     await page.keyboard.press("ControlOrMeta+g");
@@ -2672,7 +2686,7 @@ test.describe("Guides and snapping", () => {
   });
 
   test("in Slides view nothing snaps, and a slide does not move", async ({ page }) => {
-    // Stored x values that would line up in Freeform: the first frame ends 3 short of the second. A slide sits in its strip whatever it stores, so the drag moves nothing.
+    // Stored x values that would line up in Freeform: the first frame ends 3 short of the second. A slide's place is its order, so the drag moves nothing.
     const canvas = await open(
       page,
       [
@@ -3583,7 +3597,6 @@ test.describe("Fix wave 2: keys, Slides, frames and hidden", () => {
   const toast = (page: Page, text: string) => page.getByRole("status").getByText(text, { exact: true });
   const undo = (page: Page) => history(page).getByRole("button", { name: "Undo", exact: true });
   const layerRow = (page: Page, name: string) => page.getByRole("button", { name: `Layer ${name}`, exact: true });
-  const selectedIdsOf = (canvas: Locator) => canvas.locator('[data-selected="true"]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-shape-id")));
 
   test("an arrow moves a child of a turned frame along the screen, and a held arrow is one undo step", async ({ page }) => {
     const { canvas } = await open(page, [
@@ -3614,27 +3627,31 @@ test.describe("Fix wave 2: keys, Slides, frames and hidden", () => {
   });
 
   test("in Slides select all takes the frames, and Delete leaves the stored rectangle alone", async ({ page }) => {
-    const { boardId, canvas } = await open(
+    await login(page, "faculty");
+    const boardId = await seedBoard(
       page,
       [
         { kind: "rect", x: 0, y: 0, w: 120, h: 80, text: "" },
         { kind: "frame", x: 0, y: 0, w: 640, h: 360, text: "", slide: true },
         { kind: "frame", x: 0, y: 0, w: 640, h: 360, text: "", slide: true },
       ],
-      { mode: "slides", ready: "seed-2" },
+      { mode: "slides" },
     );
-    // The board opens on a frame the canvas draws, not on the rectangle it never shows.
-    expect(await selectedIdsOf(canvas)).toEqual(["seed-2"]);
+    await page.goto(`/space/${boardId}`);
+    const grid = page.getByRole("listbox", { name: "Slides" });
+    const chosen = () => grid.locator('[aria-selected="true"]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-slide-id")));
+    // The board opens on a slide, not on the rectangle it never shows.
+    await expect.poll(chosen).toEqual(["seed-2"]);
     await page.keyboard.press("ControlOrMeta+a");
-    await expect.poll(() => selectedIdsOf(canvas)).toEqual(["seed-2", "seed-3"]);
+    await expect.poll(chosen).toEqual(["seed-2", "seed-3"]);
     await page.keyboard.press("Delete");
-    await expect(canvas.locator("[data-shape-id]")).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Canvas" }).getByText("No slides yet.", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect.poll(async () => (await readBoard(page, boardId)).saved?.shapes.map((shape) => shape.id)).toEqual(["seed-1"]);
   });
 
   test("in Slides a stored rectangle ignores the arrows and its inspector fields wait for Freeform", async ({ page }) => {
-    const { canvas } = await open(
+    await open(
       page,
       [
         { kind: "frame", x: 0, y: 0, w: 640, h: 360, text: "", slide: true },
@@ -3644,18 +3661,23 @@ test.describe("Fix wave 2: keys, Slides, frames and hidden", () => {
     );
     await page.getByRole("tab", { name: "Layers" }).click();
     await layerRow(page, "rect").click();
+    // The open slide does not draw it, so the grid comes back.
+    const grid = page.getByRole("listbox", { name: "Slides" });
+    await expect(grid).toBeVisible();
     const inspector = page.getByRole("complementary", { name: "Inspector" });
     await expect(inspector.getByLabel("X position")).toBeDisabled();
     await expect(inspector.getByLabel("Y position")).toBeDisabled();
+    await expect(inspector.getByLabel("Width")).toBeDisabled();
     await expect(inspector.getByText("Switch to Freeform to select several, snap, align or group.", { exact: true })).toBeVisible();
     await page.keyboard.press("ArrowRight");
     await expect(toast(page, "Switch to Freeform to select several, snap, align or group.")).toBeVisible();
     await expect(undo(page)).toBeDisabled();
     await expect(inspector.getByLabel("X position")).toHaveValue("10");
-    // The slide beside it sits in the strip whatever it stores, so its place fields wait for Freeform too.
+    // The slide beside it takes its place from its order, so X is off there too, with its own reason.
     await layerRow(page, "Frame").click();
     await expect(inspector.getByLabel("X position")).toBeDisabled();
-    expect(await selectedIdsOf(canvas)).toEqual(["seed-1"]);
+    await expect(inspector.getByText("A slide's place follows its order. Reorder slides in the grid.", { exact: true })).toBeVisible();
+    await expect(grid.getByRole("option")).toHaveAttribute("aria-selected", "true");
   });
 
   test("a slide is not grouped, and not pasted into a group, and says why", async ({ page }) => {
@@ -3990,7 +4012,6 @@ test.describe("Fix wave 2: menus, sign-out, limits and sync", () => {
 test.describe("Fix wave 3: Slides geometry, paste origin, sign-out, flush and retries", () => {
   const undo = (page: Page) => history(page).getByRole("button", { name: "Undo", exact: true });
   const toast = (page: Page, text: string) => page.getByRole("status").getByText(text, { exact: true });
-  const FREEFORM = "Switch to Freeform to select several, snap, align or group.";
   const selectedIdsOf = (canvas: Locator) => canvas.locator('[data-selected="true"]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-shape-id")));
 
   test("in Slides a slide's place cannot be edited, and its text still can", async ({ page }) => {
@@ -4009,11 +4030,14 @@ test.describe("Fix wave 3: Slides geometry, paste origin, sign-out, flush and re
     await expect(canvas.locator('[data-shape-id="seed-1"]')).toBeVisible();
     expect(await selectedIdsOf(canvas)).toEqual(["seed-1"]);
     const inspector = page.getByRole("complementary", { name: "Inspector" });
-    for (const name of ["X position", "Y position", "Width", "Height", "Rotation in degrees"]) await expect(inspector.getByLabel(name)).toBeDisabled();
-    await expect(inspector.getByText(FREEFORM, { exact: true })).toBeVisible();
+    const PLACE = "A slide's place follows its order. Reorder slides in the grid.";
+    for (const name of ["X position", "Y position", "Rotation in degrees"]) await expect(inspector.getByLabel(name)).toBeDisabled();
+    // Its size is its own: the open slide is drawn at its stored box.
+    for (const name of ["Width", "Height"]) await expect(inspector.getByLabel(name)).toBeEnabled();
+    await expect(inspector.getByText(PLACE, { exact: true })).toBeVisible();
     // An arrow says why, once per press, and leaves no step and no badge.
     await page.keyboard.press("ArrowRight");
-    await expect(toast(page, FREEFORM)).toBeVisible();
+    await expect(toast(page, PLACE)).toBeVisible();
     await expect(undo(page)).toBeDisabled();
     await expect(page.getByText("Edits since last save", { exact: true })).toHaveCount(0);
     // A drag on the slide, a pull on its corner and a pull on its rotate handle change nothing either.

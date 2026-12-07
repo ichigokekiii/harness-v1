@@ -1,7 +1,8 @@
+import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import type { AgentEntry, Board, Shape } from "../src/lib/domain";
 import { login, reset } from "./helpers";
-import { seedBoard } from "./space-helpers";
+import { seedBoard, shapeBoxById } from "./space-helpers";
 
 test.beforeEach(async ({ page }) => {
   await reset(page);
@@ -159,7 +160,339 @@ test.describe("Thumbnails", () => {
     });
   }
 });
-test.describe("Slides grid", () => {});
+test.describe("Slides grid", () => {
+  const FRAMES_TOP = "Frames stay on the board's top level.";
+  const PLACE = "A slide's place follows its order. Reorder slides in the grid.";
+  const FREEFORM = "Switch to Freeform to select several, snap, align or group.";
+  const GRID_TOOLS = "Open a slide to add to it.";
+  const FRAME_TOOL = "Frames are slides. Add a slide from the grid.";
+
+  const deck: Partial<Shape>[] = [
+    { kind: "frame", x: 80, y: 80, w: 640, h: 360, text: "Alpha slide", slide: true },
+    { kind: "frame", x: 900, y: 500, w: 640, h: 360, text: "Beta slide", slide: true },
+    { kind: "frame", x: 80, y: 900, w: 640, h: 360, text: "Hidden slide", hidden: true, slide: true },
+    { kind: "rect", x: 10, y: 20, w: 120, h: 80 },
+    { kind: "frame", x: 1700, y: 80, w: 595, h: 842, text: "A4 page", slide: true },
+  ];
+
+  const canvasOf = (page: Page) => page.getByRole("region", { name: "Canvas" });
+  const grid = (page: Page) => page.getByRole("listbox", { name: "Slides" });
+  const tiles = (page: Page) => grid(page).getByRole("option");
+  const tile = (page: Page, name: RegExp) => grid(page).getByRole("option", { name });
+  const back = (page: Page) => page.getByRole("button", { name: "All slides" });
+  const add = (page: Page) => canvasOf(page).getByRole("button", { name: "Add slide" });
+  const inspector = (page: Page) => page.getByRole("complementary", { name: "Inspector" });
+  const pill = (page: Page, name: string) => page.getByRole("toolbar", { name: "Canvas tools" }).getByRole("button", { name, exact: true });
+  const undo = (page: Page) => canvasOf(page).getByRole("group", { name: "History and zoom" }).getByRole("button", { name: "Undo", exact: true });
+  const toast = (page: Page, text: string) => page.getByRole("status").getByText(text, { exact: true });
+  const read = async (page: Page, id: string) => ((await (await page.request.get(`/api/harness/boards/${id}`)).json()) as { board: Board }).board;
+  const drawnIds = (page: Page) => canvasOf(page).locator("[data-shape-id]").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-shape-id")));
+
+  async function open(page: Page, shapes: Partial<Shape>[] = deck, mode: "slides" | "freeform" = "slides") {
+    await login(page, "faculty");
+    const boardId = await seedBoard(page, shapes, { mode });
+    await page.goto(`/space/${boardId}`);
+    await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
+    return boardId;
+  }
+
+  /** The whole open slide sits inside the canvas, centered. */
+  async function expectFitted(page: Page, id: string) {
+    await expect
+      .poll(async () => {
+        const stage = await canvasOf(page).boundingBox();
+        const box = await canvasOf(page).locator(`[data-shape-id="${id}"]`).boundingBox();
+        if (!stage || !box) return null;
+        return {
+          inside: box.x >= stage.x && box.y >= stage.y && box.x + box.width <= stage.x + stage.width && box.y + box.height <= stage.y + stage.height,
+          centered: Math.abs(box.x + box.width / 2 - (stage.x + stage.width / 2)) < 2 && Math.abs(box.y + box.height / 2 - (stage.y + stage.height / 2)) < 2,
+        };
+      })
+      .toEqual({ inside: true, centered: true });
+  }
+
+  test("a numbered grid of every top-level frame", async ({ page }) => {
+    await open(page);
+    await expect(tiles(page)).toHaveCount(3);
+    await expect(grid(page)).toHaveAttribute("aria-multiselectable", "true");
+    // The name is the number and the title: the thumbnail's own words are hidden from readers.
+    for (const [index, name] of ["1 Alpha slide", "2 Beta slide", "3 A4 page"].entries()) await expect(tiles(page).nth(index)).toHaveAccessibleName(name);
+    await expect(grid(page).getByText("Hidden slide")).toHaveCount(0);
+    // Tiles are previews: nothing on them is a canvas shape, and a saved slide carries no badge.
+    await expect(drawnIds(page)).resolves.toEqual([]);
+    await expect(grid(page).getByText("Draft-AI")).toHaveCount(0);
+  });
+
+  test("a click selects a tile, and Shift adds", async ({ page }) => {
+    await open(page);
+    await tile(page, /Beta/).click();
+    await expect(tile(page, /Beta/)).toHaveAttribute("aria-selected", "true");
+    await expect(tile(page, /Alpha/)).toHaveAttribute("aria-selected", "false");
+    await tile(page, /Alpha/).click({ modifiers: ["Shift"] });
+    await expect(grid(page).locator('[aria-selected="true"]')).toHaveCount(2);
+    await expect(inspector(page).getByText("2 objects selected")).toBeVisible();
+  });
+
+  test("Enter and double-click open, All slides returns", async ({ page }) => {
+    await open(page);
+    await tile(page, /Beta/).focus();
+    await page.keyboard.press("Enter");
+    await expect(back(page)).toBeVisible();
+    await expect(grid(page)).toHaveCount(0);
+    await expect(canvasOf(page).locator('[data-shape-id="seed-2"]')).toHaveAttribute("data-selected", "true");
+    await back(page).click();
+    await expect(grid(page)).toBeVisible();
+    await expect(tile(page, /Beta/)).toHaveAttribute("aria-selected", "true");
+    // Focus comes back to the slide that was open.
+    await expect(tile(page, /Beta/)).toBeFocused();
+    await tile(page, /Alpha/).dblclick();
+    await expect(back(page)).toBeVisible();
+    await expect(canvasOf(page).locator('[data-shape-id="seed-1"]')).toHaveAttribute("data-selected", "true");
+  });
+
+  test("the open slide is drawn at its stored box and only it", async ({ page }) => {
+    await open(page);
+    await tile(page, /Beta/).dblclick();
+    await expect.poll(() => drawnIds(page)).toEqual(["seed-2", "seed-2-text"]);
+    await expect(inspector(page).getByLabel("X position")).toHaveValue("900");
+    await expect(inspector(page).getByLabel("Y position")).toHaveValue("500");
+    await expectFitted(page, "seed-2");
+    // An A4 frame is drawn at its own size, not at 16:9.
+    await back(page).click();
+    await tile(page, /A4 page/).dblclick();
+    await expectFitted(page, "seed-5");
+    const box = await shapeBoxById(page, "seed-5");
+    expect(box.width / box.height).toBeCloseTo(595 / 842, 2);
+  });
+
+  test("Esc deselects first, then returns", async ({ page }) => {
+    await open(page);
+    await tile(page, /Alpha/).dblclick();
+    const selected = canvasOf(page).locator('[data-selected="true"]');
+    await expect(selected).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expect(selected).toHaveCount(0);
+    await expect(back(page)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(grid(page)).toBeVisible();
+    await expect(tile(page, /Alpha/)).toHaveAttribute("aria-selected", "true");
+  });
+
+  test("deleting the open slide returns to the grid and Undo does not reopen it", async ({ page }) => {
+    await open(page);
+    await tile(page, /Beta/).dblclick();
+    await expect(back(page)).toBeVisible();
+    await page.keyboard.press("Delete");
+    await expect(grid(page)).toBeVisible();
+    await expect(tiles(page)).toHaveCount(2);
+    await undo(page).click();
+    await expect(tiles(page)).toHaveText([/Alpha slide/, /Beta slide/, /A4 page/]);
+    await expect(back(page)).toHaveCount(0);
+  });
+
+  test("the seeded board opens on the grid with slide 1 selected and the inspector shown", async ({ page }) => {
+    await login(page, "faculty");
+    await page.goto("/space/board-ecosystems");
+    await expect(tiles(page)).toHaveCount(10);
+    await expect(tiles(page).first()).toHaveAttribute("aria-selected", "true");
+    await expect(tiles(page).first()).toHaveAccessibleName(/Show, don't tell/);
+    await expect(grid(page).locator('[aria-selected="true"]')).toHaveCount(1);
+    await expect(inspector(page).getByLabel("X position")).toHaveValue("80");
+    await expect(inspector(page).getByText(PLACE, { exact: true })).toBeVisible();
+    // No camera on the grid: only the history buttons stay.
+    await expect(canvasOf(page).getByRole("button", { name: "Zoom in" })).toHaveCount(0);
+    await expect(undo(page)).toBeDisabled();
+  });
+
+  test("Freeform to Slides shows the grid", async ({ page }) => {
+    await open(page, deck, "freeform");
+    await expect(canvasOf(page).locator('[data-shape-id="seed-1"]')).toBeVisible();
+    await page.getByRole("button", { name: "slides" }).click();
+    await expect(tiles(page)).toHaveCount(3);
+    await tile(page, /Alpha/).dblclick();
+    await expect(back(page)).toBeVisible();
+    // Another mode and back shows the grid again, not the slide that was open.
+    await page.getByRole("group", { name: "Board mode" }).getByRole("button", { name: "freeform" }).click();
+    await expect(back(page)).toHaveCount(0);
+    await page.getByRole("group", { name: "Board mode" }).getByRole("button", { name: "slides" }).click();
+    await expect(grid(page)).toBeVisible();
+  });
+
+  test("Add slide and the empty state", async ({ page }) => {
+    const boardId = await open(page, [], "slides");
+    const canvas = canvasOf(page);
+    await expect(canvas.getByText("No slides yet.", { exact: true })).toBeVisible();
+    await expect(canvas.getByText("Add a slide, or start from a template on Space home.", { exact: true })).toBeVisible();
+    await expect(undo(page)).toBeDisabled();
+    await add(page).click();
+    await expect(tiles(page)).toHaveCount(1);
+    await expect(tiles(page).first()).toHaveAttribute("aria-selected", "true");
+    await expect(canvas.getByText("Slide 1 added", { exact: true })).toHaveCount(1);
+    await add(page).click();
+    await expect(tiles(page)).toHaveCount(2);
+    await expect(tiles(page).nth(1)).toHaveAttribute("aria-selected", "true");
+    await expect(canvas.getByText("Slide 2 added", { exact: true })).toHaveCount(1);
+    await expect(inspector(page).getByLabel("Width")).toHaveValue("640");
+    await expect(inspector(page).getByLabel("Height")).toHaveValue("360");
+    // One step each.
+    await undo(page).click();
+    await expect(tiles(page)).toHaveCount(1);
+    await expect
+      .poll(async () => (await read(page, boardId)).shapes.map((shape) => [shape.kind, shape.w, shape.h, shape.parentId ?? null]))
+      .toEqual([["frame", 640, 360, null]]);
+  });
+
+  test("disabled fields look disabled and say why", async ({ page }) => {
+    await open(page);
+    const wrapper = (name: string) => inspector(page).getByLabel(name).locator("xpath=..");
+    const look = (name: string) => wrapper(name).evaluate((node) => ({ opacity: getComputedStyle(node).opacity, cursor: getComputedStyle(node).cursor }));
+    for (const name of ["X position", "Y position", "Rotation in degrees"]) {
+      await expect(inspector(page).getByLabel(name)).toBeDisabled();
+      expect(await look(name)).toEqual({ opacity: "0.5", cursor: "not-allowed" });
+    }
+    for (const name of ["Width", "Height"]) {
+      await expect(inspector(page).getByLabel(name)).toBeEnabled();
+      expect((await look(name)).opacity).toBe("1");
+    }
+    await expect(inspector(page).getByText(PLACE, { exact: true })).toBeVisible();
+    // An arrow on the slide says the same, and records nothing.
+    await page.keyboard.press("ArrowRight");
+    await expect(toast(page, PLACE)).toBeVisible();
+    await expect(undo(page)).toBeDisabled();
+  });
+
+  test("the tools are off in the grid, and Frame in an open slide", async ({ page }) => {
+    await open(page);
+    for (const name of ["Frame", "Rectangle", "More shapes", "Text", "Draw", "Comment"]) {
+      await expect(pill(page, name)).toBeDisabled();
+      await expect(pill(page, name)).toHaveAttribute("title", GRID_TOOLS);
+    }
+    await page.keyboard.press("t");
+    await expect(pill(page, "Move")).toHaveAttribute("aria-pressed", "true");
+    await tile(page, /Alpha/).dblclick();
+    await expect(pill(page, "Frame")).toBeDisabled();
+    await expect(pill(page, "Frame")).toHaveAttribute("title", FRAME_TOOL);
+    for (const name of ["Rectangle", "Text", "Draw", "Comment"]) await expect(pill(page, name)).toBeEnabled();
+    await page.keyboard.press("f");
+    await expect(pill(page, "Move")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("a shape added in an open slide belongs to it", async ({ page }) => {
+    const boardId = await open(page);
+    await tile(page, /Beta/).dblclick();
+    await expectFitted(page, "seed-2");
+    // A tool press on the slide itself adds, and so does Enter.
+    const slide = await shapeBoxById(page, "seed-2");
+    await page.keyboard.press("t");
+    await page.mouse.click(slide.x + slide.width * 0.3, slide.y + slide.height * 0.6);
+    await expect.poll(async () => (await drawnIds(page)).length).toBe(3);
+    await page.keyboard.press("r");
+    await page.keyboard.press("Enter");
+    await expect.poll(async () => (await drawnIds(page)).length).toBe(4);
+    await back(page).click();
+    await expect(tiles(page)).toHaveCount(3);
+    // The thumbnail shows the new part.
+    await expect(tile(page, /Beta/).getByText("New frame")).toBeVisible();
+    const parts = async () => (await read(page, boardId)).shapes.filter((shape) => !shape.id.startsWith("seed-"));
+    await expect.poll(async () => (await parts()).map((shape) => [shape.kind, shape.parentId])).toEqual([["text", "seed-2"], ["rect", "seed-2"]]);
+    // The press was 30% across and 60% down the slide, in the slide's own coordinates.
+    const [text] = await parts();
+    expect(Math.abs((text?.x ?? 0) - 192)).toBeLessThan(3);
+    expect(Math.abs((text?.y ?? 0) - 216)).toBeLessThan(3);
+    await page.reload();
+    await tile(page, /Beta/).dblclick();
+    await expect.poll(async () => (await drawnIds(page)).length).toBe(4);
+  });
+
+  test("a locked slide takes no new shape", async ({ page }) => {
+    await open(page, [{ kind: "frame", x: 0, y: 0, w: 640, h: 360, text: "Locked one", locked: true, slide: true }]);
+    await tile(page, /Locked one/).dblclick();
+    await expect(pill(page, "Text")).toBeDisabled();
+    await expect(pill(page, "Text")).toHaveAttribute("title", "Locked. Unlock to edit.");
+  });
+
+  test("group and align in the grid refuse with the frames note", async ({ page }) => {
+    await open(page);
+    await page.keyboard.press("ControlOrMeta+a");
+    await expect(grid(page).locator('[aria-selected="true"]')).toHaveCount(3);
+    await expect(inspector(page).getByText(FRAMES_TOP, { exact: true })).toBeVisible();
+    await expect(inspector(page).getByRole("button", { name: "Align left" })).toBeDisabled();
+    await page.keyboard.press("ControlOrMeta+g");
+    await expect(toast(page, FRAMES_TOP)).toBeVisible();
+    await expect(undo(page)).toBeDisabled();
+    await tile(page, /Beta/).click({ button: "right" });
+    const menu = page.getByRole("menu", { name: "Canvas menu" });
+    await expect(menu.getByRole("menuitem", { name: /^Group/ })).toHaveAttribute("aria-disabled", "true");
+    await expect(menu.getByRole("menuitem", { name: /^Group/ })).toHaveAttribute("title", FRAMES_TOP);
+    await expect(menu.getByRole("menuitem", { name: /^Ungroup/ })).toHaveAttribute("title", FREEFORM);
+    await menu.getByRole("menuitem", { name: /^Duplicate/ }).click();
+    await expect(tiles(page)).toHaveCount(6);
+  });
+
+  test("a draft made in an open slide returns to the grid with the new slide selected", async ({ page }) => {
+    await open(page);
+    await tile(page, /Alpha/).dblclick();
+    await page.getByLabel("Agent prompt").fill("Gamma slide");
+    await page.getByRole("button", { name: "Draft section" }).click();
+    await expect(grid(page)).toBeVisible();
+    await expect(tiles(page)).toHaveCount(4);
+    await expect(tile(page, /Gamma slide/)).toHaveAttribute("aria-selected", "true");
+    await expect(grid(page).locator('[aria-selected="true"]')).toHaveCount(1);
+    await expect(tile(page, /Gamma slide/).getByText("Draft-AI", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(grid(page).getByText("Draft-AI")).toHaveCount(0);
+  });
+
+  test("the keyboard menu opens on the selected tile", async ({ page }) => {
+    await open(page);
+    await tile(page, /Beta/).click();
+    await page.keyboard.press("Shift+F10");
+    const menu = page.getByRole("menu", { name: "Canvas menu" });
+    await expect(menu).toBeVisible();
+    await expect(menu.getByRole("menuitem", { name: /^Copy/ })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await expect(tile(page, /Beta/)).toBeFocused();
+  });
+
+  test("the grid and an open slide have no serious axe violation", async ({ page }) => {
+    await login(page, "faculty");
+    await page.goto("/space/board-ecosystems");
+    const serious = async () => {
+      const results = await new AxeBuilder({ page }).analyze();
+      return results.violations.filter((item) => item.impact === "serious" || item.impact === "critical").map((item) => `${item.id}: ${item.nodes.map((node) => node.target.join(" ")).join(", ")}`);
+    };
+    await expect(tiles(page)).toHaveCount(10);
+    expect(await serious()).toEqual([]);
+    await tiles(page).first().dblclick();
+    await expect(back(page)).toBeVisible();
+    expect(await serious()).toEqual([]);
+  });
+
+  test.describe("375", () => {
+    test.use({ viewport: { width: 375, height: 812 }, hasTouch: true });
+
+    test("a tap opens", async ({ page }) => {
+      await login(page, "faculty");
+      await page.goto("/space/board-ecosystems");
+      await expect(tiles(page)).toHaveCount(10);
+      // View only: no Add slide, and no horizontal overflow.
+      await expect(add(page)).toHaveCount(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      await tiles(page).nth(1).tap();
+      await expect(back(page)).toBeVisible();
+      const button = await back(page).boundingBox();
+      expect(button?.height ?? 0).toBeGreaterThanOrEqual(44);
+      await expect(canvasOf(page).locator("[data-shape-id]").first()).toBeVisible();
+      await back(page).tap();
+      await expect(grid(page)).toBeVisible();
+      // A double tap opens on the first one; the second lands on the slide, which stays view only.
+      await tiles(page).nth(1).dblclick();
+      await expect(back(page)).toBeVisible();
+      await expect(canvasOf(page).getByRole("textbox")).toHaveCount(0);
+    });
+  });
+});
 test.describe("Grid keyboard", () => {});
 test.describe("Reorder", () => {});
 test.describe("Present", () => {});

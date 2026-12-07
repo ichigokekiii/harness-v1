@@ -1,5 +1,6 @@
 import { type Camera, MAX_ZOOM, MIN_ZOOM, normalizeDeg, rotateVec, rotationOf } from "@/lib/space-math";
 import type { Board, Shape } from "@/lib/domain";
+import type { SlidesView } from "@/lib/space-slides";
 
 /** Pure board geometry: no React, no store. Local coordinates are relative to the parent's unrotated box. */
 
@@ -128,17 +129,30 @@ export function selectableChildren(shapes: Shape[], scopeId: string | null, mode
     .map((shape) => shape.id);
 }
 
+/** What the canvas section shows: the Freeform canvas, the grid of slides, or one open slide. */
+export type CanvasLayout = "free" | "grid" | "slide";
+
+export function canvasLayout(mode: Board["mode"], view: SlidesView): CanvasLayout {
+  switch (mode) {
+    case "freeform":
+      return "free";
+    case "slides":
+      return view.kind;
+    default:
+      return mode satisfies never;
+  }
+}
+
 /**
- * Whether the canvas shows this shape's own x, y, width, height and rotation as stored, so editing them changes what is on screen.
- * Freeform shows every shape as stored. In Slides a top-level frame sits in the strip (`displayLayout` replaces its box) and anything else
- * at the top level is not drawn, so only a part inside a top-level frame has a shown place. An unknown id is false.
+ * Whether this shape's x, y and rotation are not the person's to move. Freeform fixes nothing. In Slides a top-level frame's place is
+ * its order in the deck, and anything else outside a top-level frame is never drawn. An unknown id is fixed.
  */
-export function placeIsShown(shapes: Shape[], mode: Board["mode"], id: string): boolean {
+export function placeIsFixed(shapes: Shape[], layout: CanvasLayout, id: string): boolean {
   const byId = indexOf(shapes);
   const shape = byId.get(id);
-  if (!shape) return false;
-  if (mode !== "slides") return true;
-  return parentOf(byId, shape) !== null && chainOf(byId, shape).at(-1)?.kind === "frame";
+  if (!shape) return true;
+  if (layout === "free") return false;
+  return parentOf(byId, shape) === null || chainOf(byId, shape).at(-1)?.kind !== "frame";
 }
 
 /** The shape a board opens with selected: the first one that is drawn and not hidden (Slides: the first top-level frame). Null when there is none. */
@@ -228,12 +242,6 @@ export function worldDeltaToLocal(shapes: Shape[], id: string, dx: number, dy: n
   return { dx: local.x, dy: local.y };
 }
 
-/** The shapes as the canvas lays them out. Slides is a strip of the top-level frames; Freeform is the board as stored. */
-export function displayLayout(shapes: Shape[], mode: Board["mode"]): Shape[] {
-  if (mode !== "slides") return shapes;
-  return shapes.filter((shape) => shape.kind === "frame" && !shape.parentId).map((shape, index) => ({ ...shape, x: 40 + index * 700, y: 40, w: 640, h: 360 }));
-}
-
 /** The camera that shows `bounds` inside the viewport with `padding` on every side, zoom clamped to the given limits. */
 export function fitCamera(bounds: Rect, viewport: { w: number; h: number }, padding: number, minZoom = MIN_ZOOM, maxZoom = MAX_ZOOM): Camera {
   const empty = !(bounds.w > 0) || !(bounds.h > 0);
@@ -242,29 +250,23 @@ export function fitCamera(bounds: Rect, viewport: { w: number; h: number }, padd
   return { z, x: viewport.w / 2 - (bounds.x + bounds.w / 2) * z, y: viewport.h / 2 - (bounds.y + bounds.h / 2) * z };
 }
 
-/**
- * What the canvas draws: in Slides the top-level frames sit in their strip and the parts inside them follow; in Freeform the shapes as they are.
- * Hidden shapes are dropped. In Slides so is anything outside a top-level frame (a rect or group at the top level is stored but never drawn).
- */
-function drawnShapes(shapes: Shape[], mode: Board["mode"]): Shape[] {
-  const laid = new Map(displayLayout(shapes, mode).map((shape) => [shape.id, shape]));
-  const placed = mode === "slides" ? shapes.map((shape) => laid.get(shape.id) ?? shape) : shapes;
-  const shown = visibleShapes(placed);
-  if (mode !== "slides") return shown;
-  const byId = indexOf(placed);
-  return shown.filter((shape) => chainOf(byId, shape).at(-1)?.kind === "frame");
+/** What the canvas draws: every shape that is shown, or, with a slide open, that slide and what is inside it. */
+function drawnShapes(shapes: Shape[], openId: string | null): Shape[] {
+  const shown = visibleShapes(shapes);
+  if (openId === null) return shown;
+  const byId = indexOf(shapes);
+  return shown.filter((shape) => chainOf(byId, shape).at(-1)?.id === openId);
 }
 
-/** The box around everything the canvas draws, for fit all. In Slides it is the strip of frames. Null when nothing is drawn. */
-export function fitAllBounds(shapes: Shape[], mode: Board["mode"]): Rect | null {
-  const drawn = drawnShapes(shapes, mode).filter((shape) => mode !== "slides" || !shape.parentId);
-  return boundsOf(drawn.map((shape) => shape.id), worldOf(drawn));
+/** The box around everything the canvas draws, for fit all. With a slide open it is the slide's box. Null when nothing is drawn. */
+export function fitAllBounds(shapes: Shape[], openId: string | null = null): Rect | null {
+  const drawn = drawnShapes(shapes, openId);
+  return boundsOf(openId === null ? drawn.map((shape) => shape.id) : [openId], worldOf(drawn));
 }
 
 /** The box around the selected shapes as drawn, for fit selection. Ids that are not drawn are skipped; null when none is. */
-export function fitSelectionBounds(shapes: Shape[], mode: Board["mode"], ids: string[]): Rect | null {
-  const drawn = drawnShapes(shapes, mode);
-  return boundsOf(ids, worldOf(drawn));
+export function fitSelectionBounds(shapes: Shape[], ids: string[], openId: string | null = null): Rect | null {
+  return boundsOf(ids, worldOf(drawnShapes(shapes, openId)));
 }
 
 /** One guide: a line on `axis` at `at` (a vertical line is axis "x"), running `from` to `to` along the other axis. `gap` is the empty distance between the two boxes along that other axis, or null when they overlap there. */

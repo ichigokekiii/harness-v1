@@ -26,6 +26,18 @@ export type ShapeToolId = (typeof shapeTools)[number]["id"];
 /** What Slides says when someone tries a Freeform-only action: a marquee, snapping, align or group. One string, shared by every place that refuses. */
 export const FREEFORM_ONLY_NOTE = "Switch to Freeform to select several, snap, align or group.";
 
+/** Why a slide's X, Y and rotation are off, and what an arrow on a slide says. */
+export const SLIDE_PLACE_NOTE = "A slide's place follows its order. Reorder slides in the grid.";
+
+/** Why the tools that add are off on the grid of slides. */
+export const GRID_TOOLS_NOTE = "Open a slide to add to it.";
+
+/** Why the Frame tool is off in an open slide: frames never nest. */
+export const FRAME_IN_SLIDE_NOTE = "Frames are slides. Add a slide from the grid.";
+
+/** What a locked selection says, and why the tools that add are off in a locked slide. */
+export const LOCKED_NOTE = "Locked. Unlock to edit.";
+
 /** What Paste and Group say when a slide would stop being one: a top-level frame is a slide only while it sits at the board's top level. */
 export const FRAMES_TOP_NOTE = "Frames stay on the board's top level.";
 

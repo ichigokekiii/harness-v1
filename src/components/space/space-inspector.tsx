@@ -3,15 +3,16 @@
 import { AlignBottom, AlignCenterHorizontal, AlignCenterVertical, AlignLeft, AlignRight, AlignTop, ArrowClockwise } from "@phosphor-icons/react";
 import { useState } from "react";
 import { useToast } from "@/components/providers";
-import { normalizeDeg, rotationOf, selectPrimary, selectUnsaved, useSpace, withShape } from "@/components/space-store";
-import { FREEFORM_ONLY_NOTE, MIN_H, MIN_W, kindName, layerName } from "@/components/space/space-utils";
+import { normalizeDeg, rotationOf, selectLayout, selectPrimary, selectUnsaved, slideRefusal, useSpace, withShape } from "@/components/space-store";
+import { refusalNote } from "@/components/space/space-commands";
+import { FREEFORM_ONLY_NOTE, LOCKED_NOTE, MIN_H, MIN_W, SLIDE_PLACE_NOTE, kindName, layerName } from "@/components/space/space-utils";
 import type { BoardSync } from "@/components/space/use-board-sync";
 import { Button } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import type { Shape } from "@/lib/domain";
-import { boundsOf, placeIsShown, worldOf } from "@/lib/space-geometry";
+import { boundsOf, placeIsFixed, worldOf } from "@/lib/space-geometry";
 import { MAX_TEXT } from "@/lib/space-limits";
-import { type Align, hiddenIds, lockSource, lockedIds, selectionRoots } from "@/lib/space-ops";
+import { type Align, hiddenIds, isTopFrame, lockSource, lockedIds, selectionRoots } from "@/lib/space-ops";
 
 const inspectorField =
   "h-8 w-full min-w-0 rounded-md border border-transparent bg-soft px-2 text-13 text-ink hover:border-line focus:border-ink/30 focus-visible:outline-none";
@@ -25,8 +26,12 @@ export function SpaceInspector({ hidden, onRevise, sync }: { hidden: boolean; on
   const closeEdit = useSpace((state) => state.closeEdit);
   const toggleLock = useSpace((state) => state.toggleLock);
   const selected = board.shapes.find((shape) => shape.id === primary) ?? null;
-  /** In Slides a slide sits in the strip and anything else at the top level is not drawn, so the place, size and turn of either are stored but never shown: those fields wait for Freeform. */
-  const undrawn = selected ? !placeIsShown(board.shapes, board.mode, selected.id) : false;
+  const layout = useSpace(selectLayout);
+  /** In Slides a slide's place is its order, so X, Y and rotation are off. Its size is its own. */
+  const fixed = selected ? placeIsFixed(board.shapes, layout, selected.id) : false;
+  const slide = fixed && isTopFrame(selected ?? undefined);
+  /** Anything else with no place in Slides is never drawn there, so its size waits for Freeform too. */
+  const undrawn = fixed && !slide;
   /** The shape whose lock applies here: the selection itself, or the nearest locked parent. */
   const lockedBy = selected ? lockSource(board.shapes, selected.id) : null;
   /** One undo step per control: a drag or a run of typing coalesces until the field loses focus. */
@@ -49,7 +54,7 @@ export function SpaceInspector({ hidden, onRevise, sync }: { hidden: boolean; on
           </p>
           {lockedBy ? (
             <div className="flex items-center gap-2 px-4 pt-2">
-              <p className="min-w-0 flex-1 text-12">{lockedBy.id === selected.id ? "Locked. Unlock to edit." : `Locked with its ${kindName(lockedBy).toLowerCase()}. Unlock to edit.`}</p>
+              <p className="min-w-0 flex-1 text-12">{lockedBy.id === selected.id ? LOCKED_NOTE : `Locked with its ${kindName(lockedBy).toLowerCase()}. Unlock to edit.`}</p>
               <Button className="max-sm:h-11" size="sm" variant="secondary" onClick={() => toggleLock()}>
                 Unlock
               </Button>
@@ -59,13 +64,13 @@ export function SpaceInspector({ hidden, onRevise, sync }: { hidden: boolean; on
           <fieldset className="m-0 contents min-w-0 border-0 p-0" disabled={Boolean(lockedBy)}>
           <InspectorGroup title="Layout">
             <div className="grid grid-cols-2 gap-2">
-              <NumberField label="X" name="X position" value={selected.x} disabled={undrawn} onValue={(x) => edit({ x }, "x")} />
-              <NumberField label="Y" name="Y position" value={selected.y} disabled={undrawn} onValue={(y) => edit({ y }, "y")} />
+              <NumberField label="X" name="X position" value={selected.x} disabled={fixed} onValue={(x) => edit({ x }, "x")} />
+              <NumberField label="Y" name="Y position" value={selected.y} disabled={fixed} onValue={(y) => edit({ y }, "y")} />
               <NumberField label="W" name="Width" value={selected.w} disabled={undrawn} readOnly={selected.kind === "group"} onValue={(w) => edit({ w: Math.max(MIN_W, w) }, "w")} />
               <NumberField label="H" name="Height" value={selected.h} disabled={undrawn} readOnly={selected.kind === "group"} onValue={(h) => edit({ h: Math.max(MIN_H, h) }, "h")} />
-              <NumberField label={<ArrowClockwise size={12} />} name="Rotation in degrees" value={rotationOf(selected)} step={15} disabled={undrawn} onValue={(deg) => edit({ rotation: normalizeDeg(deg) }, "rotation")} />
+              <NumberField label={<ArrowClockwise size={12} />} name="Rotation in degrees" value={rotationOf(selected)} step={15} disabled={fixed} onValue={(deg) => edit({ rotation: normalizeDeg(deg) }, "rotation")} />
             </div>
-            {undrawn ? <p className="mt-2 text-12">{FREEFORM_ONLY_NOTE}</p> : null}
+            {fixed ? <p className="mt-2 text-12">{slide ? SLIDE_PLACE_NOTE : FREEFORM_ONLY_NOTE}</p> : null}
             {selected.kind === "group" ? <p className="mt-2 text-12">Group size follows its contents.</p> : null}
           </InspectorGroup>
           {selected.kind === "text" || selected.kind === "comment" || frameText ? (
@@ -176,21 +181,22 @@ const alignButtons = [
 
 /**
  * Two or more selected: align, and X and Y for the selection's box. Editing X or Y moves every selected root by the difference.
- * The other fields wait until one object is selected. Slides only shows frames, so align and X and Y are off there, with the note.
+ * The other fields wait until one object is selected. Align and X and Y are off in Slides, with the note.
  */
 function MultiInspector() {
   const board = useSpace((state) => state.board);
   const selectedIds = useSpace((state) => state.selectedIds);
   const alignSelected = useSpace((state) => state.alignSelected);
   const moveSelected = useSpace((state) => state.moveSelected);
+  const layout = useSpace(selectLayout);
   if (!board) return null;
-  const slides = board.mode === "slides";
+  const refused = slideRefusal(board.shapes, layout, selectedIds);
   const roots = selectionRoots(board.shapes, selectedIds);
   const bounds = boundsOf(roots, worldOf(board.shapes));
   const locked = lockedIds(board.shapes);
   const hidden = hiddenIds(board.shapes);
   // With every root locked or hidden there is nothing to move.
-  const frozen = slides || roots.every((id) => locked.has(id) || hidden.has(id));
+  const frozen = refused !== null || roots.every((id) => locked.has(id) || hidden.has(id));
   const key = roots.join(",");
   return (
     <div className="text-12 text-muted">
@@ -214,7 +220,7 @@ function MultiInspector() {
             </button>
           ))}
         </div>
-        {slides ? <p className="mt-2 text-12">{FREEFORM_ONLY_NOTE}</p> : null}
+        {refused ? <p className="mt-2 text-12">{refusalNote(refused)}</p> : null}
       </InspectorGroup>
       {bounds ? (
         <InspectorGroup title="Layout">
@@ -267,12 +273,12 @@ function NumberField({ label, name, value, step = 1, readOnly = false, disabled 
   const closeEdit = useSpace((state) => state.closeEdit);
   const [draft, setDraft] = useState<string | null>(null);
   return (
-    <label className="flex min-w-0 items-center gap-1.5 rounded-md bg-soft pl-2 focus-within:ring-1 focus-within:ring-ink/30">
+    <label className="flex min-w-0 items-center gap-1.5 rounded-md bg-soft pl-2 focus-within:ring-1 focus-within:ring-ink/30 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50">
       <span className="flex w-3 shrink-0 justify-center text-12 text-muted" aria-hidden>
         {label}
       </span>
       <input
-        className="h-8 w-full min-w-0 bg-transparent pr-2 text-13 tabular-nums text-ink focus-visible:outline-none"
+        className="h-8 w-full min-w-0 bg-transparent pr-2 text-13 tabular-nums text-ink focus-visible:outline-none disabled:cursor-not-allowed"
         type="number"
         inputMode="decimal"
         step={step}

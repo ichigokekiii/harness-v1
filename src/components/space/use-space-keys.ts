@@ -2,12 +2,13 @@
 
 import { useEffect, useRef } from "react";
 import type { ClipResult } from "@/components/space-clipboard";
-import { useSpace } from "@/components/space-store";
-import { DONE_NOTE, closeShortcutSheet, openContextMenuAtSelection, openShortcutSheet, placeArmedShape, refusalNote, runCommand } from "@/components/space/space-commands";
+import { selectLayout, useSpace } from "@/components/space-store";
+import { DONE_NOTE, closeShortcutSheet, openContextMenuAtSelection, openShortcutSheet, placeArmedShape, refusalNote, runCommand, toolRefusalNow } from "@/components/space/space-commands";
 import { type ShortcutId, shortcutFor } from "@/components/space/space-shortcuts";
-import { FREEFORM_ONLY_NOTE } from "@/components/space/space-utils";
-import { placeIsShown } from "@/lib/space-geometry";
-import { moveSelection } from "@/lib/space-ops";
+import { FREEFORM_ONLY_NOTE, SLIDE_PLACE_NOTE } from "@/components/space/space-utils";
+import type { Tool } from "@/lib/domain";
+import { placeIsFixed } from "@/lib/space-geometry";
+import { isTopFrame, moveSelection } from "@/lib/space-ops";
 import { ZOOM_STEP } from "@/lib/space-math";
 
 /** The history key of a run of arrow presses: holding an arrow is one step, and it closes when the key comes up. */
@@ -51,6 +52,11 @@ function reply(event: KeyboardEvent, ctx: { notify: (text: string) => void }, re
   else if (done) ctx.notify(done);
 }
 
+/** A tool key arms its tool, unless the button for it is off here. */
+function arm(tool: Tool) {
+  if (!toolRefusalNow(tool)) useSpace.getState().setTool(tool);
+}
+
 /** Runs one shortcut. Every id in the table has a case here; an id with none does not compile. */
 export function runShortcut(id: ShortcutId, event: KeyboardEvent, ctx: { onSave: () => void; notify: (text: string) => void }): void {
   const state = useSpace.getState();
@@ -77,22 +83,22 @@ export function runShortcut(id: ShortcutId, event: KeyboardEvent, ctx: { onSave:
       state.setTool("select");
       return;
     case "tool-frame":
-      state.setTool("frame");
+      arm("frame");
       return;
     case "tool-rect":
-      state.setTool("rect");
+      arm("rect");
       return;
     case "tool-ellipse":
-      state.setTool("ellipse");
+      arm("ellipse");
       return;
     case "tool-text":
-      state.setTool("text");
+      arm("text");
       return;
     case "tool-draw":
-      state.setTool("draw");
+      arm("draw");
       return;
     case "tool-comment":
-      state.setTool("comment");
+      arm("comment");
       return;
     case "tool-hand":
       state.setTool("hand");
@@ -175,7 +181,13 @@ export function runShortcut(id: ShortcutId, event: KeyboardEvent, ctx: { onSave:
         closeShortcutSheet();
         return;
       }
-      if (!selectedIds.length && state.tool === "select") return;
+      if (!selectedIds.length && state.tool === "select") {
+        // With nothing left to deselect, Esc leaves the open slide for the grid.
+        if (selectLayout(state) !== "slide") return;
+        event.preventDefault();
+        state.closeSlide();
+        return;
+      }
       event.preventDefault();
       state.select([]);
       state.setTool("select");
@@ -190,6 +202,9 @@ export function runShortcut(id: ShortcutId, event: KeyboardEvent, ctx: { onSave:
     case "nudge-large": {
       const large = id === "nudge-large";
       const key = event.key;
+      const layout = selectLayout(state);
+      // The grid has no camera to pan: with nothing selected the arrow scrolls it, as the browser does.
+      if (!selectedIds.length && layout === "grid") return;
       event.preventDefault();
       if (!selectedIds.length) {
         // An arrow scrolls the view that way, like the wheel does: the content moves the other way.
@@ -204,16 +219,17 @@ export function runShortcut(id: ShortcutId, event: KeyboardEvent, ctx: { onSave:
       const step = large ? NUDGE_LARGE : NUDGE;
       const dx = key === "ArrowLeft" ? -step : key === "ArrowUp" || key === "ArrowDown" ? 0 : step;
       const dy = key === "ArrowUp" ? -step : key === "ArrowDown" ? step : 0;
-      // In Slides a slide sits in the strip whatever its stored box, and anything else at the top level is not drawn: nudging either would only change data nothing shows.
-      const drawn = selectedIds.filter((rootId) => placeIsShown(board.shapes, board.mode, rootId));
-      if (!drawn.length) {
-        if (!event.repeat) ctx.notify(FREEFORM_ONLY_NOTE);
+      // In Slides a slide's place is its order, and anything else at the top level is not drawn: neither is nudged.
+      const movable = selectedIds.filter((rootId) => !placeIsFixed(board.shapes, layout, rootId));
+      if (!movable.length) {
+        const slide = selectedIds.some((rootId) => isTopFrame(board.shapes.find((shape) => shape.id === rootId)));
+        if (!event.repeat) ctx.notify(slide ? SLIDE_PLACE_NOTE : FREEFORM_ONLY_NOTE);
         return;
       }
       // One world delta for every root (a child of a turned frame or group moves along the screen axes), skipping locked and hidden ones.
       // A run of presses with the key held is one history step; the key coming up closes it.
       state.commit((draft) => {
-        const shapes = moveSelection(draft.shapes, drawn, dx, dy);
+        const shapes = moveSelection(draft.shapes, movable, dx, dy);
         return shapes === draft.shapes ? draft : { ...draft, shapes };
       }, { key: NUDGE_KEY });
       return;
@@ -232,8 +248,8 @@ export function runShortcut(id: ShortcutId, event: KeyboardEvent, ctx: { onSave:
       else openShortcutSheet();
       return;
     case "pan-hold":
-      // Space on a focused button or field is that control's own key.
-      if (isInteractive(event.target)) return;
+      // Space on a focused button or field is that control's own key. The grid has nothing to pan.
+      if (isInteractive(event.target) || selectLayout(state) === "grid") return;
       event.preventDefault();
       state.setSpaceHeld(true);
       return;

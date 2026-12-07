@@ -3,11 +3,13 @@
 import { create } from "zustand";
 import { type Camera, clampZoom, FIT_PADDING, normalizeDeg, rotationOf, zoomAround } from "@/lib/space-math";
 import type { Board, BoardContent, Shape, Tool } from "@/lib/domain";
-import { type SnapLine, boundsOf, firstSelectable, fitAllBounds, fitCamera, fitSelectionBounds, scopeOf, selectableChildren, worldOf } from "@/lib/space-geometry";
+import { type CanvasLayout, type SnapLine, boundsOf, canvasLayout, firstSelectable, fitAllBounds, fitCamera, fitSelectionBounds, scopeOf, selectableChildren, worldOf } from "@/lib/space-geometry";
 import { type Align, type Arrange, alignShapes, fitAllGroups, groupShapes, hiddenIds, holdsTopFrame, isHidden, isLocked, lockHolders, moveSelection, moveSiblings, selectionRoots, toggleHidden, toggleLocked, ungroupShapes } from "@/lib/space-ops";
 import { newShapeId } from "@/components/space/space-utils";
+import { MAX_SHAPES } from "@/lib/space-limits";
 import { nestParts, sortKeys, splitFrame } from "@/lib/space-parts";
 import { GRID, type SlideMove, type SlidesView, moveSlides, slides, viewOf } from "@/lib/space-slides";
+import { slideFrame } from "@/lib/space-templates";
 
 /** What history, save and discard work on: the board without its identity. */
 export type Draft = BoardContent;
@@ -28,6 +30,36 @@ function migrateRotation(shape: Shape): Shape {
 
 /** The object the single-object inspector shows. */
 export const selectPrimary = (state: SpaceState) => state.selectedIds[0] ?? null;
+
+/** What the canvas section shows now. */
+export const selectLayout = (state: SpaceState): CanvasLayout => (state.board ? canvasLayout(state.board.mode, state.slidesView) : "free");
+
+/** The slide the canvas has open, or null on the grid and in Freeform. */
+export const selectOpenSlide = (state: SpaceState) => (state.board?.mode === "slides" && state.slidesView.kind === "slide" ? state.slidesView.id : null);
+
+/**
+ * Why Slides refuses to group or align this selection, or null in Freeform. On the grid a selection of slides is told that frames stay
+ * at the top level; anything else is told to switch to Freeform.
+ */
+export function slideRefusal(shapes: Shape[], layout: CanvasLayout, ids: string[]): "slides" | "frame" | null {
+  if (layout === "free") return null;
+  return layout === "grid" && holdsTopFrame(shapes, ids) ? "frame" : "slides";
+}
+
+/** An open slide shows only itself and what is inside it, so a selection that reaches outside goes back to the grid, where it is not hidden. */
+function viewHolding(shapes: Shape[], view: SlidesView, ids: string[]): SlidesView {
+  if (view.kind !== "slide") return view;
+  const parents = new Map(shapes.map((shape) => [shape.id, shape.parentId]));
+  const inside = (id: string) => {
+    const seen = new Set<string>();
+    for (let step: string | undefined = id; step && !seen.has(step); step = parents.get(step)) {
+      if (step === view.id) return true;
+      seen.add(step);
+    }
+    return false;
+  };
+  return ids.every(inside) ? view : GRID;
+}
 
 /** Keeps only ids that still name a shape, once each, in order. */
 function existing(shapes: Shape[], ids: string[]) {
@@ -75,9 +107,9 @@ function pushPast(past: Draft[], step: Draft) {
   return [...past, step].slice(-HISTORY_LIMIT);
 }
 
-/** The view for the content about to be shown: a mode change goes back to the grid, and so does a slide that is no longer one. */
-function viewAfter(view: SlidesView, from: Draft, to: Draft): SlidesView {
-  return from.mode === to.mode ? viewOf(to.shapes, view) : GRID;
+/** The view for the content about to be shown: a mode change goes back to the grid and puts the tool down, and a slide that is no longer one goes back too. */
+function viewAfter(view: SlidesView, from: Draft, to: Draft): { slidesView: SlidesView; tool?: Tool } {
+  return from.mode === to.mode ? { slidesView: viewOf(to.shapes, view) } : { slidesView: GRID, tool: "select" };
 }
 
 /** The side panel's tabs. The tab lives here so the toolbar's Chat button can open the Agent. */
@@ -153,7 +185,7 @@ type SpaceState = {
   setSpaceHeld: (held: boolean) => void;
   setCamera: (camera: Camera) => void;
   setViewport: (viewport: { w: number; h: number }) => void;
-  /** Shows everything the canvas draws (Slides: its strip of frames). */
+  /** Shows everything the canvas draws (an open slide: that slide). The grid has no camera. */
   fitAll: () => void;
   /** Shows the selected shapes. Does nothing when none is drawn. */
   fitSelection: () => void;
@@ -165,6 +197,8 @@ type SpaceState = {
   openSlide: (id: string) => void;
   /** Back to the grid, with the slide that was open selected. */
   closeSlide: () => void;
+  /** Appends an empty 16:9 slide after the last one and selects it, as one step. `full` when the board holds `MAX_SHAPES`. */
+  addSlide: () => EditResult | "full";
   /** Reorders the selected slides in the deck, as one step. */
   moveSlides: (to: SlideMove) => SlideMoveResult;
   select: (ids: string[]) => void;
@@ -197,7 +231,7 @@ type SpaceState = {
   toggleHide: () => EditResult;
   /** Lock or hide one Layers row, whatever is selected. One step. A flag a parent already imposes cannot be flipped from the child, so that returns `nothing`. */
   toggleLayerFlag: (id: string, flag: "locked" | "hidden") => EditResult;
-  /** Groups the selected roots (two or more, Freeform only) and selects the group. `nothing` when fewer than two can be grouped; `slides` and `frame` (a slide in the selection) are refusals. */
+  /** Groups the selected roots (two or more, Freeform only) and selects the group. `nothing` when fewer than two can be grouped; `slides` and `frame` (a slide in the selection) are refusals (see `slideRefusal`). */
   groupSelected: () => GroupResult;
   /** Takes the selected groups apart and selects the freed children. `nothing` when no unlocked group is selected; `slides` is a refusal. */
   ungroupSelected: () => GroupResult;
@@ -298,12 +332,12 @@ export const useSpace = create<SpaceState>((set, get) => ({
   setViewport: (viewport) => set((state) => (state.viewport.w === viewport.w && state.viewport.h === viewport.h ? state : { viewport })),
   fitAll: () =>
     set((state) => {
-      const bounds = state.board ? fitAllBounds(state.board.shapes, state.board.mode) : null;
+      const bounds = state.board && selectLayout(state) !== "grid" ? fitAllBounds(state.board.shapes, selectOpenSlide(state)) : null;
       return bounds && state.viewport.w > 0 ? { camera: fitCamera(bounds, state.viewport, FIT_PADDING) } : state;
     }),
   fitSelection: () =>
     set((state) => {
-      const bounds = state.board ? fitSelectionBounds(state.board.shapes, state.board.mode, state.selectedIds) : null;
+      const bounds = state.board && selectLayout(state) !== "grid" ? fitSelectionBounds(state.board.shapes, state.selectedIds, selectOpenSlide(state)) : null;
       return bounds && state.viewport.w > 0 ? { camera: fitCamera(bounds, state.viewport, FIT_PADDING) } : state;
     }),
   zoomTo: (percent) => set((state) => zoomedTo(state, percent / 100)),
@@ -317,9 +351,21 @@ export const useSpace = create<SpaceState>((set, get) => ({
       // The slide's stored box: an open slide is drawn where it is.
       const bounds = boundsOf([id], worldOf(shapes));
       const camera = bounds && state.viewport.w > 0 ? fitCamera(bounds, state.viewport, FIT_PADDING) : state.camera;
-      return { slidesView, selectedIds: [id], openKey: null, camera };
+      return { slidesView, selectedIds: [id], openKey: null, camera, tool: "select" };
     }),
-  closeSlide: () => set((state) => (state.slidesView.kind === "slide" ? { slidesView: GRID, selectedIds: [state.slidesView.id], openKey: null } : state)),
+  closeSlide: () => set((state) => (state.slidesView.kind === "slide" ? { slidesView: GRID, selectedIds: [state.slidesView.id], openKey: null, tool: "select" } : state)),
+  addSlide: () => {
+    const { board, commit, select } = get();
+    if (!board) return "nothing";
+    if (board.shapes.length >= MAX_SHAPES) return "full";
+    const last = slides(board.shapes).at(-1);
+    // Beside the last slide, so Freeform does not stack them. The first one starts where a template's does.
+    const added = slideFrame({ id: newShapeId(), x: last ? last.x + last.w + 40 : 96, y: last?.y ?? 96, text: "", fontSize: 24, fontWeight: 600 });
+    const at = last ? board.shapes.indexOf(last) + 1 : board.shapes.length;
+    commit((draft) => ({ ...draft, shapes: [...draft.shapes.slice(0, at), added, ...draft.shapes.slice(at)] }));
+    select([added.id]);
+    return "done";
+  },
   moveSlides: (to) => {
     const { board, selectedIds, commit } = get();
     if (!board) return "nothing";
@@ -331,17 +377,26 @@ export const useSpace = create<SpaceState>((set, get) => ({
     if (typeof to !== "string" || !slides(board.shapes).some((slide) => selectedIds.includes(slide.id))) return "nothing";
     return to === "earlier" ? "first" : "last";
   },
-  select: (ids) => set((state) => ({ selectedIds: existing(state.board?.shapes ?? [], ids), openKey: null })),
+  select: (ids) =>
+    set((state) => {
+      const shapes = state.board?.shapes ?? [];
+      const selectedIds = existing(shapes, ids);
+      return { selectedIds, openKey: null, slidesView: viewHolding(shapes, state.slidesView, selectedIds) };
+    }),
   toggleSelect: (id) =>
     set((state) => {
       if (!state.board?.shapes.some((shape) => shape.id === id)) return state;
-      return { openKey: null, selectedIds: state.selectedIds.includes(id) ? state.selectedIds.filter((item) => item !== id) : [...state.selectedIds, id] };
+      const selectedIds = state.selectedIds.includes(id) ? state.selectedIds.filter((item) => item !== id) : [...state.selectedIds, id];
+      return { openKey: null, selectedIds, slidesView: viewHolding(state.board.shapes, state.slidesView, selectedIds) };
     }),
-  // The children of the selection's common parent (the top level when nothing is selected or the parents differ), without hidden or locked ones. Slides: its frames.
+  // The children of the selection's common parent (the top level when nothing is selected or the parents differ), without hidden or locked ones.
+  // Slides: its frames, and with a slide open that is the one frame on screen.
   selectAll: () =>
     set((state) => {
       if (!state.board) return state;
       const { shapes } = state.board;
+      const openId = selectOpenSlide(state);
+      if (openId) return { openKey: null, selectedIds: [openId] };
       return { openKey: null, selectedIds: selectableChildren(shapes, scopeOf(state.selectedIds, shapes), state.board.mode) };
     }),
   patch: (id, partial) =>
@@ -373,7 +428,7 @@ export const useSpace = create<SpaceState>((set, get) => ({
         future: [],
         openKey: opts?.key ?? null,
         selectedIds: existing(next.shapes, state.selectedIds),
-        slidesView: viewAfter(state.slidesView, current, next),
+        ...viewAfter(state.slidesView, current, next),
       };
     }),
   closeEdit: () => set((state) => (state.openKey === null ? state : { openKey: null })),
@@ -448,7 +503,8 @@ export const useSpace = create<SpaceState>((set, get) => ({
   groupSelected: () => {
     const { board, selectedIds, commit, select } = get();
     if (!board || !selectedIds.length) return "nothing";
-    if (board.mode === "slides") return "slides";
+    const refused = slideRefusal(board.shapes, selectLayout(get()), selectedIds);
+    if (refused) return refused;
     // A slide put into a group would stop being one: Slides, the PDF and the PPTX list top-level frames only.
     if (holdsTopFrame(board.shapes, selectedIds)) return "frame";
     let groupId = newShapeId();
@@ -476,7 +532,8 @@ export const useSpace = create<SpaceState>((set, get) => ({
   alignSelected: (how) => {
     const { board, selectedIds, commit } = get();
     if (!board || selectedIds.length < 2) return "nothing";
-    if (board.mode === "slides") return "slides";
+    const refused = slideRefusal(board.shapes, selectLayout(get()), selectedIds);
+    if (refused) return refused;
     const next = alignShapes(board.shapes, selectedIds, how);
     if (next === board.shapes) return "nothing";
     commit((draft) => ({ ...draft, shapes: next }));
@@ -503,7 +560,7 @@ export const useSpace = create<SpaceState>((set, get) => ({
         future: [contentOf(state.board), ...state.future],
         openKey: null,
         selectedIds: existing(previous.shapes, state.selectedIds),
-        slidesView: viewAfter(state.slidesView, state.board, previous),
+        ...viewAfter(state.slidesView, state.board, previous),
         board: { ...state.board, ...contentOf(previous) },
       };
     }),
@@ -516,7 +573,7 @@ export const useSpace = create<SpaceState>((set, get) => ({
         future: state.future.slice(1),
         openKey: null,
         selectedIds: existing(next.shapes, state.selectedIds),
-        slidesView: viewAfter(state.slidesView, state.board, next),
+        ...viewAfter(state.slidesView, state.board, next),
         board: { ...state.board, ...contentOf(next) },
       };
     }),

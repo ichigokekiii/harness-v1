@@ -64,11 +64,15 @@ test("space undo restores a deleted frame", async ({ page }) => {
   await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
   await openSlide(page, /Show, don't tell/);
   const frame = page.getByRole("button", { name: /^Show, don't tell/ });
-  await frame.focus();
-  await page.keyboard.press("Delete");
-  await expect(frame).toHaveCount(0);
-  await page.getByRole("button", { name: "Undo" }).click();
   await expect(frame).toHaveCount(1);
+  // The open slide is selected. Deleting it leaves nothing to draw, so the grid comes back; Undo restores the tile and does not reopen it.
+  await page.keyboard.press("Delete");
+  const tiles = page.getByRole("listbox", { name: "Slides" }).getByRole("option");
+  await expect(tiles).toHaveCount(9);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(tiles).toHaveCount(10);
+  await expect(tiles.first()).toHaveAccessibleName(/Show, don't tell/);
+  await expect(page.getByRole("button", { name: "All slides" })).toHaveCount(0);
 });
 
 test("eval csv has 10 unscored rows", async ({ page }) => {

@@ -6,7 +6,7 @@ import { announcement } from "../src/components/space/space-announcer";
 import { FIT_PADDING, MAX_ZOOM, MIN_ZOOM, creationKind, normalizeDeg } from "../src/components/space/space-utils";
 import { runShortcut } from "../src/components/space/use-space-keys";
 import { type Board, type Shape, templateIds } from "../src/lib/domain";
-import { boundsOf, displayLayout, firstSelectable, fitAllBounds, fitCamera, fitSelectionBounds, marqueeHits, placeIsShown, resolveTarget, scopeOf, snapMove, snapResize, snapTargets, toLocal, toWorld, visibleShapes, worldBounds, worldDeltaToLocal, worldOf } from "../src/lib/space-geometry";
+import { boundsOf, canvasLayout, firstSelectable, fitAllBounds, fitCamera, fitSelectionBounds, marqueeHits, placeIsFixed, resolveTarget, scopeOf, snapMove, snapResize, snapTargets, toLocal, toWorld, visibleShapes, worldBounds, worldDeltaToLocal, worldOf } from "../src/lib/space-geometry";
 import { alignShapes, cloneSubtrees, fitAllGroups, fitGroupBounds, groupShapes, holdsTopFrame, isHidden, isLocked, moveSelection, moveSibling, moveSiblings, simplifyStroke, strokeExtent, strokeToShape, toggleHidden, toggleLocked, ungroupShapes } from "../src/lib/space-ops";
 import { LOG_LIMIT, NO_FILE_NOTE, capLog, draftFrame, frameCount } from "../src/lib/space-log";
 import { GRID, moveSlides, needsReview, slideTitle, slides, viewOf } from "../src/lib/space-slides";
@@ -487,15 +487,8 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
     near("worldDeltaToLocal through two rotated parents", [d.dx, d.dy], [-10, -4]);
   }
 
-  // displayLayout. Slides shows top-level frames only, in a strip: x = 40 + 700 i, y = 40, 640x360.
-  {
-    const set = [shape("f1", { kind: "frame", x: 5, y: 5, w: 10, h: 10 }), shape("t1", { parentId: "f1" }), shape("r"), shape("f2", { kind: "frame", x: 900, y: 900 }), shape("f3", { kind: "frame", parentId: "f1" })];
-    const slides = displayLayout(set, "slides");
-    check("displayLayout slides keeps top-level frames only", slides.map((item) => item.id), ["f1", "f2"]);
-    near("displayLayout slides positions", slides.flatMap((item) => [item.x, item.y, item.w, item.h]), [40, 40, 640, 360, 740, 40, 640, 360]);
-    check("displayLayout slides leaves the input alone", [set[0].x, set[0].y, set[0].w, set[3].x], [5, 5, 10, 900]);
-    check("displayLayout freeform is the identity", displayLayout(set, "freeform") === set, true);
-  }
+  // canvasLayout. Freeform is one canvas whatever the view; Slides is the grid or one open slide.
+  check("canvasLayout", [canvasLayout("freeform", GRID), canvasLayout("freeform", { kind: "slide", id: "f1" }), canvasLayout("slides", GRID), canvasLayout("slides", { kind: "slide", id: "f1" })], ["free", "free", "grid", "slide"]);
 
   // fitCamera. The seed board is 7120 wide. In an 870 stage with 24 padding the room is 870 - 48 = 822,
   // so the zoom is 822 / 7120 = 0.11545. The 0.25 minimum of the old clamp would have changed it; the 0.05 minimum does not.
@@ -703,7 +696,7 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   check("the zoom clamp is 5% to 400%", [MIN_ZOOM, MAX_ZOOM], [0.05, 4]);
   check("fitCamera clamps to the new limits by default", [fitCamera({ x: 0, y: 0, w: 1e6, h: 1e6 }, { w: 800, h: 600 }, 0).z, fitCamera({ x: 0, y: 0, w: 1, h: 1 }, { w: 800, h: 600 }, 0).z], [0.05, 4]);
 
-  // The seed layout: ten Slides frames, 7120 wide. Fit all of a Freeform copy and of the Slides strip.
+  // The seed layout: ten Slides frames, 7120 wide. Fit all of a Freeform copy, then of one open slide.
   const frames = Array.from({ length: 10 }, (_, index) => shape(`f${index}`, { kind: "frame", x: index * 700, y: index % 2 ? 500 : 0, w: 640, h: 360 }));
   const store = useSpace;
   const view = { w: 1000, h: 700 };
@@ -726,7 +719,12 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   store.getState().load(boardOf(frames, "slides"));
   store.getState().setViewport(view);
   store.getState().fitAll();
-  covers("fitAll in Slides (the strip)", store.getState().camera, { x: 40, y: 40, w: 9 * 700 + 640, h: 360 });
+  check("fitAll on the Slides grid leaves the camera", store.getState().camera, all);
+  store.getState().openSlide("f3");
+  store.getState().setCamera({ x: 1, y: 2, z: 0.5 });
+  store.getState().fitAll();
+  covers("fitAll in an open slide fits its stored box", store.getState().camera, { x: 2100, y: 500, w: 640, h: 360 });
+  near("fitAll in an open slide centers it", [2420 * store.getState().camera.z + store.getState().camera.x, 680 * store.getState().camera.z + store.getState().camera.y], [view.w / 2, view.h / 2]);
 
   store.getState().load(boardOf([shape("a"), shape("b", { x: 400, y: 300 })]));
   store.getState().setViewport(view);
@@ -1145,7 +1143,7 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   store.getState().load(boardOf([shape("s1", { kind: "frame", w: 640, h: 360 }), shape("s2", { kind: "frame", w: 640, h: 360 })], "slides"));
   store.getState().select(["s1", "s2"]);
   const slides = store.getState().board?.shapes;
-  check("group refuses in Slides", [store.getState().groupSelected(), store.getState().ungroupSelected(), store.getState().board?.shapes === slides, store.getState().past.length], ["slides", "slides", true, 0]);
+  check("group and align refuse on the grid because slides stay at the top level", [store.getState().groupSelected(), store.getState().alignSelected("left"), store.getState().ungroupSelected(), store.getState().board?.shapes === slides, store.getState().past.length], ["frame", "frame", "slides", true, 0]);
   const notes: string[] = [];
   const press = (init: { key: string; code: string; shiftKey?: boolean }) => {
     let prevented = false;
@@ -1154,7 +1152,7 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
     if (id) runShortcut(id, event, { onSave: () => undefined, notify: (text) => notes.push(text) });
     return [id, prevented];
   };
-  check("the group key in Slides says why it refused", [press({ key: "g", code: "KeyG" }), notes], [["group", true], ["Switch to Freeform to select several, snap, align or group."]]);
+  check("the group key on the grid says why it refused", [press({ key: "g", code: "KeyG" }), notes], [["group", true], ["Frames stay on the board's top level."]]);
   check("the ungroup key is its own chord", press({ key: "G", code: "KeyG", shiftKey: true }), ["ungroup", true]);
   store.getState().load(boardOf(base));
   store.getState().select(["a", "c"]);
@@ -1489,7 +1487,7 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
 
 // Fix wave: fit in Slides, the snap tie, a hidden paste scope
 {
-  // Slides draws only the strip of top-level frames and what is inside them. A rect or group at the top level is not drawn, so it must not widen "fit".
+  // An open slide draws only itself and what is inside it, so nothing else widens "fit".
   const slides = [
     shape("f1", { kind: "frame", x: 0, y: 0, w: 640, h: 360 }),
     shape("t1", { kind: "text", parentId: "f1", x: 10, y: 10, w: 100, h: 30 }),
@@ -1497,10 +1495,10 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
     shape("g", { kind: "group", x: 8000, y: 0 }),
     shape("gc", { parentId: "g", x: 5, y: 5 }),
   ];
-  check("fit all in Slides covers only the frames' strip", fitAllBounds(slides, "slides"), { x: 40, y: 40, w: 640, h: 360 });
-  check("fit selection in Slides skips a shape that is not drawn", [fitSelectionBounds(slides, "slides", ["far"]), fitSelectionBounds(slides, "slides", ["gc"]), fitSelectionBounds(slides, "slides", ["g"])], [null, null, null]);
-  check("fit selection in Slides still fits a frame", fitSelectionBounds(slides, "slides", ["f1"]), { x: 40, y: 40, w: 640, h: 360 });
-  check("fit all in Freeform still covers every shape", fitAllBounds(slides, "freeform")?.w, 9100);
+  check("fit all in an open slide covers its stored box", fitAllBounds(slides, "f1"), { x: 0, y: 0, w: 640, h: 360 });
+  check("fit selection in an open slide skips a shape that is not drawn", [fitSelectionBounds(slides, ["far"], "f1"), fitSelectionBounds(slides, ["gc"], "f1"), fitSelectionBounds(slides, ["g"], "f1")], [null, null, null]);
+  check("fit selection in an open slide still fits its part", fitSelectionBounds(slides, ["t1"], "f1"), { x: 10, y: 10, w: 100, h: 30 });
+  check("fit all in Freeform still covers every shape", fitAllBounds(slides)?.w, 9100);
 
   // Overlapping boxes (no gap) are the closest, so they win a tie against a box with a gap, in either order.
   const mover = { x: 100, y: 200, w: 100, h: 60 };
@@ -1744,20 +1742,26 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   };
   const steps = () => store.getState().past.length;
   const FREEFORM = "Switch to Freeform to select several, snap, align or group.";
+  const PLACE = "A slide's place follows its order. Reorder slides in the grid.";
 
   const deck = [shape("f1", { kind: "frame", x: 5, w: 640, h: 360 }), shape("f2", { kind: "frame", w: 640, h: 360 }), shape("kid", { parentId: "f1", x: 10, y: 10 }), shape("loose")];
-  check("a top-level frame's place is not shown in Slides", [placeIsShown(deck, "slides", "f1"), placeIsShown(deck, "slides", "f2")], [false, false]);
-  check("a part inside a slide has a shown place", placeIsShown(deck, "slides", "kid"), true);
-  check("a stored top-level rectangle has no shown place in Slides", placeIsShown(deck, "slides", "loose"), false);
-  check("Freeform shows every place", ["f1", "kid", "loose"].map((id) => placeIsShown(deck, "freeform", id)), [true, true, true]);
-  check("an unknown id has no shown place", placeIsShown(deck, "freeform", "nope"), false);
+  check("a slide's place is fixed in the grid and in an open slide", (["grid", "slide"] as const).flatMap((layout) => [placeIsFixed(deck, layout, "f1"), placeIsFixed(deck, layout, "f2")]), [true, true, true, true]);
+  check("a part inside a slide has a place of its own", [placeIsFixed(deck, "grid", "kid"), placeIsFixed(deck, "slide", "kid")], [false, false]);
+  check("a stored top-level rectangle has no place to edit in Slides", placeIsFixed(deck, "slide", "loose"), true);
+  check("Freeform fixes no place", ["f1", "kid", "loose"].map((id) => placeIsFixed(deck, "free", id)), [false, false, false]);
+  check("an unknown id has no place to edit", placeIsFixed(deck, "free", "nope"), true);
 
   store.getState().load(boardOf(deck, "slides"));
   store.getState().select(["f1"]);
   const before = store.getState().board?.shapes;
   notes.length = 0;
   press(keyEvent("ArrowRight"));
-  check("an arrow on a Slides frame changes nothing and says why", [store.getState().board?.shapes === before, steps(), selectUnsaved(store.getState()), notes], [true, 0, false, [FREEFORM]]);
+  check("an arrow on a Slides frame changes nothing and says why", [store.getState().board?.shapes === before, steps(), selectUnsaved(store.getState()), notes], [true, 0, false, [PLACE]]);
+  store.getState().select(["loose"]);
+  notes.length = 0;
+  press(keyEvent("ArrowRight"));
+  check("an arrow on a shape no slide holds names Freeform", [notes, steps()], [[FREEFORM], 0]);
+  store.getState().select(["f1"]);
   notes.length = 0;
   press(keyEvent("ArrowRight", { repeat: true }));
   press(keyEvent("ArrowDown", { shift: true, repeat: true }));
@@ -2037,4 +2041,85 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   check("a saved draft does not", review(), false);
   store.getState().commit((draft) => ({ ...draft, shapes: draft.shapes.map((item) => (item.parentId === "shape-n1" ? { ...item, text: "Edited" } : item)) }));
   check("an edit asks for review again", review(), true);
+}
+
+// P4b.5 grid: adding slides, what an open slide lets you select, and the tools and keys of each layout
+{
+  const store = useSpace;
+  const view = () => store.getState().slidesView;
+  const picked = () => store.getState().selectedIds;
+  const steps = () => store.getState().past.length;
+  const shapesNow = () => store.getState().board?.shapes ?? [];
+  const frameOf = (id: string, partial: Partial<Shape> = {}) => shape(id, { kind: "frame", w: 640, h: 360, ...partial });
+  const deck = [frameOf("s1", { x: 80, y: 80 }), shape("kid", { parentId: "s1", x: 10, y: 10 }), frameOf("s2", { x: 700, y: 20, w: 595, h: 842 }), shape("loose"), frameOf("gone", { hidden: true })];
+
+  store.getState().load(boardOf(deck, "slides"));
+  check("a slide is added", store.getState().addSlide(), "done");
+  const added = slides(shapesNow()).at(-1);
+  if (!added) throw new Error("no added slide");
+  check("a new slide is a 640 x 360 top-level frame beside the last one", [added.kind, added.parentId, added.w, added.h, added.x, added.y, added.text, added.slide, "generated" in added], ["frame", undefined, 640, 360, 1335, 20, "", true, false]);
+  check("it comes right after the last slide, before what followed it", shapesNow().map((item) => item.id), ["s1", "kid", "s2", added.id, "loose", "gone"]);
+  check("it is selected, as one step", [picked(), steps()], [[added.id], 1]);
+  store.getState().load(boardOf([shape("only")], "slides"));
+  store.getState().addSlide();
+  check("the first slide of a deck goes last in the list", shapesNow().map((item) => [item.id === "only", item.kind]), [[true, "rect"], [false, "frame"]]);
+  store.getState().load(boardOf(Array.from({ length: MAX_SHAPES }, (_, index) => shape(`r${index}`)), "slides"));
+  check("a full board takes no slide", [store.getState().addSlide(), shapesNow().length, steps()], ["full", MAX_SHAPES, 0]);
+
+  // An open slide shows only itself, so a selection that reaches outside it goes back to the grid.
+  store.getState().load(boardOf(deck, "slides"));
+  store.getState().openSlide("s1");
+  store.getState().select(["kid"]);
+  check("selecting a part of the open slide keeps it open", view(), { kind: "slide", id: "s1" });
+  store.getState().toggleSelect("s1");
+  check("so does Shift-adding the slide itself", view(), { kind: "slide", id: "s1" });
+  store.getState().select([]);
+  check("and selecting nothing", view(), { kind: "slide", id: "s1" });
+  store.getState().selectAll();
+  check("select all in an open slide takes that slide", [picked(), view()], [["s1"], { kind: "slide", id: "s1" }]);
+  store.getState().select(["s2"]);
+  check("selecting another slide shows the grid with it selected", [view() === GRID, picked()], [true, ["s2"]]);
+  store.getState().openSlide("s1");
+  store.getState().toggleSelect("loose");
+  check("Shift-adding a shape outside shows the grid", view() === GRID, true);
+
+  // Tools: placed shapes belong to the open slide, and a tool the layout refuses is not armed by its key.
+  const key = (value: string) => ({ key: value, code: "", shiftKey: false, ctrlKey: false, metaKey: false, altKey: false, repeat: false, target: null, preventDefault() {} }) as unknown as KeyboardEvent;
+  const press = (value: string) => {
+    const id = shortcutFor(key(value));
+    if (id) runShortcut(id, key(value), { onSave: () => {}, notify: () => {} });
+  };
+  const armed = (value: string) => {
+    store.getState().setTool("select");
+    press(value);
+    return store.getState().tool;
+  };
+  store.getState().load(boardOf(deck, "slides"));
+  check("the grid arms no tool that adds", ["f", "r", "o", "t", "p", "c"].map(armed), ["select", "select", "select", "select", "select", "select"]);
+  store.getState().openSlide("s1");
+  check("an open slide arms every tool but Frame", ["f", "r", "o", "t", "p", "c"].map(armed), ["select", "rect", "ellipse", "text", "draw", "comment"]);
+  store.getState().setTool("text");
+  store.getState().closeSlide();
+  check("leaving a slide puts the tool down", store.getState().tool, "select");
+  store.getState().load(boardOf(deck));
+  store.getState().setTool("frame");
+  store.getState().updateBoard({ mode: "slides" });
+  check("so does a mode change", store.getState().tool, "select");
+  store.getState().load(boardOf([frameOf("shut", { locked: true })], "slides"));
+  store.getState().openSlide("shut");
+  check("a locked slide arms no tool that adds to it", ["r", "t", "c"].map(armed), ["select", "select", "select"]);
+
+  // Esc: deselect first, then back to the grid.
+  store.getState().load(boardOf(deck, "slides"));
+  store.getState().openSlide("s1");
+  press("Escape");
+  check("Esc deselects first", [picked(), view()], [[], { kind: "slide", id: "s1" }]);
+  press("Escape");
+  check("Esc again returns to the grid with that slide selected", [view() === GRID, picked()], [true, ["s1"]]);
+
+  // The camera does not pan under the grid.
+  store.getState().select([]);
+  const camera = store.getState().camera;
+  press("ArrowDown");
+  check("an arrow with nothing selected leaves the grid's camera", store.getState().camera === camera, true);
 }

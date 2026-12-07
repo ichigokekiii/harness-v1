@@ -2,8 +2,8 @@
 
 import { useToast } from "@/components/providers";
 import { useSpaceClipboard } from "@/components/space-clipboard";
-import { selectionRoots, useSpace } from "@/components/space-store";
-import { type CommandId, noteFor, runCommand } from "@/components/space/space-commands";
+import { selectLayout, selectionRoots, slideRefusal, useSpace } from "@/components/space-store";
+import { type CommandId, noteFor, refusalNote, runCommand } from "@/components/space/space-commands";
 import { keysFor } from "@/components/space/space-shortcuts";
 import { FREEFORM_ONLY_NOTE } from "@/components/space/space-utils";
 import { reviseTargets } from "@/components/space/use-agent-draft";
@@ -20,6 +20,7 @@ export function SpaceContextMenu({ onRevise }: { onRevise: () => void }) {
   const board = useSpace((state) => state.board);
   const selectedIds = useSpace((state) => state.selectedIds);
   const pasteable = useSpaceClipboard((state) => state.roots.length > 0);
+  const layout = useSpace(selectLayout);
   const toast = useToast();
   const entries: MenuEntry[] = menu && board ? entriesFor() : [];
 
@@ -48,6 +49,9 @@ export function SpaceContextMenu({ onRevise }: { onRevise: () => void }) {
       title,
     });
     const separator: MenuEntry = { type: "separator" };
+    // Group says what its key says: on the grid, that frames stay at the top level.
+    const refused = slideRefusal(shapes, layout, selectedIds);
+    const groupNote = refused ? (refusalNote(refused) ?? undefined) : undefined;
     const groupable = !slides && groupShapes(shapes, selectedIds, PROBE_ID) !== shapes;
     const ungroupable = !slides && ungroupShapes(shapes, selectedIds) !== shapes;
     return [
@@ -57,7 +61,7 @@ export function SpaceContextMenu({ onRevise }: { onRevise: () => void }) {
       item("Duplicate", "duplicate", !roots.length),
       item("Delete", "delete", !deletable),
       separator,
-      item("Group", "group", !groupable, slides ? FREEFORM_ONLY_NOTE : undefined),
+      item("Group", "group", !groupable, groupNote),
       item("Ungroup", "ungroup", !ungroupable, slides ? FREEFORM_ONLY_NOTE : undefined),
       separator,
       item("Bring forward", "bring-forward", moveSiblings(shapes, selectedIds, "forward") === shapes),
