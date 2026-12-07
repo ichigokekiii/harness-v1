@@ -1,4 +1,4 @@
-import { type Camera, MAX_ZOOM, MIN_ZOOM, normalizeDeg, rotateVec, rotationOf } from "@/lib/space-math";
+import { type Camera, FIT_PADDING, MAX_ZOOM, MIN_ZOOM, normalizeDeg, rotateVec, rotationOf } from "@/lib/space-math";
 import type { Board, Shape } from "@/lib/domain";
 import type { SlidesView } from "@/lib/space-slides";
 
@@ -242,12 +242,24 @@ export function worldDeltaToLocal(shapes: Shape[], id: string, dx: number, dy: n
   return { dx: local.x, dy: local.y };
 }
 
-/** The camera that shows `bounds` inside the viewport with `padding` on every side, zoom clamped to the given limits. */
-export function fitCamera(bounds: Rect, viewport: { w: number; h: number }, padding: number, minZoom = MIN_ZOOM, maxZoom = MAX_ZOOM): Camera {
+/** The camera that shows `bounds` inside the viewport with `padding` on every side (or `x` at the sides and `y` above and below), zoom clamped to the given limits. */
+export function fitCamera(bounds: Rect, viewport: { w: number; h: number }, padding: number | { x: number; y: number }, minZoom = MIN_ZOOM, maxZoom = MAX_ZOOM): Camera {
+  const pad = typeof padding === "number" ? { x: padding, y: padding } : padding;
   const empty = !(bounds.w > 0) || !(bounds.h > 0);
-  const fit = empty ? 1 : Math.min((viewport.w - padding * 2) / bounds.w, (viewport.h - padding * 2) / bounds.h);
+  const fit = empty ? 1 : Math.min((viewport.w - pad.x * 2) / bounds.w, (viewport.h - pad.y * 2) / bounds.h);
   const z = empty ? 1 : Math.min(maxZoom, Math.max(minZoom, fit));
   return { z, x: viewport.w / 2 - (bounds.x + bounds.w / 2) * z, y: viewport.h / 2 - (bounds.y + bounds.h / 2) * z };
+}
+
+/** A stage narrower than this keeps only the grid's own margin at the sides of an open slide. */
+const NARROW_STAGE = 480;
+
+/**
+ * The margin around an open slide. A narrow stage keeps less at the sides, so a slide there is not smaller than its tile on the grid.
+ * Above and below it stays, clear of All slides and the tool pill.
+ */
+export function slidePadding(stageWidth: number): number | { x: number; y: number } {
+  return stageWidth < NARROW_STAGE ? { x: 16, y: FIT_PADDING } : FIT_PADDING;
 }
 
 /** What the canvas draws: every shape that is shown, or, with a slide open, that slide and what is inside it. */

@@ -3,7 +3,7 @@
 import { create } from "zustand";
 import { type Camera, clampZoom, FIT_PADDING, normalizeDeg, rotationOf, zoomAround } from "@/lib/space-math";
 import type { Board, BoardContent, Shape, Tool } from "@/lib/domain";
-import { type CanvasLayout, type SnapLine, boundsOf, canvasLayout, firstSelectable, fitAllBounds, fitCamera, fitSelectionBounds, scopeOf, selectableChildren, worldOf } from "@/lib/space-geometry";
+import { type CanvasLayout, type SnapLine, boundsOf, canvasLayout, firstSelectable, fitAllBounds, fitCamera, fitSelectionBounds, scopeOf, selectableChildren, slidePadding, worldOf } from "@/lib/space-geometry";
 import { type Align, type Arrange, alignShapes, fitAllGroups, groupShapes, hiddenIds, holdsTopFrame, isHidden, isLocked, lockHolders, moveSelection, moveSiblings, selectionRoots, toggleHidden, toggleLocked, ungroupShapes } from "@/lib/space-ops";
 import { newShapeId } from "@/components/space/space-utils";
 import { MAX_SHAPES } from "@/lib/space-limits";
@@ -36,6 +36,9 @@ export const selectLayout = (state: SpaceState): CanvasLayout => (state.board ? 
 
 /** The slide the canvas has open, or null on the grid and in Freeform. */
 export const selectOpenSlide = (state: SpaceState) => (state.board?.mode === "slides" && state.slidesView.kind === "slide" ? state.slidesView.id : null);
+
+/** The margin a fit keeps: an open slide's own, and the plain one in Freeform. */
+const fitPadding = (state: SpaceState) => (selectLayout(state) === "slide" ? slidePadding(state.viewport.w) : FIT_PADDING);
 
 /**
  * Why Slides refuses to group or align this selection, or null in Freeform. On the grid a selection of slides is told that frames stay
@@ -333,12 +336,12 @@ export const useSpace = create<SpaceState>((set, get) => ({
   fitAll: () =>
     set((state) => {
       const bounds = state.board && selectLayout(state) !== "grid" ? fitAllBounds(state.board.shapes, selectOpenSlide(state)) : null;
-      return bounds && state.viewport.w > 0 ? { camera: fitCamera(bounds, state.viewport, FIT_PADDING) } : state;
+      return bounds && state.viewport.w > 0 ? { camera: fitCamera(bounds, state.viewport, fitPadding(state)) } : state;
     }),
   fitSelection: () =>
     set((state) => {
       const bounds = state.board && selectLayout(state) !== "grid" ? fitSelectionBounds(state.board.shapes, state.selectedIds, selectOpenSlide(state)) : null;
-      return bounds && state.viewport.w > 0 ? { camera: fitCamera(bounds, state.viewport, FIT_PADDING) } : state;
+      return bounds && state.viewport.w > 0 ? { camera: fitCamera(bounds, state.viewport, fitPadding(state)) } : state;
     }),
   zoomTo: (percent) => set((state) => zoomedTo(state, percent / 100)),
   zoomBy: (factor, around) => set((state) => zoomedTo(state, state.camera.z * factor, around)),
@@ -350,7 +353,7 @@ export const useSpace = create<SpaceState>((set, get) => ({
       if (slidesView === GRID) return state;
       // The slide's stored box: an open slide is drawn where it is.
       const bounds = boundsOf([id], worldOf(shapes));
-      const camera = bounds && state.viewport.w > 0 ? fitCamera(bounds, state.viewport, FIT_PADDING) : state.camera;
+      const camera = bounds && state.viewport.w > 0 ? fitCamera(bounds, state.viewport, slidePadding(state.viewport.w)) : state.camera;
       return { slidesView, selectedIds: [id], openKey: null, camera, tool: "select" };
     }),
   closeSlide: () => set((state) => (state.slidesView.kind === "slide" ? { slidesView: GRID, selectedIds: [state.slidesView.id], openKey: null, tool: "select" } : state)),

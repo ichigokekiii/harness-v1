@@ -1316,7 +1316,7 @@ test.describe("Pointer and tools", () => {
     await expect(canvas.locator('[data-shape-id="seed-3"]')).not.toHaveAttribute("data-selected", "true");
   });
 
-  test("in an open slide the empty drag pans and says nothing", async ({ page }) => {
+  test("in an open slide the empty drag pans, and names Freeform once", async ({ page }) => {
     const canvas = await open(
       page,
       [
@@ -1333,8 +1333,13 @@ test.describe("Pointer and tools", () => {
     const moved = await shapeBoxById(page, "seed-1");
     expect(moved.x).toBeCloseTo(frame.x + 50, 0);
     expect(moved.y).toBeCloseTo(frame.y - 20, 0);
+    const note = page.getByRole("status").getByText("Switch to Freeform to select several, snap, align or group.");
+    await expect(note).toBeVisible();
+    // A second drag pans too, and does not say it again.
+    await dragBy(page, start, { x: start.x + 30, y: start.y });
+    expect((await shapeBoxById(page, "seed-1")).x).toBeCloseTo(moved.x + 30, 0);
     await settle(page);
-    await expect(page.getByRole("status").getByText("Switch to Freeform to select several, snap, align or group.")).toHaveCount(0);
+    await expect(note).toHaveCount(1);
     // Nothing got selected by the drag.
     await expect(selected(canvas)).toHaveCount(1);
   });

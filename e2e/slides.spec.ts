@@ -257,6 +257,9 @@ test.describe("Slides grid", () => {
     await expect(inspector(page).getByLabel("X position")).toHaveValue("900");
     await expect(inspector(page).getByLabel("Y position")).toHaveValue("500");
     await expectFitted(page, "seed-2");
+    // A wide stage keeps 64 px on each side.
+    const stage = await canvasOf(page).boundingBox();
+    expect((await shapeBoxById(page, "seed-2")).width).toBeCloseTo((stage?.width ?? 0) - 128, 0);
     // An A4 frame is drawn at its own size, not at 16:9.
     await back(page).click();
     await tile(page, /A4 page/).dblclick();
@@ -479,8 +482,15 @@ test.describe("Slides grid", () => {
       // View only: no Add slide, and no horizontal overflow.
       await expect(add(page)).toHaveCount(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      const tileWidth = (await tiles(page).nth(1).boundingBox())?.width ?? 0;
+      expect(tileWidth).toBeGreaterThan(300);
       await tiles(page).nth(1).tap();
       await expect(back(page)).toBeVisible();
+      // Opening a slide never shows it smaller than its tile did.
+      const frame = canvasOf(page).locator("[data-shape-id]").first();
+      await expect.poll(async () => (await frame.boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(tileWidth - 0.5);
+      const fitted = await frame.boundingBox();
+      expect((fitted?.x ?? -1) >= 0 && (fitted?.x ?? 0) + (fitted?.width ?? 0) <= 375).toBe(true);
       const button = await back(page).boundingBox();
       expect(button?.height ?? 0).toBeGreaterThanOrEqual(44);
       await expect(canvasOf(page).locator("[data-shape-id]").first()).toBeVisible();

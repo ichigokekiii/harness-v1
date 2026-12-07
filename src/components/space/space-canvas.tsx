@@ -10,7 +10,7 @@ import { SpaceGuides } from "@/components/space/space-guides";
 import { ShapeView } from "@/components/space/space-shape";
 import { SpaceSlidesGrid } from "@/components/space/space-slides-grid";
 import { CanvasToolbar, ZoomControls } from "@/components/space/space-toolbar";
-import { DRAW_FREEFORM_NOTE, MAX_STROKE_POINTS, STROKE_STEP, STROKE_WIDTH, creationKind, newShape } from "@/components/space/space-utils";
+import { DRAW_FREEFORM_NOTE, FREEFORM_ONLY_NOTE, MAX_STROKE_POINTS, STROKE_STEP, STROKE_WIDTH, creationKind, newShape } from "@/components/space/space-utils";
 import { usePointerDrag } from "@/components/space/use-pointer-drag";
 import { Button } from "@/components/ui";
 import { cn } from "@/lib/cn";
@@ -37,6 +37,8 @@ export function SpaceCanvas({ phone, hidden, onGenerate, onRevise }: { phone: bo
   const toast = useToast();
   /** A slide that opened while the stage had no size (a hidden pane), to fit once it has one. */
   const unfitted = useRef<string | null>(null);
+  /** The Freeform note is said once per canvas, on the first empty drag in an open slide. */
+  const toldFreeform = useRef(false);
   const toldDraw = useRef(false);
   /** The stroke being drawn, in board coordinates, while the Draw tool drags. */
   const [stroke, setStroke] = useState<{ x: number; y: number }[] | null>(null);
@@ -305,10 +307,16 @@ export function SpaceCanvas({ phone, hidden, onGenerate, onRevise }: { phone: bo
               return;
             }
             if (board.mode === "slides") {
-              // Slides has no marquee: the drag pans. Shift keeps the selection, like the Freeform marquee.
+              // Slides has no marquee: the drag pans, and says why once.
               startPan(event, {
+                // Shift keeps the selection, like the Freeform marquee.
                 onTap: () => {
                   if (!event.shiftKey) select([]);
+                },
+                onTravel: () => {
+                  if (toldFreeform.current) return;
+                  toldFreeform.current = true;
+                  toast.push(FREEFORM_ONLY_NOTE);
                 },
               });
               return;
