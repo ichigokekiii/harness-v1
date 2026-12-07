@@ -111,10 +111,20 @@ const MAX_POINTS = 5000;
 const MAX_LOG = LOG_LIMIT;
 const finite = z.number().finite();
 
+const MAX_ITEMS = 200;
+/** A line under a log step. Its link stays inside the app: one leading slash, since `//host` and `/\host` leave it. */
+const stepItem = z
+  .object({
+    text: z.string().max(MAX_TEXT),
+    href: z.string().max(MAX_TEXT).regex(/^\/(?![/\\])/).optional(),
+    shapeId: z.string().max(MAX_TEXT).optional(),
+  })
+  .passthrough();
+
 /** One line of a board's agent log (`AgentEntry`): each kind needs the fields the client reads, and extra fields are kept as sent. */
 const logEntry = z.discriminatedUnion("kind", [
   z.object({ id: z.string().min(1), kind: z.literal("user"), text: z.string().max(MAX_TEXT), at: z.string().max(100) }).passthrough(),
-  z.object({ id: z.string().min(1), kind: z.literal("step"), label: z.string().max(MAX_TEXT), state: z.enum(["done", "active"]) }).passthrough(),
+  z.object({ id: z.string().min(1), kind: z.literal("step"), label: z.string().max(MAX_TEXT), state: z.enum(["done", "active"]), items: z.array(stepItem).max(MAX_ITEMS).optional() }).passthrough(),
   z.object({ id: z.string().min(1), kind: z.literal("note"), text: z.string().max(MAX_TEXT) }).passthrough(),
 ]);
 
@@ -130,6 +140,8 @@ const shapeCheck = z
     rotation: finite.optional(),
     locked: z.boolean().optional(),
     hidden: z.boolean().optional(),
+    generated: z.literal(true).optional(),
+    cite: z.object({ docId: z.string().max(MAX_TEXT), title: z.string().max(MAX_TEXT), page: z.number().int().positive() }).optional(),
     text: z.string().max(MAX_TEXT).optional(),
     fill: z.string().max(200).optional(),
     parentId: z.string().nullable().optional(),

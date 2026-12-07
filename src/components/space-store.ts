@@ -6,13 +6,14 @@ import type { Board, BoardContent, Shape, Tool } from "@/lib/domain";
 import { type SnapLine, firstSelectable, fitAllBounds, fitCamera, fitSelectionBounds, scopeOf, selectableChildren } from "@/lib/space-geometry";
 import { type Align, type Arrange, alignShapes, fitAllGroups, groupShapes, hiddenIds, holdsTopFrame, isHidden, isLocked, lockHolders, moveSelection, moveSiblings, selectionRoots, toggleHidden, toggleLocked, ungroupShapes } from "@/lib/space-ops";
 import { newShapeId } from "@/components/space/space-utils";
+import { nestParts, sortKeys, splitFrame } from "@/lib/space-parts";
 
 /** What history, save and discard work on: the board without its identity. */
 export type Draft = BoardContent;
 
 const HISTORY_LIMIT = 50;
 
-export { normalizeDeg, rotationOf, selectionRoots };
+export { nestParts, normalizeDeg, rotationOf, selectionRoots, splitFrame };
 
 /** Older boards have no rotation, and a bad value from the server must not reach CSS. */
 function migrateRotation(shape: Shape): Shape {
@@ -47,11 +48,6 @@ export function snapshot(board: Board): Draft {
 function normalizeContent(source: BoardContent): Draft {
   const copy = structuredClone(contentOf(source));
   return { ...copy, shapes: nestParts(copy.shapes).map(migrateRotation) };
-}
-
-function sortKeys(_key: string, value: unknown) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
-  return Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 }
 
 const keys = new WeakMap<object, string>();
@@ -512,56 +508,6 @@ export function withShape(draft: Draft, id: string, partial: Partial<Shape>): Dr
   const same = (Object.keys(partial) as (keyof Shape)[]).every((key) => target[key] === partial[key]);
   if (same) return draft;
   return { ...draft, shapes: draft.shapes.map((shape) => (shape.id === id ? { ...shape, ...partial } : shape)) };
-}
-
-export function splitFrame(shape: Shape): Shape[] {
-  if (shape.kind !== "frame" || shape.parentId || (!shape.text && !shape.image)) return [shape];
-  const parent: Shape = { ...shape, text: "", image: undefined };
-  const parts: Shape[] = [parent];
-  if (shape.text) {
-    parts.push({
-      ...shape,
-      id: `${shape.id}-text`,
-      parentId: shape.id,
-      kind: "text",
-      x: 24,
-      y: 28,
-      w: shape.image ? Math.round(shape.w * 0.52) : shape.w - 48,
-      h: shape.h - 56,
-      fill: "transparent",
-      stroke: "transparent",
-      image: undefined,
-      slide: false,
-      radius: 0,
-    });
-  }
-  if (shape.image) {
-    parts.push({
-      ...shape,
-      id: `${shape.id}-image`,
-      parentId: shape.id,
-      kind: "rect",
-      x: Math.round(shape.w * 0.58),
-      y: 0,
-      w: Math.round(shape.w * 0.42),
-      h: shape.h,
-      text: "",
-      fill: "transparent",
-      stroke: "transparent",
-      slide: false,
-      radius: 0,
-    });
-  }
-  return parts;
-}
-
-export function nestParts(shapes: Shape[]): Shape[] {
-  const parents = new Set(shapes.map((shape) => shape.parentId).filter((id): id is string => Boolean(id)));
-  return shapes.flatMap((shape) => {
-    if (shape.parentId) return [shape];
-    if (shape.kind === "frame" && !parents.has(shape.id)) return splitFrame(shape);
-    return [shape];
-  });
 }
 
 function dropIds(shapes: Shape[], roots: string[]) {

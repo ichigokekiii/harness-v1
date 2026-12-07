@@ -1,6 +1,7 @@
 import type { ShortcutId } from "@/components/space/space-shortcuts";
 import type { Shape, Tool } from "@/lib/domain";
 
+export { frameCopy } from "@/lib/space-parts";
 export { type Camera, clampZoom, FIT_PADDING, MAX_ZOOM, MIN_ZOOM, normalizeDeg, rotateVec, rotationOf, ZOOM_STEP, zoomAround } from "@/lib/space-math";
 
 type ToolButton = { id: Tool; label: string; shortcut: ShortcutId };
@@ -140,9 +141,4 @@ export function layerTool(shape: Shape): Tool {
     default:
       return kind satisfies never;
   }
-}
-
-/** Slide-frame text: a frame's copy lives on its nested text part after `nestParts`. A hidden part is not part of the copy. */
-export function frameCopy(shapes: Shape[], frame: Shape) {
-  return shapes.find((item) => item.parentId === frame.id && item.kind === "text" && !item.hidden)?.text || frame.text;
 }

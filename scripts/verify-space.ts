@@ -8,7 +8,10 @@ import { runShortcut } from "../src/components/space/use-space-keys";
 import type { Board, Shape } from "../src/lib/domain";
 import { boundsOf, displayLayout, firstSelectable, fitAllBounds, fitCamera, fitSelectionBounds, marqueeHits, placeIsShown, resolveTarget, scopeOf, snapMove, snapResize, snapTargets, toLocal, toWorld, visibleShapes, worldBounds, worldDeltaToLocal, worldOf } from "../src/lib/space-geometry";
 import { alignShapes, cloneSubtrees, fitAllGroups, fitGroupBounds, groupShapes, holdsTopFrame, isHidden, isLocked, moveSelection, moveSibling, moveSiblings, simplifyStroke, strokeExtent, strokeToShape, toggleHidden, toggleLocked, ungroupShapes } from "../src/lib/space-ops";
-import { LOG_LIMIT, capLog } from "../src/lib/space-log";
+import { LOG_LIMIT, capLog, frameCount } from "../src/lib/space-log";
+import { GRID, moveSlides, needsReview, slideTitle, slides, viewOf } from "../src/lib/space-slides";
+import { splitFrame } from "../src/lib/space-parts";
+import { freshDb } from "../src/server/db";
 import { MAX_SHAPES, MAX_TEXT, clipText } from "../src/lib/space-limits";
 import { copySelection, cutSelection, duplicateSelection, pasteClipboard, useSpaceClipboard } from "../src/components/space-clipboard";
 
@@ -1801,4 +1804,57 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   store.getState().abortGesture(snapshot(store.getState().board as Board));
   press(keyEvent("ArrowRight"));
   check("a finished edit is flushable", selectFlushable(store.getState()), true);
+}
+
+// P4b.1 slides
+{
+  const frameOf = (id: string, extra: Partial<Shape> = {}) => shape(id, { kind: "frame", w: 640, h: 360, ...extra });
+  const idsOf = (shapes: Shape[]) => shapes.map((item) => item.id);
+  const deck = [frameOf("s1"), shape("kid", { parentId: "s1" }), frameOf("s2"), shape("loose"), frameOf("hid", { hidden: true }), frameOf("s3"), frameOf("inner", { parentId: "s3" }), frameOf("s4")];
+  const untouched = JSON.stringify(deck);
+
+  check("slides are the visible top-level frames, in array order", idsOf(slides(deck)), ["s1", "s2", "s3", "s4"]);
+  const seeded = freshDb().boards[0];
+  if (!seeded) throw new Error("no seeded board");
+  const oldCount = seeded.shapes.filter((item) => item.kind === "frame" && !item.parentId).length;
+  check("the seeded board counts the same slides as before", [slides(seeded.shapes).length, frameCount(seeded.shapes)], [oldCount, oldCount]);
+  check("the frame count leaves a hidden frame out", frameCount(deck), 4);
+
+  const titled = [frameOf("s1"), shape("t1", { kind: "text", parentId: "s1", text: "\n  Hook  \nA question" }), frameOf("s2", { text: "Unsplit title\nbody" }), frameOf("s3"), shape("t3", { kind: "text", parentId: "s3", text: "  \n " })];
+  check("a slide title is the first non-empty line of its text child", slideTitle(titled, titled[0]), "Hook");
+  check("an unsplit slide is titled from its own text", slideTitle(titled, titled[2]), "Unsplit title");
+  check("a slide with no words is named by its number", slideTitle(titled, titled[3]), "Slide 3");
+
+  const earlier = moveSlides(deck, ["s2"], "earlier");
+  check("earlier swaps slide 2 with slide 1 and leaves every other slot alone", idsOf(earlier), ["s2", "kid", "s1", "loose", "hid", "s3", "inner", "s4"]);
+  check("later swaps slide 2 with slide 3", idsOf(moveSlides(deck, ["s2"], "later")), ["s1", "kid", "s3", "loose", "hid", "s2", "inner", "s4"]);
+  check("two adjacent slides move earlier together", idsOf(slides(moveSlides(deck, ["s3", "s2"], "earlier"))), ["s2", "s3", "s1", "s4"]);
+  check("two adjacent slides move later together", idsOf(slides(moveSlides(deck, ["s2", "s3"], "later"))), ["s1", "s4", "s2", "s3"]);
+  check("the first slide earlier changes nothing", moveSlides(deck, ["s1"], "earlier") === deck, true);
+  check("the last slide later changes nothing", moveSlides(deck, ["s4"], "later") === deck, true);
+  check("an index past the end clamps to the end", idsOf(slides(moveSlides(deck, ["s1"], { index: 99 }))), ["s2", "s3", "s4", "s1"]);
+  check("an index below zero clamps to the start", idsOf(slides(moveSlides(deck, ["s4"], { index: -3 }))), ["s4", "s1", "s2", "s3"]);
+  check("an index places a split selection as one block, in deck order", idsOf(slides(moveSlides(deck, ["s3", "s1"], { index: 1 }))), ["s2", "s1", "s3", "s4"]);
+  check("an index where the slide already sits changes nothing", moveSlides(deck, ["s2"], { index: 1 }) === deck, true);
+  check("what is not a slide does not move", [moveSlides(deck, ["kid", "loose", "hid", "inner", "nope"], "later") === deck, moveSlides(deck, ["loose"], { index: 0 }) === deck], [true, true]);
+
+  const open = { kind: "slide", id: "s2" } as const;
+  check("a view of a slide is kept", viewOf(deck, open) === open, true);
+  check("the grid stays the grid", viewOf(deck, { kind: "grid" }) === GRID, true);
+  check("an unknown, hidden, loose or nested id is the grid", ["nope", "hid", "loose", "inner"].map((id) => viewOf(deck, { kind: "slide", id }) === GRID), [true, true, true, true]);
+
+  const unsplit = frameOf("gen", { text: "Draft\nbody", generated: true });
+  const split = splitFrame(unsplit);
+  check("a generated slide that was never saved needs review", [needsReview(split, null, "gen"), needsReview(split, [], "gen")], [true, true]);
+  check("an unsplit saved copy equals the split slide", needsReview(split, [unsplit], "gen"), false);
+  const wire = JSON.parse(JSON.stringify(split)) as Shape[];
+  check("a saved copy read back from the server equals the slide", needsReview(split, wire, "gen"), false);
+  check("a changed child makes the slide need review", needsReview(split.map((item) => (item.parentId ? { ...item, text: "Edited" } : item)), wire, "gen"), true);
+  check("a changed frame makes the slide need review", needsReview(split.map((item) => (item.id === "gen" ? { ...item, fill: "#000000" } : item)), wire, "gen"), true);
+  check("a new child makes the slide need review", needsReview([...split, shape("extra", { parentId: "gen" })], wire, "gen"), true);
+  check("a slide that is not generated never needs review", [needsReview(deck, null, "s1"), needsReview(deck, null, "nope")], [false, false]);
+  const two = [...split, ...splitFrame(frameOf("other", { text: "Other" }))];
+  check("reordering saved slides does not ask for review again", needsReview(moveSlides(two, ["other"], "earlier"), two, "gen"), false);
+
+  check("no deck function changes its input", [JSON.stringify(deck), JSON.stringify(split), JSON.stringify([unsplit])], [untouched, JSON.stringify(splitFrame(unsplit)), JSON.stringify([frameOf("gen", { text: "Draft\nbody", generated: true })])]);
 }

@@ -1,10 +1,11 @@
 import type { Shape } from "@/lib/domain";
+import { slides } from "@/lib/space-slides";
 
 /** The note under every draft: the agent's output is a sample until a teacher has read it. */
 export const REVIEW_NOTE = "Draft-AI, teacher review required.";
 
-/** Slides on a board: its top-level frames, the same ones the export writes. */
-export const frameCount = (shapes: Pick<Shape, "kind" | "parentId">[]) => shapes.filter((shape) => shape.kind === "frame" && !shape.parentId).length;
+/** How many slides a board has. */
+export const frameCount = (shapes: Pick<Shape, "kind" | "parentId" | "hidden">[]) => slides(shapes).length;
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 

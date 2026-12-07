@@ -255,6 +255,9 @@ export type Align = "left" | "center" | "right";
 export type Tool = "select" | "frame" | "rect" | "ellipse" | "text" | "draw" | "comment" | "hand";
 export type ShapeKind = "frame" | "rect" | "ellipse" | "text" | "draw" | "comment" | "group";
 
+/** The library page a shape's words are linked to. */
+export type Cite = { docId: string; title: string; page: number };
+
 export type Shape = {
   id: string;
   parentId?: string;
@@ -281,11 +284,18 @@ export type Shape = {
   locked?: boolean;
   /** A hidden shape, and everything inside it, is not drawn, selected or exported. */
   hidden?: boolean;
+  /** The agent drafted it. Deleted when it no longer applies, never stored false or null. */
+  generated?: true;
+  /** Deleted when it no longer applies, never stored null. */
+  cite?: Cite;
 };
+
+/** One line under a log step: plain text, or a way to a shape on this board (`shapeId`) or to a page of the app (`href`). */
+export type StepItem = { text: string; href?: string; shapeId?: string };
 
 export type AgentEntry =
   | { id: string; kind: "user"; text: string; at: string }
-  | { id: string; kind: "step"; label: string; state: "done" | "active" }
+  | { id: string; kind: "step"; label: string; state: "done" | "active"; items?: readonly StepItem[] }
   | { id: string; kind: "note"; text: string };
 
 export type Board = {
