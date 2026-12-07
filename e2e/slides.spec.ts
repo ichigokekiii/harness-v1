@@ -102,7 +102,63 @@ test.describe("Templates", () => {
     expect(board.saved?.log).toEqual(board.log);
   });
 });
-test.describe("Thumbnails", () => {});
+test.describe("Thumbnails", () => {
+  let errors: string[] = [];
+  const entry = (page: Page) => page.locator("section").filter({ has: page.getByRole("heading", { name: "Slide thumbnail" }) });
+
+  test.beforeEach(async ({ page }) => {
+    errors = [];
+    page.on("console", (message) => {
+      if (message.type() === "error") errors.push(message.text());
+    });
+    page.on("pageerror", (error) => errors.push(error.message));
+    await login(page, "faculty");
+    errors = [];
+    await page.goto("/kit");
+  });
+
+  test.afterEach(() => {
+    expect(errors).toEqual([]);
+  });
+
+  test("a thumbnail built from unsplit frame text shows that text", async ({ page }) => {
+    const tile = entry(page).getByRole("img", { name: "Sample slide with text" });
+    await expect(tile.getByText("Food chains")).toBeVisible();
+    await expect(tile.getByText("Name one producer.")).toBeVisible();
+  });
+
+  test("it holds nothing focusable and no shape id, and an unnamed one is hidden", async ({ page }) => {
+    const tiles = entry(page).locator("[data-slide-thumb]");
+    await expect(tiles).toHaveCount(3);
+    await expect(tiles.getByText("Food chains").first()).toBeVisible();
+    await expect(entry(page).locator("a[href], button, input, textarea, select, [tabindex], [contenteditable]")).toHaveCount(0);
+    await expect(entry(page).locator("[data-shape-id]")).toHaveCount(0);
+    await expect(entry(page).locator("[data-slide-thumb] > [inert]")).toHaveCount(3);
+    await expect(entry(page).locator('[data-slide-thumb][aria-hidden="true"]')).toHaveCount(1);
+  });
+
+  for (const width of [1440, 375]) {
+    test(`an A4 frame sits inside its 16:9 tile at ${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      const tile = entry(page).getByRole("img", { name: "Sample A4 page" });
+      const face = tile.locator("[inert] > div");
+      await expect(face).toBeVisible();
+      await expect
+        .poll(async () => {
+          const outer = await tile.boundingBox();
+          const inner = await face.boundingBox();
+          if (!outer || !inner) return null;
+          return {
+            tile: Math.abs(outer.width / outer.height - 16 / 9) < 0.02,
+            page: Math.abs(inner.width / inner.height - 595 / 842) < 0.01,
+            tall: Math.abs(inner.height - outer.height) < 1,
+            centered: Math.abs(inner.x + inner.width / 2 - (outer.x + outer.width / 2)) < 1 && Math.abs(inner.y - outer.y) < 1,
+          };
+        })
+        .toEqual({ tile: true, page: true, tall: true, centered: true });
+    });
+  }
+});
 test.describe("Slides grid", () => {});
 test.describe("Grid keyboard", () => {});
 test.describe("Reorder", () => {});

@@ -71,6 +71,71 @@ function trackGesture(
   }, capture);
 }
 
+/** The classes of a shape's box. `ShapeView` and `StaticShape` share them, so a preview looks like the board. */
+function faceClass(shape: Shape, selected = false) {
+  const bare = shape.kind === "group" || shape.kind === "draw";
+  return cn(
+    "absolute text-left",
+    // A group is a transparent container: no border, fill or text of its own. A drawing is its polyline alone.
+    !bare && "border",
+    bare ? "overflow-visible" : shape.kind === "frame" ? "overflow-visible shadow-[0_1px_2px_rgb(38_37_30/6%),0_6px_20px_-10px_rgb(38_37_30/18%)]" : selected ? "overflow-visible" : "overflow-hidden",
+  );
+}
+
+/** The place and look of a shape's box. */
+function faceStyle(shape: Shape) {
+  const rotation = rotationOf(shape);
+  return {
+    left: shape.x,
+    top: shape.y,
+    width: shape.w,
+    height: shape.h,
+    transform: rotation ? `rotate(${rotation}deg)` : undefined,
+    background: shape.kind === "group" || shape.kind === "draw" ? undefined : shape.fill,
+    color: shape.color,
+    fontSize: shape.fontSize,
+    fontWeight: shape.fontWeight,
+    textAlign: shape.align,
+    opacity: shape.opacity,
+    borderRadius: shape.kind === "ellipse" ? "50%" : shape.kind === "group" ? undefined : shape.radius,
+    borderColor: shape.kind === "group" ? undefined : shape.stroke,
+    zIndex: 1,
+  } satisfies React.CSSProperties;
+}
+
+const isTextLike = (shape: Shape) => shape.kind === "text" || shape.kind === "comment";
+const isPicture = (shape: Shape) => Boolean(shape.image) && !shape.text;
+
+/** What is inside a shape's box: its children found in `shapes`, then its picture, text or stroke. No state and no handlers. */
+export function ShapeFace({ shape, shapes }: { shape: Shape; shapes: readonly Shape[] }) {
+  const container = shape.kind === "frame" || shape.kind === "group";
+  return (
+    <>
+      {container ? shapes.filter((item) => item.parentId === shape.id).map((child) => <StaticShape key={child.id} shape={child} shapes={shapes} />) : null}
+      {isPicture(shape) ? <Picture shape={shape} /> : null}
+      {isTextLike(shape) ? <div className="pointer-events-none whitespace-pre-wrap">{shape.text}</div> : null}
+      {shape.kind === "draw" ? <Polyline shape={shape} /> : null}
+    </>
+  );
+}
+
+/** A shape as a picture of itself: its box and face, with no role, id or handlers. Hidden shapes are not drawn. */
+export function StaticShape({ shape, shapes }: { shape: Shape; shapes: readonly Shape[] }) {
+  if (shape.hidden) return null;
+  return (
+    <div className={faceClass(shape)} style={faceStyle(shape)}>
+      <ShapeFace shape={shape} shapes={shapes} />
+    </div>
+  );
+}
+
+function Picture({ shape }: { shape: Shape }) {
+  return <div className="pointer-events-none absolute inset-0 bg-cover bg-center" style={{ backgroundImage: `url(${shape.image})` }} aria-hidden />;
+}
+
+/** `ShapeView` draws its children itself, because they are interactive, so it gives its face no list to find them in. */
+const NO_SHAPES: readonly Shape[] = [];
+
 export function ShapeView({ shape, readOnly, zoom, parentRotation = 0, lockedAbove = false }: { shape: Shape; readOnly: boolean; zoom: number; parentRotation?: number; lockedAbove?: boolean }) {
   const select = useSpace((state) => state.select);
   const toggleSelect = useSpace((state) => state.toggleSelect);
@@ -83,8 +148,8 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0, lockedAbo
   // Handles show for a lone selection only: moving or resizing several at once is not built yet.
   const alone = useSpace((state) => state.selectedIds.length === 1);
   const children = board?.shapes.filter((item) => item.parentId === shape.id) ?? [];
-  const textLike = shape.kind === "text" || shape.kind === "comment";
-  const picture = Boolean(shape.image) && !shape.text;
+  const textLike = isTextLike(shape);
+  const picture = isPicture(shape);
   const [editingState, setEditing] = useState(false);
   // Deselecting ends a text edit. Derived at render so no effect has to sync it.
   const editing = editingState && selected;
@@ -185,29 +250,11 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0, lockedAbo
       data-shape-id={shape.id}
       data-selected={selected ? "true" : undefined}
       className={cn(
-        "absolute text-left",
-        // A group is a transparent container: no border, fill or text of its own.
-        shape.kind !== "group" && !drawing && "border",
-        shape.kind === "group" || drawing ? "overflow-visible" : shape.kind === "frame" ? "overflow-visible shadow-[0_1px_2px_rgb(38_37_30/6%),0_6px_20px_-10px_rgb(38_37_30/18%)]" : selected ? "overflow-visible" : "overflow-hidden",
+        faceClass(shape, selected),
         selected && "outline outline-2 outline-[#3b82f6]",
         !selected && over && shape.kind !== "frame" && "outline outline-1 outline-[#3b82f6]",
       )}
-      style={{
-        left: shape.x,
-        top: shape.y,
-        width: shape.w,
-        height: shape.h,
-        transform: rotation ? `rotate(${rotation}deg)` : undefined,
-        background: shape.kind === "group" || drawing ? undefined : shape.fill,
-        color: shape.color,
-        fontSize: shape.fontSize,
-        fontWeight: shape.fontWeight,
-        textAlign: shape.align,
-        opacity: shape.opacity,
-        borderRadius: shape.kind === "ellipse" ? "50%" : shape.kind === "group" ? undefined : shape.radius,
-        borderColor: shape.kind === "group" ? undefined : shape.stroke,
-        zIndex: selected ? 2 : 1,
-      }}
+      style={{ ...faceStyle(shape), zIndex: selected ? 2 : 1 }}
       onDoubleClick={(event) => {
         event.stopPropagation();
         event.preventDefault();
@@ -296,25 +343,27 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0, lockedAbo
       }}
     >
       {container ? children.map((child) => <ShapeView key={child.id} zoom={zoom} shape={child} readOnly={readOnly} parentRotation={parentRotation + rotation} lockedAbove={locked} />) : null}
-      {picture ? <div className="pointer-events-none absolute inset-0 bg-cover bg-center" style={{ backgroundImage: `url(${shape.image})` }} aria-hidden /> : null}
       {textLike && editing ? (
-        <textarea
-          autoFocus
-          aria-label={`Edit ${(shape.text || "Text").split("\n")[0]}`}
-          className="h-full w-full resize-none bg-transparent p-0 focus-visible:outline-none"
-          value={shape.text}
-          onPointerDown={(event) => event.stopPropagation()}
-          onChange={(event) => commit((draft) => withShape(draft, shape.id, { text: event.target.value }), { key: `text:${shape.id}` })}
-          onBlur={finishTextEdit}
-          onKeyDown={(event) => {
-            event.stopPropagation();
-            // The shape gets focus back, so a keyboard user is not left on the page.
-            if (event.key === "Escape") boxRef.current?.focus({ preventScroll: true });
-          }}
-        />
-      ) : null}
-      {textLike && !editing ? <div className="pointer-events-none whitespace-pre-wrap">{shape.text}</div> : null}
-      {drawing ? <Polyline shape={shape} /> : null}
+        <>
+          {picture ? <Picture shape={shape} /> : null}
+          <textarea
+            autoFocus
+            aria-label={`Edit ${(shape.text || "Text").split("\n")[0]}`}
+            className="h-full w-full resize-none bg-transparent p-0 focus-visible:outline-none"
+            value={shape.text}
+            onPointerDown={(event) => event.stopPropagation()}
+            onChange={(event) => commit((draft) => withShape(draft, shape.id, { text: event.target.value }), { key: `text:${shape.id}` })}
+            onBlur={finishTextEdit}
+            onKeyDown={(event) => {
+              event.stopPropagation();
+              // The shape gets focus back, so a keyboard user is not left on the page.
+              if (event.key === "Escape") boxRef.current?.focus({ preventScroll: true });
+            }}
+          />
+        </>
+      ) : (
+        <ShapeFace shape={shape} shapes={NO_SHAPES} />
+      )}
       {selected && alone && !readOnly && !locked && !editing && placeEditable ? (
         <>
           {/* A group's size follows its contents, so it has no resize handles. */}

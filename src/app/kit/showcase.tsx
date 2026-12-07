@@ -3,7 +3,9 @@
 import { useState } from "react";
 import { RankedBars, Sparkline, StackedBars, StatusPill } from "@/components/charts";
 import { useToast } from "@/components/providers";
+import { SlideThumb } from "@/components/space/space-thumb";
 import { Badge, Button, Card, CardHeader, ConfirmDialog, DataTable, Drawer, EmptyState, ErrorState, Field, Menu, RowMenu, Skeleton, StatTile, Tabs, inputClass, type Column, type MenuEntry } from "@/components/ui";
+import { slideFrame } from "@/lib/space-templates";
 
 type Doc = { id: string; title: string; status: "Approved" | "Waiting" | "Removed from search"; approved: string; pages: number };
 
@@ -25,6 +27,12 @@ const columns: Column<Doc>[] = [
 ];
 
 const waiting = [9, 9, 10, 8, 9, 11, 10, 9, 12, 11, 10, 12].map((count, index) => ({ date: `2026-11-${String(18 + index).padStart(2, "0")}`, count }));
+
+// Unsplit on purpose: the thumbnail has to split a frame's text itself.
+const thumbSlide = slideFrame({ id: "kit-slide", x: 96, y: 96, text: "Food chains\nName one producer.", fontSize: 28, fontWeight: 600 });
+// A4 portrait.
+const thumbPage = { ...thumbSlide, id: "kit-page", w: 595, h: 842 };
+const thumbShapes = [thumbSlide, thumbPage];
 
 function Section({ title, note, children }: { title: string; note: string; children: React.ReactNode }) {
   return (
@@ -268,6 +276,14 @@ export function KitShowcase() {
             <Skeleton className="h-3 w-full" />
             <Skeleton className="h-3 w-4/5" />
           </Card>
+        </div>
+      </Section>
+
+      <Section title="Slide thumbnail" note="A slide scaled to fit a 16:9 tile. A page of another shape is centered inside it. Nothing in it can be clicked or focused.">
+        <div className="grid gap-4 sm:grid-cols-3">
+          <SlideThumb shapes={thumbShapes} frameId={thumbSlide.id} label="Sample slide with text" />
+          <SlideThumb shapes={thumbShapes} frameId={thumbPage.id} label="Sample A4 page" />
+          <SlideThumb shapes={thumbShapes} frameId={thumbSlide.id} />
         </div>
       </Section>
 
