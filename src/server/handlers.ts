@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import type {
   Account,
+  AgentEntry,
   Board,
   BoardContent,
   DB,
@@ -13,12 +14,13 @@ import type {
   Session,
   Shape,
 } from "@/lib/domain";
-import { publicAccount, roleWords, type Citation } from "@/lib/domain";
+import { publicAccount, roleWords, templateIds, type Citation } from "@/lib/domain";
 import { canBulkApprove, isWaiting, rejectReasons } from "@/lib/queue";
 import { adminCounts, buildAdminHome, homeRanges, type HomeRange } from "@/server/admin-home";
 import { matchLine } from "@/lib/chat-history";
 import { stripMarkers } from "@/lib/markdown-citations";
-import { DEFAULT_BOARD_TITLE, LOG_LIMIT, REVIEW_NOTE, draftedLabel, frameCount } from "@/lib/space-log";
+import { DEFAULT_BOARD_TITLE, LOG_LIMIT, NO_FILE_NOTE, REVIEW_NOTE, TEMPLATE_NOTE, draftedLabel, frameCount } from "@/lib/space-log";
+import { buildTemplate, slideFrame, templates } from "@/lib/space-templates";
 import { MAX_SHAPES, MAX_TEXT } from "@/lib/space-limits";
 import { readSessionToken, tokenFromCookieHeader } from "@/lib/session";
 import { buildSchoolRows, buildSuperOverview } from "@/server/super-overview";
@@ -151,6 +153,16 @@ const shapeCheck = z
 
 /** Checked in full, kept as sent: the stored shape is the editor's own object, not a stripped copy. */
 const shapeSchema = z.custom<Shape>((value) => shapeCheck.safeParse(value).success, "Not a valid shape.");
+
+/** A new board starts from a prompt or from a template. `attached` says a file was picked: only that fact is sent, never the file. */
+const newBoardSchema = z
+  .object({
+    title: z.string().max(MAX_TEXT).optional(),
+    prompt: z.string().max(MAX_TEXT).optional(),
+    templateId: z.enum(templateIds).optional(),
+    attached: z.literal(true).optional(),
+  })
+  .refine((body) => body.prompt || body.templateId);
 
 const boardSchema = z.object({
   title: z.string().max(MAX_TEXT).refine((value) => value.trim().length > 0, "A board needs a title.").optional(),
@@ -1159,46 +1171,36 @@ export async function handle(method: string, parts: string[], request: Request) 
       return json({ board, documents: visibleDocs(db, session).map(withoutPages) });
     }
     if (method === "POST" && !parts[1]) {
-      const body = z.object({ title: z.string().max(MAX_TEXT), prompt: z.string().min(1).max(MAX_TEXT) }).safeParse(await request.json().catch(() => ({})));
+      const body = newBoardSchema.safeParse(await request.json().catch(() => ({})));
       if (!body.success) return fail("Add a prompt.", 400);
+      const { prompt = "", templateId, attached } = body.data;
+      const template = templateId ? templates[templateId] : undefined;
       // A title of spaces would make every later save a 400, so a blank one becomes the default.
-      const title = body.data.title.trim() || DEFAULT_BOARD_TITLE;
+      const title = body.data.title?.trim() || (template?.name ?? DEFAULT_BOARD_TITLE);
       const id = nid("board");
       updateDb((next) => {
-        const shapes: Shape[] = [
-          {
-            id: nid("shape"),
-            kind: "frame",
-            x: 96,
-            y: 96,
-            w: 640,
-            h: 360,
-            text: title,
-            fill: "#ffffff",
-            color: "#1a1a18",
-            fontSize: 28,
-            fontWeight: 600,
-            align: "left",
-            opacity: 1,
-            radius: 12,
-            stroke: "#e6e4de",
-            slide: true,
-          },
-        ];
+        const shapes = templateId ? buildTemplate(templateId, () => nid("shape")) : [slideFrame({ id: nid("shape"), x: 96, y: 96, text: title, fontSize: 28, fontWeight: 600 })];
+        const note = (text: string): AgentEntry => ({ id: nid("log"), kind: "note", text });
+        const step = (label: string): AgentEntry => ({ id: nid("log"), kind: "step", label, state: "done" });
+        const log: AgentEntry[] = template
+          ? [step(`Opened the ${template.name} template`), note(TEMPLATE_NOTE)]
+          : [
+              { id: nid("log"), kind: "user", text: prompt, at: new Date().toISOString() },
+              step("Load sample frames"),
+              step(draftedLabel(frameCount(shapes))),
+              note(REVIEW_NOTE),
+              ...(attached ? [note(NO_FILE_NOTE)] : []),
+            ];
         const board: Board = {
           id,
           title,
           ownerId: session.userId,
           institutionId: school ?? "",
-          mode: "freeform",
-          prompt: body.data.prompt,
+          mode: template?.mode ?? "freeform",
+          prompt,
+          ...(templateId ? { templateId } : {}),
           updatedAt: new Date().toISOString(),
-          log: [
-            { id: nid("log"), kind: "user", text: body.data.prompt, at: new Date().toISOString() },
-            { id: nid("log"), kind: "step", label: "Load sample frames", state: "done" },
-            { id: nid("log"), kind: "step", label: draftedLabel(frameCount(shapes)), state: "done" },
-            { id: nid("log"), kind: "note", text: REVIEW_NOTE },
-          ],
+          log,
           shapes,
         };
         board.saved = contentOf(board);

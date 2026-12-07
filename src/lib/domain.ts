@@ -298,6 +298,9 @@ export type AgentEntry =
   | { id: string; kind: "step"; label: string; state: "done" | "active"; items?: readonly StepItem[] }
   | { id: string; kind: "note"; text: string };
 
+export const templateIds = ["lesson-45", "syllabus", "exit-ticket", "deck-16x9", "blank"] as const;
+export type TemplateId = (typeof templateIds)[number];
+
 export type Board = {
   id: string;
   title: string;
@@ -308,6 +311,8 @@ export type Board = {
   shapes: Shape[];
   log: AgentEntry[];
   updatedAt: string;
+  /** The template the board was opened from. Absent on any other board. */
+  templateId?: TemplateId;
   /** The last explicit save. Absent on a board nobody has saved or edited yet. */
   saved?: BoardContent;
 };

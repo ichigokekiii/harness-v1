@@ -5,7 +5,7 @@ import { selectionRoots, splitFrame, useSpace, withShape } from "@/components/sp
 import { newShapeId } from "@/components/space/space-utils";
 import type { AgentEntry, Shape } from "@/lib/domain";
 import { lockedIds } from "@/lib/space-ops";
-import { capLog, draftedLabel, frameCount } from "@/lib/space-log";
+import { NO_FILE_NOTE, capLog, draftedLabel, frameCount } from "@/lib/space-log";
 import { clipText } from "@/lib/space-limits";
 
 /**
@@ -46,7 +46,7 @@ export function useAgentDraft() {
         ...board.log,
         { id: id(), kind: "user", text: said || "Revise this section", at: new Date().toISOString() },
         ...steps.map((label): AgentEntry => ({ id: id(), kind: "step", label, state: "done" })),
-        { id: id(), kind: "note", text: "Sample draft. No file was read. Teacher review required." },
+        { id: id(), kind: "note", text: NO_FILE_NOTE },
       ]);
     // Each path is one commit, so one Undo takes back the whole draft: the shapes and the log together.
     if (targets.length) {

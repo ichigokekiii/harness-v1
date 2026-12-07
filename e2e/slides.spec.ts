@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import type { AgentEntry, Board, Shape } from "../src/lib/domain";
 import { login, reset } from "./helpers";
 import { seedBoard } from "./space-helpers";
@@ -43,7 +43,65 @@ test.describe("Data fields", () => {
     expect(await status(step(Array.from({ length: 200 }, () => ({ text: "a" }))))).toBe(200);
   });
 });
-test.describe("Templates", () => {});
+test.describe("Templates", () => {
+  const post = (page: Page, data: object) => page.request.post("/api/harness/boards", { data });
+  const make = async (page: Page, data: object) => {
+    const made = await post(page, data);
+    expect(made.status()).toBe(200);
+    const { boardId } = (await made.json()) as { boardId: string };
+    return ((await (await page.request.get(`/api/harness/boards/${boardId}`)).json()) as { board: Board }).board;
+  };
+  const lines = (board: Board) => board.log.map((entry) => [entry.kind, entry.kind === "step" ? entry.label : entry.text]);
+  const noRead = "Sample draft. No file was read. Teacher review required.";
+
+  test.beforeEach(async ({ page }) => {
+    await login(page, "faculty");
+  });
+
+  test("a template board takes the template's name, frames, mode and log", async ({ page }) => {
+    const board = await make(page, { templateId: "exit-ticket" });
+    expect(board).toMatchObject({ title: "Exit ticket", mode: "slides", templateId: "exit-ticket", prompt: "" });
+    expect(board.shapes).toHaveLength(4);
+    expect(board.shapes[0]?.text.startsWith("Exit ticket")).toBe(true);
+    expect(board.shapes.some((shape) => "generated" in shape)).toBe(false);
+    expect(lines(board)).toEqual([["step", "Opened the Exit ticket template"], ["note", "Template text is a starting point. Edit it before class."]]);
+    expect(board.saved).toEqual({ title: board.title, mode: board.mode, shapes: board.shapes, log: board.log });
+  });
+
+  test("a typed title wins, a blank one takes the template's name, and attached adds nothing", async ({ page }) => {
+    expect(await make(page, { templateId: "lesson-45", title: "Fractions" })).toMatchObject({ title: "Fractions", mode: "freeform" });
+    const board = await make(page, { templateId: "lesson-45", title: "   ", prompt: "Fractions", attached: true });
+    expect(board).toMatchObject({ title: "45-minute lesson plan", prompt: "Fractions" });
+    expect(lines(board).map(([, text]) => text)).toEqual(["Opened the 45-minute lesson plan template", "Template text is a starting point. Edit it before class."]);
+  });
+
+  test("blank gives a Slides board with no shapes", async ({ page }) => {
+    const board = await make(page, { templateId: "blank" });
+    expect(board).toMatchObject({ title: "Blank board", mode: "slides", shapes: [] });
+  });
+
+  test("an unknown template, a bad attached flag or nothing to start from is refused", async ({ page }) => {
+    const count = async () => ((await (await page.request.get("/api/harness/boards")).json()) as { boards: Board[] }).boards.length;
+    const before = await count();
+    for (const data of [{ templateId: "nope", prompt: "A short lesson." }, { templateId: "nope" }, {}, { title: "Only a title" }, { prompt: "" }, { prompt: "A short lesson.", attached: false }]) {
+      expect((await post(page, data)).status(), JSON.stringify(data)).toBe(400);
+    }
+    expect(await count()).toBe(before);
+  });
+
+  test("a prompt board keeps its log, and attached says no file was read", async ({ page }) => {
+    const plain = await make(page, { prompt: "A short lesson." });
+    expect(plain.title).toBe("Untitled board");
+    expect(lines(plain)).toEqual([["user", "A short lesson."], ["step", "Load sample frames"], ["step", "Drafted 1 frame"], ["note", "Draft-AI, teacher review required."]]);
+    expect("templateId" in plain).toBe(false);
+
+    const board = await make(page, { prompt: "A short lesson.", attached: true, file: "sample-lesson.pdf" });
+    expect(lines(board)).toEqual([...lines(plain), ["note", noRead]]);
+    expect(Object.keys(board).sort()).toEqual(Object.keys(plain).sort());
+    expect(JSON.stringify(board)).not.toContain("sample-lesson");
+    expect(board.saved?.log).toEqual(board.log);
+  });
+});
 test.describe("Thumbnails", () => {});
 test.describe("Slides grid", () => {});
 test.describe("Grid keyboard", () => {});

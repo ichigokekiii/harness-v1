@@ -5,12 +5,13 @@ import { formatKeys, shortcutFor, shortcuts } from "../src/components/space/spac
 import { announcement } from "../src/components/space/space-announcer";
 import { FIT_PADDING, MAX_ZOOM, MIN_ZOOM, creationKind, normalizeDeg } from "../src/components/space/space-utils";
 import { runShortcut } from "../src/components/space/use-space-keys";
-import type { Board, Shape } from "../src/lib/domain";
+import { type Board, type Shape, templateIds } from "../src/lib/domain";
 import { boundsOf, displayLayout, firstSelectable, fitAllBounds, fitCamera, fitSelectionBounds, marqueeHits, placeIsShown, resolveTarget, scopeOf, snapMove, snapResize, snapTargets, toLocal, toWorld, visibleShapes, worldBounds, worldDeltaToLocal, worldOf } from "../src/lib/space-geometry";
 import { alignShapes, cloneSubtrees, fitAllGroups, fitGroupBounds, groupShapes, holdsTopFrame, isHidden, isLocked, moveSelection, moveSibling, moveSiblings, simplifyStroke, strokeExtent, strokeToShape, toggleHidden, toggleLocked, ungroupShapes } from "../src/lib/space-ops";
 import { LOG_LIMIT, capLog, frameCount } from "../src/lib/space-log";
 import { GRID, moveSlides, needsReview, slideTitle, slides, viewOf } from "../src/lib/space-slides";
 import { splitFrame } from "../src/lib/space-parts";
+import { buildTemplate, framePresets, templates } from "../src/lib/space-templates";
 import { freshDb } from "../src/server/db";
 import { MAX_SHAPES, MAX_TEXT, clipText } from "../src/lib/space-limits";
 import { copySelection, cutSelection, duplicateSelection, pasteClipboard, useSpaceClipboard } from "../src/components/space-clipboard";
@@ -1860,4 +1861,28 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   check("reordering saved slides does not ask for review again", needsReview(moveSlides(two, ["other"], "earlier"), two, "gen"), false);
 
   check("no deck function changes its input", [JSON.stringify(deck), JSON.stringify(split), JSON.stringify([unsplit])], [untouched, JSON.stringify(splitFrame(unsplit)), JSON.stringify([frameOf("gen", { text: "Draft\nbody", generated: true })])]);
+}
+
+// P4b.2 templates
+{
+  check("the table has every template id", Object.keys(templates).sort(), [...templateIds].sort());
+  let made = 0;
+  const newId = () => `t-${++made}`;
+  check("every template but blank has frames", templateIds.map((id) => [id, buildTemplate(id, newId).length]), [["lesson-45", 5], ["syllabus", 4], ["exit-ticket", 4], ["deck-16x9", 7], ["blank", 0]]);
+  const minutes = templates["lesson-45"].frames.map((item) => Number(/\((\d+) min\)$/.exec(item.title)?.[1]));
+  check("the lesson minutes sum to 45", minutes.reduce((sum, value) => sum + value, 0), 45);
+  const first = buildTemplate("lesson-45", newId).map((item) => item.id);
+  const second = buildTemplate("lesson-45", newId).map((item) => item.id);
+  check("two builds of a template share no id", new Set([...first, ...second]).size, first.length + second.length);
+  check("a frame's text is its title and then its lines", buildTemplate("exit-ticket", newId)[0]?.text, "Exit ticket\nName and date.\nAnswer on your own.");
+  check("template frames are unsplit top-level frames", templateIds.flatMap((id) => buildTemplate(id, newId)).every((item) => item.kind === "frame" && !item.parentId && item.slide), true);
+  const overlap = (a: Shape, b: Shape) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  for (const id of templateIds.filter((item) => templates[item].mode === "freeform")) {
+    const frames = buildTemplate(id, newId);
+    check(`${id} frames do not overlap`, frames.some((a, i) => frames.some((b, j) => i < j && overlap(a, b))), false);
+  }
+  check("freeform frames sit in rows of three, 40 px apart, from 96, 96", buildTemplate("lesson-45", newId).map((item) => [item.x, item.y, item.w, item.h]), [[96, 96, 640, 360], [776, 96, 640, 360], [1456, 96, 640, 360], [96, 496, 640, 360], [776, 496, 640, 360]]);
+  check("slides templates are one row of 640 x 360 frames, 40 px apart", buildTemplate("deck-16x9", newId).map((item) => [item.x, item.y, item.w, item.h]), Array.from({ length: 7 }, (_, index) => [96 + index * 680, 96, 640, 360]));
+  check("the template modes", templateIds.map((id) => templates[id].mode), ["freeform", "freeform", "slides", "slides", "slides"]);
+  check("the frame presets", framePresets, [{ id: "slide", label: "Slide 16:9", w: 640, h: 360 }, { id: "a4", label: "A4 portrait", w: 595, h: 842 }, { id: "letter", label: "Letter", w: 612, h: 792 }]);
 }

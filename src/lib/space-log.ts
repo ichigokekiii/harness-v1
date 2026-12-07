@@ -4,6 +4,12 @@ import { slides } from "@/lib/space-slides";
 /** The note under every draft: the agent's output is a sample until a teacher has read it. */
 export const REVIEW_NOTE = "Draft-AI, teacher review required.";
 
+/** Said wherever the stub drafts and a file might seem to have been read. */
+export const NO_FILE_NOTE = "Sample draft. No file was read. Teacher review required.";
+
+/** The note on a board opened from a template. */
+export const TEMPLATE_NOTE = "Template text is a starting point. Edit it before class.";
+
 /** How many slides a board has. */
 export const frameCount = (shapes: Pick<Shape, "kind" | "parentId" | "hidden">[]) => slides(shapes).length;
 
