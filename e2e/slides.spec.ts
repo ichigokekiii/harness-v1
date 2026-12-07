@@ -34,8 +34,8 @@ test.describe("Data fields", () => {
     for (const extra of [{ generated: false }, { generated: null }, { cite: null }, { cite: { ...cite, page: 0 } }, { cite: { ...cite, page: 1.5 } }, { cite: { docId: "d", page: 1 } }, { cite: { ...cite, title: "x".repeat(100_001) } }]) {
       expect(await status({ shapes: [{ ...shape, ...extra }] }), JSON.stringify(extra).slice(0, 80)).toBe(400);
     }
-    for (const href of ["library/doc", "https://example.test", "javascript:alert(1)", "//example.test", "/\\example.test"]) {
-      expect(await status(step([{ text: "a", href }])), href).toBe(400);
+    for (const href of ["library/doc", "https://example.test", "javascript:alert(1)", "//example.test", "/\\example.test", "/\t/example.test", "/\n/example.test", "/\r\\example.test", "/library/a b", "/library\u0000", "/library\u007f"]) {
+      expect(await status(step([{ text: "a", href }])), JSON.stringify(href)).toBe(400);
     }
     expect(await status(step([{ text: "x".repeat(100_001) }]))).toBe(400);
     expect(await status(step(Array.from({ length: 201 }, () => ({ text: "a" }))))).toBe(400);

@@ -2,14 +2,17 @@ import type { Shape } from "@/lib/domain";
 
 /** The parts a frame is made of: no React, no store. The editor, a thumbnail and the review check all see the same split content. */
 
-/** A top-level frame's text and image become child parts, so each can be edited on its own. */
+/** A top-level frame's text and image become child parts, so each can be edited on its own. `cite` and `generated` stay on the frame. */
 export function splitFrame(shape: Shape): Shape[] {
   if (shape.kind !== "frame" || shape.parentId || (!shape.text && !shape.image)) return [shape];
   const parent: Shape = { ...shape, text: "", image: undefined };
   const parts: Shape[] = [parent];
+  const base: Shape = { ...shape };
+  delete base.cite;
+  delete base.generated;
   if (shape.text) {
     parts.push({
-      ...shape,
+      ...base,
       id: `${shape.id}-text`,
       parentId: shape.id,
       kind: "text",
@@ -26,7 +29,7 @@ export function splitFrame(shape: Shape): Shape[] {
   }
   if (shape.image) {
     parts.push({
-      ...shape,
+      ...base,
       id: `${shape.id}-image`,
       parentId: shape.id,
       kind: "rect",

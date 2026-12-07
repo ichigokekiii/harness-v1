@@ -1843,6 +1843,9 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   check("the grid stays the grid", viewOf(deck, { kind: "grid" }) === GRID, true);
   check("an unknown, hidden, loose or nested id is the grid", ["nope", "hid", "loose", "inner"].map((id) => viewOf(deck, { kind: "slide", id }) === GRID), [true, true, true, true]);
 
+  const marked = frameOf("cited", { text: "Words", image: "/lesson/lesson-desk.jpg", generated: true, cite: { docId: "doc-1", title: "Sample policy", page: 1 } });
+  check("a split frame keeps cite and generated to itself", splitFrame(marked).map((item) => [item.id, "generated" in item, "cite" in item]), [["cited", true, true], ["cited-text", false, false], ["cited-image", false, false]]);
+
   const unsplit = frameOf("gen", { text: "Draft\nbody", generated: true });
   const split = splitFrame(unsplit);
   check("a generated slide that was never saved needs review", [needsReview(split, null, "gen"), needsReview(split, [], "gen")], [true, true]);

@@ -112,11 +112,11 @@ const MAX_LOG = LOG_LIMIT;
 const finite = z.number().finite();
 
 const MAX_ITEMS = 200;
-/** A line under a log step. Its link stays inside the app: one leading slash, since `//host` and `/\host` leave it. */
+/** A line under a log step. Its link stays inside the app: one leading slash, since `//host` and `/\host` leave it, and no whitespace or control character, since a URL parser drops a tab or newline and `/<tab>/host` becomes `//host`. */
 const stepItem = z
   .object({
     text: z.string().max(MAX_TEXT),
-    href: z.string().max(MAX_TEXT).regex(/^\/(?![/\\])/).optional(),
+    href: z.string().max(MAX_TEXT).regex(/^\/(?![/\\])[^\s\u0000-\u001f\u007f-\u009f]*$/).optional(),
     shapeId: z.string().max(MAX_TEXT).optional(),
   })
   .passthrough();
