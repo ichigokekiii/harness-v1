@@ -51,6 +51,19 @@ export async function shapeBoxById(page: Page, id: string): Promise<{ x: number;
   return box;
 }
 
+/**
+ * Opens a slide from the Slides grid by its tile name (the first match in deck order).
+ * With no grid (Freeform, an open slide, or a canvas that shows every slide) it does nothing.
+ * It waits for the canvas first, so a call made while the board is still loading does not skip the grid.
+ */
+export async function openSlide(page: Page, name: string | RegExp): Promise<void> {
+  await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible();
+  const grid = page.getByRole("listbox", { name: "Slides" });
+  if ((await grid.count()) === 0) return;
+  await grid.getByRole("option", { name }).first().dblclick();
+  await expect(page.getByRole("button", { name: "All slides" })).toBeVisible();
+}
+
 /** A pointer drag in screen pixels. `modifiers` are held for the whole drag (for example "Shift"). */
 export async function dragBy(page: Page, from: { x: number; y: number }, to: { x: number; y: number }, opts: { steps?: number; modifiers?: string[] } = {}): Promise<void> {
   const keys = opts.modifiers ?? [];

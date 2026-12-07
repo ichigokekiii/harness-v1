@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { login, reset } from "./helpers";
+import { openSlide } from "./space-helpers";
 
 test.beforeEach(async ({ page }) => {
   await reset(page);
@@ -40,6 +41,7 @@ test("super admin health shows Running pills and no percent bars", async ({ page
 test("a selected Space object shows the inspector", async ({ page }) => {
   await login(page, "faculty");
   await page.goto("/space/board-ecosystems");
+  await openSlide(page, /Show, don't tell/);
   await page.getByRole("button", { name: /^Show, don't tell/ }).click();
   const inspector = page.getByRole("complementary", { name: "Inspector" });
   await expect(inspector.getByLabel("X position")).toBeVisible();

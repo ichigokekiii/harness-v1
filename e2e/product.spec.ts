@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { login, reset } from "./helpers";
+import { openSlide } from "./space-helpers";
 
 test.beforeEach(async ({ page }) => {
   await reset(page);
@@ -61,6 +62,7 @@ test("space undo restores a deleted frame", async ({ page }) => {
   await login(page, "faculty");
   await page.goto("/space/board-ecosystems");
   await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
+  await openSlide(page, /Show, don't tell/);
   const frame = page.getByRole("button", { name: /^Show, don't tell/ });
   await frame.focus();
   await page.keyboard.press("Delete");

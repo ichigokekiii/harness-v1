@@ -3,7 +3,7 @@ import { expect, test, type Locator, type Page, type Response } from "@playwrigh
 import type { Shape } from "../src/lib/domain";
 import { login, reset } from "./helpers";
 import { formatKeys, shortcuts } from "../src/components/space/space-shortcuts";
-import { dragBy, seedBoard, shapeBox, shapeBoxById } from "./space-helpers";
+import { dragBy, openSlide, seedBoard, shapeBox, shapeBoxById } from "./space-helpers";
 
 test.beforeEach(async ({ page }) => {
   await reset(page);
@@ -841,6 +841,7 @@ test.describe("Review fixes", () => {
     await login(page, "faculty");
     const other = await seedBoard(page, cards.slice(0, 3), { title: "Board Other" });
     await page.goto("/space/board-ecosystems");
+    await openSlide(page, /Show, don't tell/);
     const title = page.getByRole("textbox", { name: "Board title" });
     const inspector = page.getByRole("complementary", { name: "Inspector" });
     // The slide's place is not editable in Slides, so the edit is to its text.
@@ -1035,12 +1036,13 @@ test.describe("Pointer and tools", () => {
   type Box = { x: number; y: number; width: number; height: number };
   const centre = (box: Box) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
 
-  async function open(page: Page, shapes: Partial<Shape>[] = group, opts: { mode?: "freeform" | "slides" } = {}) {
+  async function open(page: Page, shapes: Partial<Shape>[] = group, opts: { mode?: "freeform" | "slides"; slide?: RegExp } = {}) {
     await login(page, "faculty");
     const boardId = await seedBoard(page, shapes, opts);
     await page.goto(`/space/${boardId}`);
     await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
     const canvas = page.getByRole("region", { name: "Canvas" });
+    if (opts.slide) await openSlide(page, opts.slide);
     await expect(canvas.locator('[data-shape-id="seed-1"]')).toBeVisible();
     return canvas;
   }
@@ -1321,7 +1323,7 @@ test.describe("Pointer and tools", () => {
         { kind: "frame", x: 0, y: 0, w: 640, h: 360, text: "", slide: true },
         { kind: "frame", x: 0, y: 0, w: 640, h: 360, text: "", slide: true },
       ],
-      { mode: "slides" },
+      { mode: "slides", slide: /Slide 1\b/ },
     );
     const frame = await shapeBoxById(page, "seed-1");
     const stage = await canvas.boundingBox();
@@ -1341,12 +1343,13 @@ test.describe("Draw", () => {
   // One card far from the drawing area, so the stroke starts on empty canvas.
   const cardOnly: Partial<Shape>[] = [{ x: 80, y: 80, w: 120, h: 80, text: "Card A" }];
 
-  async function open(page: Page, shapes: Partial<Shape>[] = cardOnly, opts: { mode?: "freeform" | "slides" } = {}) {
+  async function open(page: Page, shapes: Partial<Shape>[] = cardOnly, opts: { mode?: "freeform" | "slides"; slide?: RegExp } = {}) {
     await login(page, "faculty");
     const boardId = await seedBoard(page, shapes, opts);
     await page.goto(`/space/${boardId}`);
     await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
     const canvas = page.getByRole("region", { name: "Canvas" });
+    if (opts.slide) await openSlide(page, opts.slide);
     await expect(canvas.locator('[data-shape-id="seed-1"]')).toBeVisible();
     return { boardId, canvas };
   }
@@ -1499,7 +1502,7 @@ test.describe("Draw", () => {
   });
 
   test("in Slides the Draw tool draws nothing and says to switch to Freeform", async ({ page }) => {
-    const { canvas } = await open(page, [{ kind: "frame", x: 0, y: 0, w: 640, h: 360, text: "", slide: true }], { mode: "slides" });
+    const { canvas } = await open(page, [{ kind: "frame", x: 0, y: 0, w: 640, h: 360, text: "", slide: true }], { mode: "slides", slide: /Slide 1\b/ });
     await page.keyboard.press("p");
     await curve(page, canvas);
     await expect(page.getByText("Switch to Freeform to draw.")).toBeVisible();
@@ -2010,6 +2013,7 @@ test.describe("Clipboard", () => {
     await page.keyboard.press("ControlOrMeta+d");
     await expect(shapesOf(canvas)).toHaveCount(4);
     await expect(canvas.getByLabel("Slide text", { exact: true })).toHaveCount(2);
+    await openSlide(page, /Slide text/);
     await canvas.getByLabel("Slide text", { exact: true }).first().click();
     await page.keyboard.press("ControlOrMeta+d");
     await expect(page.getByText("Switch to Freeform to select several, snap, align or group.", { exact: true })).toBeVisible();
@@ -2215,12 +2219,13 @@ test.describe("Context menu", () => {
     { kind: "text", parentId: "seed-4", x: 12, y: 12, w: 160, h: 30, text: "Inner note", fill: "transparent" },
   ];
 
-  async function open(page: Page, shapes: Partial<Shape>[] = cards, opts: { mode?: "freeform" | "slides" } = {}) {
+  async function open(page: Page, shapes: Partial<Shape>[] = cards, opts: { mode?: "freeform" | "slides"; slide?: RegExp } = {}) {
     await login(page, "faculty");
     const boardId = await seedBoard(page, shapes, opts);
     await page.goto(`/space/${boardId}`);
     await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
     const canvas = page.getByRole("region", { name: "Canvas" });
+    if (opts.slide) await openSlide(page, opts.slide);
     await expect(canvas.locator('[data-shape-id="seed-1"]')).toBeVisible();
     return canvas;
   }
@@ -2473,7 +2478,7 @@ test.describe("Context menu", () => {
         { kind: "frame", x: 0, y: 0, w: 640, h: 360, text: "" },
         { kind: "frame", x: 700, y: 0, w: 640, h: 360, text: "" },
       ],
-      { mode: "slides" },
+      { mode: "slides", slide: /Slide 1\b/ },
     );
     await shape(canvas, "seed-1").click({ position: { x: 20, y: 20 } });
     await shape(canvas, "seed-1").click({ button: "right", position: { x: 20, y: 20 } });
@@ -2525,12 +2530,13 @@ test.describe("Guides and snapping", () => {
   type Box = { x: number; y: number; width: number; height: number };
   const centre = (box: Box) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
 
-  async function open(page: Page, shapes: Partial<Shape>[] = pair, opts: { mode?: "freeform" | "slides" } = {}) {
+  async function open(page: Page, shapes: Partial<Shape>[] = pair, opts: { mode?: "freeform" | "slides"; slide?: RegExp } = {}) {
     await login(page, "faculty");
     const boardId = await seedBoard(page, shapes, opts);
     await page.goto(`/space/${boardId}`);
     await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
     const canvas = page.getByRole("region", { name: "Canvas" });
+    if (opts.slide) await openSlide(page, opts.slide);
     await expect(canvas.locator('[data-shape-id="seed-1"]')).toBeVisible();
     return canvas;
   }
@@ -2673,7 +2679,7 @@ test.describe("Guides and snapping", () => {
         { kind: "frame", x: 0, y: 0, w: 640, h: 360, text: "", slide: true },
         { kind: "frame", x: 700, y: 0, w: 640, h: 360, text: "", slide: true },
       ],
-      { mode: "slides" },
+      { mode: "slides", slide: /Slide 1\b/ },
     );
     const z = await scaleOf(page, "seed-1", 640);
     const start = await shapeBoxById(page, "seed-1");
@@ -3425,12 +3431,13 @@ test.describe("Fix wave: gestures", () => {
   /** How many elements hold pointer capture for the mouse (pointer id 1) right now. */
   const captures = (page: Page) => page.evaluate(() => [...document.querySelectorAll("*")].filter((node) => node.hasPointerCapture(1)).length);
 
-  async function open(page: Page, shapes: Partial<Shape>[] = two, opts: { mode?: "freeform" | "slides" } = {}) {
+  async function open(page: Page, shapes: Partial<Shape>[] = two, opts: { mode?: "freeform" | "slides"; slide?: RegExp } = {}) {
     await login(page, "faculty");
     const boardId = await seedBoard(page, shapes, opts);
     await page.goto(`/space/${boardId}`);
     await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
     const canvas = page.getByRole("region", { name: "Canvas" });
+    if (opts.slide) await openSlide(page, opts.slide);
     await expect(canvas.locator('[data-shape-id="seed-1"]')).toBeVisible();
     return canvas;
   }
@@ -3478,7 +3485,7 @@ test.describe("Fix wave: gestures", () => {
         { kind: "frame", x: 0, y: 0, w: 640, h: 360, text: "Slide one", slide: true },
         { kind: "frame", x: 700, y: 0, w: 640, h: 360, text: "Slide two", slide: true },
       ],
-      { mode: "slides" },
+      { mode: "slides", slide: /Slide one/ },
     );
     const selected = canvas.locator('[data-selected="true"]');
     await expect(selected).toHaveCount(1);
@@ -3502,11 +3509,12 @@ test.describe("Fix wave: layers, menus and hints", () => {
     { kind: "text", parentId: "seed-1", x: 160, y: 0, w: 140, h: 100, text: "Kid B" },
   ];
 
-  async function open(page: Page, shapes: Partial<Shape>[], opts: { mode?: "freeform" | "slides" } = {}) {
+  async function open(page: Page, shapes: Partial<Shape>[], opts: { mode?: "freeform" | "slides"; slide?: RegExp } = {}) {
     await login(page, "faculty");
     const boardId = await seedBoard(page, shapes, opts);
     await page.goto(`/space/${boardId}`);
     await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
+    if (opts.slide) await openSlide(page, opts.slide);
     await expect(page.getByRole("region", { name: "Canvas" }).locator('[data-shape-id="seed-1"]')).toBeVisible();
   }
 
@@ -3541,7 +3549,7 @@ test.describe("Fix wave: layers, menus and hints", () => {
   });
 
   test("a disabled menu item names its reason through aria-describedby", async ({ page }) => {
-    await open(page, [{ kind: "frame", x: 0, y: 0, w: 640, h: 360, text: "", slide: true }], { mode: "slides" });
+    await open(page, [{ kind: "frame", x: 0, y: 0, w: 640, h: 360, text: "", slide: true }], { mode: "slides", slide: /Slide 1\b/ });
     const canvas = page.getByRole("region", { name: "Canvas" });
     await canvas.locator('[data-shape-id="seed-1"]').click({ button: "right", position: { x: 40, y: 40 } });
     const menu = page.getByRole("menu", { name: "Canvas menu" });
@@ -3562,12 +3570,13 @@ test.describe("Fix wave 2: keys, Slides, frames and hidden", () => {
     { kind: "text", x: 360, y: 80, w: 160, h: 80, text: "Card B" },
   ];
 
-  async function open(page: Page, shapes: Partial<Shape>[] = rects, opts: { mode?: "freeform" | "slides"; ready?: string } = {}) {
+  async function open(page: Page, shapes: Partial<Shape>[] = rects, opts: { mode?: "freeform" | "slides"; ready?: string; slide?: RegExp } = {}) {
     await login(page, "faculty");
     const boardId = await seedBoard(page, shapes, opts);
     await page.goto(`/space/${boardId}`);
     await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
     const canvas = page.getByRole("region", { name: "Canvas" });
+    if (opts.slide) await openSlide(page, opts.slide);
     await expect(canvas.locator(`[data-shape-id="${opts.ready ?? "seed-1"}"]`)).toBeVisible();
     return { boardId, canvas };
   }
@@ -3631,7 +3640,7 @@ test.describe("Fix wave 2: keys, Slides, frames and hidden", () => {
         { kind: "frame", x: 0, y: 0, w: 640, h: 360, text: "", slide: true },
         { kind: "rect", x: 10, y: 20, w: 120, h: 80, text: "" },
       ],
-      { mode: "slides" },
+      { mode: "slides", slide: /Slide 1\b/ },
     );
     await page.getByRole("tab", { name: "Layers" }).click();
     await layerRow(page, "rect").click();
@@ -3819,6 +3828,7 @@ test.describe("Fix wave 2: menus, sign-out, limits and sync", () => {
     const boardId = await seedBoard(page, [{ kind: "frame", x: 0, y: 0, w: 640, h: 360, text: "", slide: true }], { mode: "slides" });
     await page.goto(`/space/${boardId}`);
     const canvas = page.getByRole("region", { name: "Canvas" });
+    await openSlide(page, /Slide 1\b/);
     await expect(canvas.locator('[data-shape-id="seed-1"]')).toBeVisible();
     await canvas.locator('[data-shape-id="seed-1"]').click({ button: "right", position: { x: 40, y: 40 } });
     const menu = page.getByRole("menu", { name: "Canvas menu" });
@@ -3995,6 +4005,7 @@ test.describe("Fix wave 3: Slides geometry, paste origin, sign-out, flush and re
     );
     await page.goto(`/space/${boardId}`);
     const canvas = page.getByRole("region", { name: "Canvas" });
+    await openSlide(page, /Slide one/);
     await expect(canvas.locator('[data-shape-id="seed-1"]')).toBeVisible();
     expect(await selectedIdsOf(canvas)).toEqual(["seed-1"]);
     const inspector = page.getByRole("complementary", { name: "Inspector" });
