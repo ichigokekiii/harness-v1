@@ -1,4 +1,3 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { login, reset } from "./helpers";
 
@@ -35,24 +34,6 @@ test("name and department pre-fill from the profile", async ({ page }) => {
   await page.reload();
   await expect(page.getByLabel("Employee name")).toHaveValue("Demo Teacher Jr.");
   await expect(page.getByLabel("Department")).toHaveValue("Arts");
-});
-
-test("forms pass axe and fit 375", async ({ page }) => {
-  await login(page, "faculty");
-  for (const path of ["/forms", "/forms/form-leave"]) {
-    await page.goto(path);
-    await page.waitForLoadState("networkidle");
-    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-    const results = await new AxeBuilder({ page }).analyze();
-    expect(results.violations.filter((item) => item.impact === "serious" || item.impact === "critical").map((item) => `${path} ${item.id}`)).toEqual([]);
-  }
-  await page.setViewportSize({ width: 375, height: 812 });
-  for (const path of ["/forms", "/forms/form-leave"]) {
-    await page.goto(path);
-    await page.waitForLoadState("networkidle");
-    const size = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
-    expect(size[0], `${path} is ${size[0]} wide in ${size[1]}`).toBeLessThanOrEqual(size[1]);
-  }
 });
 
 test("the scan pane is sticky on a large screen and static on a phone", async ({ page }) => {

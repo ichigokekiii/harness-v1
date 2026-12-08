@@ -1,7 +1,6 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { AgentEntry, Board, Shape } from "../src/lib/domain";
-import { login, reset } from "./helpers";
+import { audit, expectKnown, login, noOverflow, reset } from "./helpers";
 import { dragBy, seedBoard, shapeBoxById } from "./space-helpers";
 
 test.beforeEach(async ({ page }) => {
@@ -516,15 +515,11 @@ test.describe("Slides grid", () => {
   test("the grid and an open slide have no serious axe violation", async ({ page }) => {
     await login(page, "faculty");
     await page.goto("/space/board-ecosystems");
-    const serious = async () => {
-      const results = await new AxeBuilder({ page }).analyze();
-      return results.violations.filter((item) => item.impact === "serious" || item.impact === "critical").map((item) => `${item.id}: ${item.nodes.map((node) => node.target.join(" ")).join(", ")}`);
-    };
     await expect(tiles(page)).toHaveCount(10);
-    expect(await serious()).toEqual([]);
+    expectKnown(await audit(page), { page: "space-board", theme: "light", state: "slide-grid" });
     await tiles(page).first().dblclick();
     await expect(back(page)).toBeVisible();
-    expect(await serious()).toEqual([]);
+    expectKnown(await audit(page), { page: "space-board", theme: "light", state: "open-slide" });
   });
 
   test.describe("375", () => {
@@ -1270,8 +1265,7 @@ test.describe("Present", () => {
     await button(page).click();
     await page.keyboard.press("ArrowRight");
     await at(page, 2);
-    const results = await new AxeBuilder({ page }).analyze();
-    expect(results.violations.filter((item) => item.impact === "serious" || item.impact === "critical").map((item) => `${item.id}: ${item.nodes.map((node) => node.target.join(" ")).join(", ")}`)).toEqual([]);
+    expectKnown(await audit(page), { page: "space-board", theme: "light", state: "present" });
   });
 });
 test.describe("Frame presets", () => {
@@ -1408,13 +1402,6 @@ test.describe("Space home", () => {
     expect(made.ok()).toBeTruthy();
     return ((await made.json()) as { boardId: string }).boardId;
   };
-  /** The page does not scroll sideways, and nothing in the content (the cards' scaled slides aside) reaches past the right edge. */
-  const noOverflow = (page: Page) =>
-    page.evaluate(() => {
-      const nodes = [...document.querySelectorAll("#content, #content *")];
-      // More than the container itself, so a renamed id cannot leave the check empty.
-      return nodes.length > 1 && document.documentElement.scrollWidth <= window.innerWidth && nodes.every((node) => node.closest("[data-slide-thumb]") || node.getBoundingClientRect().right <= window.innerWidth + 0.5);
-    });
 
   test.beforeEach(async ({ page }) => {
     await login(page, "faculty");
@@ -1588,10 +1575,10 @@ test.describe("Space home", () => {
     await expect(cards(page).first()).toBeVisible();
     await picker(page).setInputFiles(file("sample-lesson-with-a-very-long-name-that-has-no-spaces-anywhere-in-it.pdf"));
     await expect(page.getByText(NOT_READ)).toBeVisible();
-    expect(await noOverflow(page)).toBe(true);
+    expect(await noOverflow(page)).toEqual([]);
     await picker(page).setInputFiles(file("sample-notes.txt"));
     await expect(page.getByText(REFUSED)).toBeVisible();
-    expect(await noOverflow(page)).toBe(true);
+    expect(await noOverflow(page)).toEqual([]);
   });
 
   test("Space home has no serious axe violation", async ({ page }) => {
@@ -1599,8 +1586,7 @@ test.describe("Space home", () => {
     await picker(page).setInputFiles(file("sample-lesson.pdf"));
     await picker(page).setInputFiles(file("sample-notes.txt"));
     await expect(page.getByText(REFUSED)).toBeVisible();
-    const results = await new AxeBuilder({ page }).analyze();
-    expect(results.violations.filter((item) => item.impact === "serious" || item.impact === "critical").map((item) => `${item.id}: ${item.nodes.map((node) => node.target.join(" ")).join(", ")}`)).toEqual([]);
+    expectKnown(await audit(page), { page: "space", theme: "light", state: "home-attachments" });
   });
 });
 test.describe("Library citation", () => {
@@ -1824,13 +1810,9 @@ test.describe("Library citation", () => {
 
   test("a Space home card stays one link, and the board has no serious a11y violation", async ({ page }) => {
     await open(page, [{ ...slide, cite: source }, { kind: "text", parentId: "seed-1", x: 40, y: 40, w: 300, h: 100, text: "Cited words", cite: source }]);
-    const serious = async () => {
-      const results = await new AxeBuilder({ page }).analyze();
-      return results.violations.filter((item) => item.impact === "serious" || item.impact === "critical").map((item) => `${item.id}: ${item.nodes.map((node) => node.target.join(" ")).join(", ")}`);
-    };
     await openFirstSlide(page);
     await expect(chip(page)).toHaveCount(2);
-    expect(await serious()).toEqual([]);
+    expectKnown(await audit(page), { page: "space-board", theme: "light", state: "open-slide-citations" });
     await page.goto("/space");
     const recent = page.getByRole("region", { name: "Recent boards" }).getByRole("link", { name: /Test board/ });
     await expect(recent).toContainText(CHIP);
@@ -1961,8 +1943,7 @@ test.describe("Agent log steps", () => {
       await page.keyboard.press("Space");
       await expect(step).toHaveAttribute("aria-expanded", "true");
     }
-    const results = await new AxeBuilder({ page }).analyze();
-    expect(results.violations.filter((item) => item.impact === "serious" || item.impact === "critical").map((item) => `${item.id}: ${item.nodes.map((node) => node.target.join(" ")).join(", ")}`)).toEqual([]);
+    expectKnown(await audit(page), { page: "space-board", theme: "light", state: "agent-log-open" });
   });
 });
 

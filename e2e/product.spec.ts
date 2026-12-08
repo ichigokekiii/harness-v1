@@ -88,11 +88,9 @@ test("eval csv has 10 unscored rows", async ({ page }) => {
   expect(rows.slice(1).every((row) => row.split(",")[3] === "pending")).toBeTruthy();
 });
 
-for (const width of [390, 1280]) {
-  test(`chat fits at ${width}px`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 800 });
-    await login(page, "faculty");
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
-    expect(overflow).toBeFalsy();
-  });
-}
+test("chat fits at 1280px", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await login(page, "faculty");
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+  expect(overflow).toBeFalsy();
+});

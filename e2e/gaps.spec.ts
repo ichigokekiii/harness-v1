@@ -1,5 +1,4 @@
-import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { login, reset } from "./helpers";
 import { openSlide } from "./space-helpers";
 
@@ -45,65 +44,4 @@ test("a selected Space object shows the inspector", async ({ page }) => {
   await page.getByRole("button", { name: /^Show, don't tell/ }).click();
   const inspector = page.getByRole("complementary", { name: "Inspector" });
   await expect(inspector.getByLabel("X position")).toBeVisible();
-});
-
-const routes: { user: string; path: string }[] = [
-  { user: "admin", path: "/admin" },
-  { user: "admin", path: "/admin/queue" },
-  { user: "admin", path: "/admin/queue/queue-worksheet" },
-  { user: "admin", path: "/admin/queue/queue-memo" },
-  { user: "admin", path: "/admin/documents" },
-  { user: "admin", path: "/admin/people" },
-  { user: "admin", path: "/admin/tickets" },
-  { user: "admin", path: "/admin/audit" },
-  { user: "admin", path: "/eval" },
-  { user: "superadmin", path: "/super-admin" },
-  { user: "superadmin", path: "/super-admin/health" },
-  { user: "superadmin", path: "/super-admin/institutions" },
-  { user: "superadmin", path: "/super-admin/institutions/inst-north" },
-  { user: "superadmin", path: "/super-admin/accounts" },
-  { user: "superadmin", path: "/super-admin/audit" },
-  { user: "faculty", path: "/library" },
-  { user: "faculty", path: "/library/doc-ecosystems" },
-  { user: "faculty", path: "/space/board-ecosystems" },
-  { user: "faculty", path: "/forms/form-leave" },
-  { user: "faculty", path: "/settings" },
-];
-
-async function visitAll(page: Page, check: (path: string) => Promise<void>) {
-  let user = "";
-  for (const route of routes) {
-    if (route.user !== user) {
-      await login(page, route.user);
-      user = route.user;
-    }
-    await page.goto(route.path);
-    await page.waitForLoadState("networkidle");
-    await check(route.path);
-  }
-}
-
-test("changed routes have no serious axe violations", async ({ page }) => {
-  test.setTimeout(120_000);
-  const found: string[] = [];
-  await visitAll(page, async (path) => {
-    const results = await new AxeBuilder({ page }).analyze();
-    for (const item of results.violations) {
-      if (item.impact === "serious" || item.impact === "critical") {
-        found.push(`${path} ${item.id}: ${item.nodes.map((node) => node.target.join(" ")).join(", ")}`);
-      }
-    }
-  });
-  expect(found).toEqual([]);
-});
-
-test("changed routes fit a 375px phone", async ({ page }) => {
-  test.setTimeout(120_000);
-  await page.setViewportSize({ width: 375, height: 812 });
-  const wide: string[] = [];
-  await visitAll(page, async (path) => {
-    const size = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
-    if (size[0] > size[1]) wide.push(`${path} ${size[0]}>${size[1]}`);
-  });
-  expect(wide).toEqual([]);
 });

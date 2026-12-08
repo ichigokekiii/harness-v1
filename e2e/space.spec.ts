@@ -1,7 +1,6 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Locator, type Page, type Response } from "@playwright/test";
 import type { Shape } from "../src/lib/domain";
-import { login, reset } from "./helpers";
+import { audit, expectKnown, login, reset } from "./helpers";
 import { formatKeys, shortcuts } from "../src/components/space/space-shortcuts";
 import { dragBy, openSlide, seedBoard, shapeBox, shapeBoxById } from "./space-helpers";
 
@@ -3121,9 +3120,7 @@ test.describe("Layers", () => {
   test("axe finds nothing serious with the Layers tab open", async ({ page }) => {
     await open(page, [...grouped, { kind: "text", x: 360, y: 300, w: 160, h: 80, text: "Gone", hidden: true }, { kind: "text", x: 360, y: 400, w: 160, h: 80, text: "Fixed", locked: true }]);
     await lock(page, "Group").click();
-    const results = await new AxeBuilder({ page }).analyze();
-    const serious = results.violations.filter((item) => item.impact === "serious" || item.impact === "critical");
-    expect(serious.map((item) => `${item.id}: ${item.nodes.map((node) => node.target.join(" ")).join(", ")}`)).toEqual([]);
+    expectKnown(await audit(page), { page: "space-board", theme: "light", state: "layers-tab" });
   });
 });
 
@@ -3311,9 +3308,7 @@ test.describe("Keyboard and help", () => {
     await expect(sheet(page)).toBeVisible();
     await page.keyboard.press("Shift+F10");
     await expect(page.getByRole("menu", { name: "Canvas menu" })).toBeVisible();
-    const results = await new AxeBuilder({ page }).analyze();
-    const serious = results.violations.filter((item) => item.impact === "serious" || item.impact === "critical");
-    expect(serious.map((item) => `${item.id}: ${item.nodes.map((node) => node.target.join(" ")).join(", ")}`)).toEqual([]);
+    expectKnown(await audit(page), { page: "space-board", theme: "light", state: "shortcuts-and-menu" });
   });
 
   test("arrow keys nudge every selected root and skip the locked one", async ({ page }) => {

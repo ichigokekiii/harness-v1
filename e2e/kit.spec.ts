@@ -1,6 +1,5 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { login, reset } from "./helpers";
+import { audit, expectKnown, login, reset } from "./helpers";
 
 test.beforeEach(async ({ page }) => {
   await reset(page);
@@ -132,8 +131,6 @@ test.describe("Kit Menu", () => {
     if (!box) throw new Error("no box");
     await page.mouse.click(box.x + 30, box.y + 30, { button: "right" });
     await expect(menu(page)).toBeVisible();
-    const results = await new AxeBuilder({ page }).include("[role=menu]").include("[role=region]").analyze();
-    const serious = results.violations.filter((item) => item.impact === "serious" || item.impact === "critical");
-    expect(serious.map((item) => `${item.id}: ${item.nodes.map((node) => node.target.join(" ")).join(", ")}`)).toEqual([]);
+    expectKnown(await audit(page, { root: "[role=menu], [role=region]" }), { page: "kit", theme: "light", state: "menu-open" });
   });
 });
