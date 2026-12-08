@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { stripMarkers } from "../src/lib/markdown-citations";
 import { login, reset } from "./helpers";
 
@@ -410,6 +410,35 @@ test.describe("chat", () => {
       await page.keyboard.press("Escape");
       await expect(page.getByRole("menu")).toHaveCount(0);
       await expect(page.getByRole("button", { name: "Stop" })).toBeVisible();
+    });
+
+    test("Esc in the help sheet or the phone menu closes only that, and the answer goes on", async ({ page }) => {
+      await login(page, "faculty");
+      await page.goto("/chat/thread-ecosystems?pace=500");
+      await page.getByLabel("Message").fill("Tell me more about ecosystems.");
+      await page.getByRole("button", { name: "Send" }).click();
+      const stop = page.getByRole("button", { name: "Stop" });
+      await expect(stop).toBeVisible();
+      const answer = page.locator("article").last();
+      const escCloses = async (dialog: Locator) => {
+        await expect(dialog).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(dialog).toHaveCount(0);
+        // Wait for the answer to change before reading it: a stop changes it too, so a stopped one cannot slip by.
+        const before = (await answer.textContent()) ?? "";
+        await expect.poll(async () => (await answer.textContent()) ?? "").not.toBe(before);
+        await expect(page.getByText("Stopped", { exact: true })).toHaveCount(0);
+        await expect(stop).toBeVisible();
+      };
+      await page.locator('[data-mp-id="sidebar"]').getByRole("button", { name: /Demo Teacher/ }).click();
+      await page.getByRole("menuitem", { name: "Keyboard shortcuts" }).click();
+      await escCloses(page.getByRole("dialog", { name: "Keyboard shortcuts" }));
+      await page.setViewportSize({ width: 375, height: 812 });
+      await page.getByRole("button", { name: "Open menu" }).click();
+      await escCloses(page.getByRole("dialog", { name: "Menu" }));
+      // With nothing open, Esc still stops it.
+      await page.keyboard.press("Escape");
+      await expect(page.getByText("Stopped", { exact: true })).toBeVisible();
     });
 
     test("a saved chat opens at the top, and only a sent question follows the bottom", async ({ page }) => {
