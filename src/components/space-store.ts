@@ -161,6 +161,8 @@ type SpaceState = {
   selectedIds: string[];
   /** What the announcer says in place of the selection count, until the selection next changes. Not content. */
   message: string | null;
+  /** Counts the calls to `say`, so the same line twice is spoken twice. */
+  said: number;
   tool: Tool;
   /** The open right-click menu, or null. Not content. */
   contextMenu: ContextMenuState | null;
@@ -295,6 +297,7 @@ export const useSpace = create<SpaceState>((set, get) => ({
   slidesView: GRID,
   selectedIds: [],
   message: null,
+  said: 0,
   tool: "select",
   contextMenu: null,
   shortcutSheet: null,
@@ -329,7 +332,7 @@ export const useSpace = create<SpaceState>((set, get) => ({
     }));
   },
   setTool: (tool) => set({ tool }),
-  say: (message) => set({ message }),
+  say: (message) => set((state) => ({ message, said: state.said + 1 })),
   setGuides: (guides) => set((state) => (state.guides.length === 0 && guides.length === 0 ? state : { guides })),
   openContextMenu: (contextMenu) => set({ contextMenu }),
   closeContextMenu: () => set((state) => (state.contextMenu === null ? state : { contextMenu: null })),

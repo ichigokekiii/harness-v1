@@ -1,12 +1,13 @@
 "use client";
 
 import { Plus } from "@phosphor-icons/react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useToast } from "@/components/providers";
 import { useSpace } from "@/components/space-store";
-import { focusToReturn } from "@/components/space/space-commands";
+import { dropSlides, focusToReturn, reorderDrag } from "@/components/space/space-commands";
 import { SlideThumb } from "@/components/space/space-thumb";
-import { BOARD_FULL_NOTE, newShape } from "@/components/space/space-utils";
+import { BOARD_FULL_NOTE, DRAG_SLOP, newShape } from "@/components/space/space-utils";
+import { usePointerDrag } from "@/components/space/use-pointer-drag";
 import { Badge, Button } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import { isLocked } from "@/lib/space-ops";
@@ -28,9 +29,49 @@ function reach(element: HTMLElement) {
   element.scrollIntoView({ block: "nearest" });
 }
 
+/** Where a dragged slide would land: before the slide at `at` in the deck, shown by a bar in the grid's own pixels. */
+type Drop = { at: number; bar: { left: number; top: number; width: number; height: number } };
+
+/** In pixels: half the gap between two tiles (`gap-3`), where the drop bar is centered, and the bar's thickness. */
+const HALF_GAP = 6;
+const BAR = 4;
+
+/**
+ * The drop for a pointer over the grid, or null when it is outside the scrolling area. Reads the tiles' layout places,
+ * so the tile that is being carried still counts where it started.
+ */
+function dropFor(root: HTMLElement, content: HTMLElement, x: number, y: number): Drop | null {
+  const view = root.getBoundingClientRect();
+  const tiles = tilesIn(root);
+  const last = tiles.at(-1);
+  if (!last || x < view.left || x > view.right || y < view.top || y > view.bottom) return null;
+  const origin = content.getBoundingClientRect();
+  const point = { x: x - origin.left, y: y - origin.top };
+  // With one column the order runs down, so a slide is passed at its middle height. Otherwise it runs across, then down.
+  const column = tiles.length < 2 || tiles[0]?.offsetTop !== tiles[1]?.offsetTop;
+  const found = tiles.findIndex((tile) =>
+    column
+      ? point.y < tile.offsetTop + tile.offsetHeight / 2
+      : point.y < tile.offsetTop - HALF_GAP || (point.y <= tile.offsetTop + tile.offsetHeight + HALF_GAP && point.x < tile.offsetLeft + tile.offsetWidth / 2),
+  );
+  const at = found < 0 ? tiles.length : found;
+  const next = tiles[at];
+  const previous = tiles[at - 1];
+  // Past the end of a row the bar stays on that row, after its last slide.
+  const after = !next || (!column && previous !== undefined && point.y < next.offsetTop - HALF_GAP);
+  const tile = (after ? previous : next) ?? last;
+  const edge = HALF_GAP + BAR / 2;
+  const bar = column
+    ? { left: tile.offsetLeft, top: after ? tile.offsetTop + tile.offsetHeight + HALF_GAP - BAR / 2 : tile.offsetTop - edge, width: tile.offsetWidth, height: BAR }
+    : { left: after ? tile.offsetLeft + tile.offsetWidth + HALF_GAP - BAR / 2 : tile.offsetLeft - edge, top: tile.offsetTop, width: BAR, height: tile.offsetHeight };
+  return { at, bar };
+}
+
 /**
  * Slides as a grid: one numbered tile per slide, in deck order, then Add slide. A click selects, Enter or a double-click opens.
  * The tiles are one tab stop: the arrows, Home and End move focus between them, and the selection stays until Space or a click.
+ * A tile dragged past the slop lifts and follows the pointer, a bar shows where it will land, and letting go reorders in one step.
+ * Esc, or letting go outside the grid, changes nothing.
  * On a phone the board is view-only, so a tap opens and there is nothing to add.
  */
 export function SpaceSlidesGrid({ phone }: { phone: boolean }) {
@@ -45,14 +86,27 @@ export function SpaceSlidesGrid({ phone }: { phone: boolean }) {
   const say = useSpace((state) => state.say);
   const toast = useToast();
   const root = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const drag = usePointerDrag();
+  /** The slide being carried, and where it would land. */
+  const [carried, setCarried] = useState<{ id: string; drop: Drop | null } | null>(null);
+  /** The press became a drag, so the click that ends it is not a click. */
+  const wasDrag = useRef(false);
   /** The tile that last had focus: the grid's one tab stop. */
   const [focused, setFocused] = useState<string | null>(null);
   const deck = board ? slides(board.shapes) : [];
   const order = deck.map((slide) => slide.id);
   const stop = focused && order.includes(focused) ? focused : (order.find((id) => selectedIds.includes(id)) ?? order[0]);
 
-  // Focus that sat on something this change removed (a deleted slide, the empty state's Add slide) is put back in the grid.
   const orderKey = order.join("|");
+
+  // React keeps focus on a tile that a reorder moves, and keeps the scroll where it was: follow the tile.
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active.dataset.slideId) active.scrollIntoView({ block: "nearest" });
+  }, [orderKey]);
+
+  // Focus that sat on something this change removed (a deleted slide, the empty state's Add slide) is put back in the grid.
   const seen = useRef(orderKey);
   useEffect(() => {
     // Only a change moves focus: opening a board takes none.
@@ -80,10 +134,69 @@ export function SpaceSlidesGrid({ phone }: { phone: boolean }) {
     say(`Slide ${deck.length + 1} added`);
   }
 
+  /** Follows a press on a tile. Under the slop it stays a click; past it the tile is carried until it is let go. */
+  function startDrag(event: React.PointerEvent<HTMLDivElement>, id: string) {
+    const tile = event.currentTarget;
+    const scroller = root.current;
+    const sheet = content.current;
+    // A finger scrolls the grid, and Shift picks slides.
+    if (phone || event.button !== 0 || event.shiftKey || event.pointerType === "touch" || !scroller || !sheet) return;
+    const origin = { x: event.clientX, y: event.clientY, scroll: scroller.scrollTop };
+    let pointer = { x: origin.x, y: origin.y };
+    let travelled = false;
+    const follow = () => {
+      // Scrolling with the wheel moves the grid under the pointer, so the tile makes up the difference.
+      tile.style.transform = `translate(${pointer.x - origin.x}px, ${pointer.y - origin.y + scroller.scrollTop - origin.scroll}px)`;
+      setCarried({ id, drop: dropFor(scroller, sheet, pointer.x, pointer.y) });
+    };
+    const clear = () => {
+      scroller.removeEventListener("scroll", follow);
+      reorderDrag.cancel = null;
+      tile.style.transform = "";
+      setCarried(null);
+    };
+    const cancel = drag(
+      {
+        onMove: (ev) => {
+          pointer = { x: ev.clientX, y: ev.clientY };
+          if (!travelled) {
+            if (Math.hypot(pointer.x - origin.x, pointer.y - origin.y) < DRAG_SLOP) return;
+            travelled = true;
+            wasDrag.current = true;
+            reorderDrag.cancel = cancel;
+            scroller.addEventListener("scroll", follow);
+          }
+          follow();
+        },
+        onEnd: ({ released, event: up }) => {
+          if (!travelled) return;
+          const drop = released && up ? dropFor(scroller, sheet, up.clientX, up.clientY) : null;
+          clear();
+          if (drop) dropSlides(id, drop.at);
+        },
+        onCancel: clear,
+        onLost: clear,
+      },
+      { element: tile, pointerId: event.pointerId },
+    );
+  }
+
+  /** What is lifted: the carried slide, and the rest of the selection when it is one of them. */
+  const lifting = carried ? (selectedIds.includes(carried.id) ? selectedIds : [carried.id]) : [];
+  const swallow = (event: React.MouseEvent) => {
+    // `detail` is 0 for a click made with the keyboard, which no drag ends in.
+    if (wasDrag.current && event.detail > 0) event.stopPropagation();
+  };
+
   return (
     <div
       ref={root}
-      className="@container absolute inset-0 scroll-pt-4 scroll-pb-28 select-none overflow-y-auto"
+      className="@container absolute inset-0 scroll-pt-4 scroll-pb-28 select-none overflow-x-hidden overflow-y-auto"
+      onPointerDownCapture={() => {
+        wasDrag.current = false;
+      }}
+      onClickCapture={swallow}
+      onDoubleClickCapture={swallow}
       onClick={(event) => {
         // A plain click on the empty grid clears the selection, as on the canvas.
         if (event.shiftKey || (event.target instanceof Element && event.target.closest('[role="option"], button'))) return;
@@ -110,7 +223,7 @@ export function SpaceSlidesGrid({ phone }: { phone: boolean }) {
       }}
     >
       {/* The bottom padding keeps the last row clear of the tool pill and the history buttons. */}
-      <div className="p-4 pb-32">
+      <div ref={content} className="relative p-4 pb-32">
         {deck.length === 0 ? (
           <div className="flex flex-col items-center gap-1 px-4 py-16 text-center">
             <p className="text-14 font-medium text-ink">No slides yet.</p>
@@ -134,10 +247,15 @@ export function SpaceSlidesGrid({ phone }: { phone: boolean }) {
                     aria-selected={selected}
                     tabIndex={slide.id === stop ? 0 : -1}
                     data-slide-id={slide.id}
+                    data-lifted={carried?.id === slide.id || undefined}
                     className={cn(
                       "flex min-w-0 cursor-pointer flex-col gap-1.5 rounded-lg border bg-panel p-1.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink",
                       selected ? "border-ink ring-1 ring-ink" : "border-line hover:border-ink/30",
+                      carried?.id === slide.id ? "relative z-10 cursor-grabbing shadow-pop" : lifting.includes(slide.id) && "opacity-50",
                     )}
+                    onPointerDown={(event) => startDrag(event, slide.id)}
+                    // The browser's own drag would take the pointer away.
+                    onDragStart={(event) => event.preventDefault()}
                     onClick={(event) => {
                       if (phone) openSlide(slide.id);
                       else if (event.shiftKey) toggleSelect(slide.id);
@@ -186,6 +304,7 @@ export function SpaceSlidesGrid({ phone }: { phone: boolean }) {
             )}
           </div>
         )}
+        {carried?.drop ? <div className="pointer-events-none absolute z-20 rounded-full bg-ink" style={carried.drop.bar} data-drop-bar aria-hidden="true" /> : null}
       </div>
     </div>
   );

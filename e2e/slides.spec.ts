@@ -659,7 +659,260 @@ test.describe("Grid keyboard", () => {
     expect(await clear()).toBe(true);
   });
 });
-test.describe("Reorder", () => {});
+test.describe("Reorder", () => {
+  const names = ["Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta"];
+  const deck: Partial<Shape>[] = names.map((name, index) => ({ kind: "frame", x: 80 + index * 700, y: 80, w: 640, h: 360, text: `${name} slide`, slide: true }));
+  const canvasOf = (page: Page) => page.getByRole("region", { name: "Canvas" });
+  const grid = (page: Page) => page.getByRole("listbox", { name: "Slides" });
+  const tiles = (page: Page) => grid(page).getByRole("option");
+  const tile = (page: Page, name: string) => grid(page).getByRole("option", { name: new RegExp(name) });
+  const picked = (page: Page) => grid(page).locator('[aria-selected="true"]');
+  const said = (page: Page) => page.locator("[data-space-announcer]");
+  const bar = (page: Page) => canvasOf(page).locator("[data-drop-bar]");
+  const lifted = (page: Page) => grid(page).locator("[data-lifted]");
+  const undo = (page: Page) => canvasOf(page).getByRole("group", { name: "History and zoom" }).getByRole("button", { name: "Undo" });
+  /** The grid reads this way: each number with its slide. */
+  const reads = (page: Page, order: string[]) => expect(tiles(page)).toHaveText(order.map((name, index) => new RegExp(`${index + 1}\\s*${name} slide$`)));
+
+  async function open(page: Page, shapes: Partial<Shape>[] = deck) {
+    await login(page, "faculty");
+    const boardId = await seedBoard(page, shapes, { mode: "slides" });
+    await page.goto(`/space/${boardId}`);
+    await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
+    await expect(canvasOf(page)).toBeVisible();
+    return boardId;
+  }
+
+  const boxOf = async (page: Page, name: string) => {
+    const box = await tile(page, name).boundingBox();
+    if (!box) throw new Error(`No tile for ${name}`);
+    return box;
+  };
+
+  /** Presses on a tile and carries it over the left or right part of another. The button stays down. */
+  async function carry(page: Page, from: string, over: string, side: "left" | "right" = "left") {
+    const start = await boxOf(page, from);
+    const end = await boxOf(page, over);
+    await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(end.x + end.width * (side === "left" ? 0.25 : 0.75), end.y + end.height / 2, { steps: 8 });
+  }
+
+  test("drag slide 3 before slide 1 renumbers and is one Undo", async ({ page }) => {
+    await open(page);
+    await reads(page, names);
+    await expect(undo(page)).toBeDisabled();
+    await carry(page, "Gamma", "Alpha");
+    await expect(lifted(page)).toHaveCount(1);
+    await expect(bar(page)).toBeVisible();
+    // The bar stands just before the slide it will land before.
+    const first = await boxOf(page, "Alpha");
+    const mark = await bar(page).boundingBox();
+    expect(mark && mark.x + mark.width <= first.x && mark.x > first.x - 12 && Math.abs(mark.height - first.height) < 2).toBe(true);
+    // Nothing moves until the button comes up.
+    await reads(page, names);
+    await page.mouse.up();
+    await reads(page, ["Gamma", "Alpha", "Beta", "Delta", "Epsilon", "Zeta"]);
+    await expect(bar(page)).toHaveCount(0);
+    await expect(lifted(page)).toHaveCount(0);
+    await expect(picked(page)).toHaveText([/Gamma/]);
+    await expect(said(page)).toHaveText("Slide moved to position 1 of 6");
+    await expect(tile(page, "Gamma")).toBeFocused();
+    await undo(page).click();
+    await reads(page, names);
+    await expect(undo(page)).toBeDisabled();
+
+    // After the last slide, and off the grid, which drops nothing.
+    await carry(page, "Alpha", "Zeta", "right");
+    await page.mouse.up();
+    await reads(page, ["Beta", "Gamma", "Delta", "Epsilon", "Zeta", "Alpha"]);
+    await undo(page).click();
+    await carry(page, "Beta", "Delta");
+    await page.mouse.move(8, 8, { steps: 4 });
+    await expect(bar(page)).toHaveCount(0);
+    await page.mouse.up();
+    await reads(page, names);
+    await expect(undo(page)).toBeDisabled();
+    // A press that travels less than 4 px is a click.
+    const box = await boxOf(page, "Delta");
+    await page.mouse.move(box.x + 40, box.y + 40);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 42, box.y + 41);
+    await expect(lifted(page)).toHaveCount(0);
+    await page.mouse.up();
+    await expect(picked(page)).toHaveText([/Delta/]);
+    // The next click after a drag is a click again, and a double-click still opens.
+    await tile(page, "Beta").click();
+    await expect(picked(page)).toHaveText([/Beta/]);
+    await tile(page, "Beta").dblclick();
+    await expect(page.getByRole("button", { name: "All slides" })).toBeVisible();
+  });
+
+  test("Alt+Up and Alt+Down keep focus on the moved slide", async ({ page }) => {
+    await open(page);
+    await tile(page, "Gamma").click();
+    for (const [key, order, at] of [
+      ["Alt+ArrowDown", ["Alpha", "Beta", "Delta", "Gamma", "Epsilon", "Zeta"], 4],
+      ["Alt+ArrowDown", ["Alpha", "Beta", "Delta", "Epsilon", "Gamma", "Zeta"], 5],
+      ["Alt+ArrowUp", ["Alpha", "Beta", "Delta", "Gamma", "Epsilon", "Zeta"], 4],
+    ] as const) {
+      await page.keyboard.press(key);
+      await reads(page, [...order]);
+      await expect(tile(page, "Gamma")).toBeFocused();
+      await expect(tile(page, "Gamma")).toHaveAttribute("tabindex", "0");
+      await expect(said(page)).toHaveText(`Slide moved to position ${at} of 6`);
+    }
+    // The focused slide is the one that moves, even when another was selected.
+    await page.keyboard.press("Home");
+    await expect(tile(page, "Alpha")).toBeFocused();
+    await page.keyboard.press("Alt+ArrowDown");
+    await reads(page, ["Beta", "Alpha", "Delta", "Gamma", "Epsilon", "Zeta"]);
+    await expect(tile(page, "Alpha")).toBeFocused();
+    await expect(picked(page)).toHaveText([/Alpha/]);
+    // In an open slide the keys do nothing.
+    await tile(page, "Alpha").press("Enter");
+    await page.keyboard.press("Alt+ArrowDown");
+    await page.getByRole("button", { name: "All slides" }).click();
+    await reads(page, ["Beta", "Alpha", "Delta", "Gamma", "Epsilon", "Zeta"]);
+  });
+
+  test("a slide moved by keyboard stays in view", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 700 });
+    await open(page, Array.from({ length: 15 }, (_, index) => ({ kind: "frame" as const, x: 80, y: 80 + index * 400, w: 640, h: 360, text: `Slide text ${index + 1}`, slide: true })));
+    const moved = grid(page).getByRole("option", { name: /Slide text 1$/ });
+    await moved.focus();
+    const clear = async () => {
+      const bar = await page.getByRole("toolbar", { name: "Canvas tools" }).boundingBox();
+      const box = await moved.boundingBox();
+      const stage = await canvasOf(page).boundingBox();
+      return Boolean(bar && box && stage && box.y >= stage.y && box.y + box.height <= bar.y);
+    };
+    for (let at = 2; at <= 15; at += 1) {
+      await page.keyboard.press("Alt+ArrowDown");
+      await expect(said(page)).toHaveText(`Slide moved to position ${at} of 15`);
+      await expect(moved).toBeFocused();
+      expect(await clear(), `position ${at}`).toBe(true);
+    }
+  });
+
+  test("two selected slides move together", async ({ page }) => {
+    await open(page);
+    await tile(page, "Beta").click();
+    await tile(page, "Gamma").click({ modifiers: ["Shift"] });
+    await page.keyboard.press("Alt+ArrowDown");
+    await reads(page, ["Alpha", "Delta", "Beta", "Gamma", "Epsilon", "Zeta"]);
+    await expect(picked(page)).toHaveText([/Beta/, /Gamma/]);
+    await expect(tile(page, "Gamma")).toBeFocused();
+    await expect(said(page)).toHaveText("Slide moved to position 3 of 6");
+    // Dragging either of them takes both.
+    await carry(page, "Gamma", "Zeta", "right");
+    await page.mouse.up();
+    await reads(page, ["Alpha", "Delta", "Epsilon", "Zeta", "Beta", "Gamma"]);
+    await expect(picked(page)).toHaveText([/Beta/, /Gamma/]);
+    await expect(said(page)).toHaveText("Slide moved to position 5 of 6");
+    await undo(page).click();
+    await reads(page, ["Alpha", "Delta", "Beta", "Gamma", "Epsilon", "Zeta"]);
+  });
+
+  test("the first slide says so", async ({ page }) => {
+    await open(page);
+    await tiles(page).first().focus();
+    // Every line the live region puts in the page, repeats included: a screen reader speaks what is added.
+    await said(page).evaluate((node) => {
+      const heard: string[] = [];
+      Object.assign(window, { heard });
+      new MutationObserver((records) => {
+        for (const record of records) for (const added of record.addedNodes) if (added.textContent) heard.push(added.textContent);
+      }).observe(node, { childList: true, subtree: true });
+    });
+    const heard = () => page.evaluate(() => (window as unknown as { heard: string[] }).heard);
+    await page.keyboard.press("Alt+ArrowUp");
+    await expect(said(page)).toHaveText("This is the first slide.");
+    await page.keyboard.press("Alt+ArrowUp");
+    await expect.poll(heard).toEqual(["This is the first slide.", "This is the first slide."]);
+    await reads(page, names);
+    await expect(undo(page)).toBeDisabled();
+    await page.keyboard.press("End");
+    await page.keyboard.press("Alt+ArrowDown");
+    await expect(said(page)).toHaveText("This is the last slide.");
+    await reads(page, names);
+  });
+
+  test("Esc cancels a drag", async ({ page }) => {
+    await open(page);
+    await tile(page, "Beta").click();
+    await tile(page, "Delta").click({ modifiers: ["Shift"] });
+    await carry(page, "Gamma", "Alpha");
+    await expect(bar(page)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(bar(page)).toHaveCount(0);
+    await expect(lifted(page)).toHaveCount(0);
+    await page.mouse.up();
+    // The order, the selection and the history are as they were.
+    await reads(page, names);
+    await expect(picked(page)).toHaveText([/Beta/, /Delta/]);
+    await expect(undo(page)).toBeDisabled();
+    // Esc is the editor's again.
+    await page.keyboard.press("Escape");
+    await expect(picked(page)).toHaveCount(0);
+  });
+
+  test("children and a hidden frame stay put", async ({ page }) => {
+    const boardId = await open(page, [
+      { kind: "frame", x: 80, y: 80, w: 640, h: 360, slide: true },
+      { kind: "text", parentId: "seed-1", x: 20, y: 20, w: 300, h: 60, text: "Alpha slide" },
+      { kind: "frame", x: 780, y: 80, w: 640, h: 360, slide: true, hidden: true },
+      { x: 20, y: 600 },
+      { kind: "frame", x: 1480, y: 80, w: 640, h: 360, slide: true },
+      { kind: "text", parentId: "seed-5", x: 20, y: 20, w: 300, h: 60, text: "Beta slide" },
+    ]);
+    await tile(page, "Beta").click();
+    await page.keyboard.press("Alt+ArrowUp");
+    await reads(page, ["Beta", "Alpha"]);
+    const stored = async () => {
+      const { board } = (await (await page.request.get(`/api/harness/boards/${boardId}`)).json()) as { board: Board };
+      return board.shapes.map((shape) => [shape.id, shape.parentId ?? "", shape.x, shape.y]);
+    };
+    // Only the two visible frames traded places in the list.
+    await expect.poll(stored).toEqual([
+      ["seed-5", "", 1480, 80],
+      ["seed-2", "seed-1", 20, 20],
+      ["seed-3", "", 780, 80],
+      ["seed-4", "", 20, 600],
+      ["seed-1", "", 80, 80],
+      ["seed-6", "seed-5", 20, 20],
+    ]);
+  });
+
+  test("a reload shows the new order", async ({ page }) => {
+    const boardId = await open(page);
+    await carry(page, "Zeta", "Alpha");
+    await page.mouse.up();
+    const order = ["Zeta", "Alpha", "Beta", "Gamma", "Delta", "Epsilon"];
+    await reads(page, order);
+    await expect
+      .poll(async () => {
+        const { board } = (await (await page.request.get(`/api/harness/boards/${boardId}`)).json()) as { board: Board };
+        return board.shapes.find((shape) => shape.kind === "frame")?.id;
+      })
+      .toBe("seed-6");
+    await page.reload();
+    await reads(page, order);
+  });
+
+  test("a phone does not drag", async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await open(page);
+    const start = await boxOf(page, "Beta");
+    await page.mouse.move(start.x + 40, start.y + 40);
+    await page.mouse.down();
+    await page.mouse.move(start.x + 40, start.y - 100, { steps: 6 });
+    await expect(lifted(page)).toHaveCount(0);
+    await expect(bar(page)).toHaveCount(0);
+    await page.mouse.up();
+    await reads(page, names);
+  });
+});
 test.describe("Present", () => {});
 test.describe("Frame presets", () => {});
 test.describe("Space home", () => {});

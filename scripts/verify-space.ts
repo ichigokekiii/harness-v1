@@ -1,15 +1,19 @@
 import { isDeepStrictEqual } from "node:util";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { LayerTree } from "../src/components/space/space-layers";
 import { type Draft, contentOf, nestParts, resetSpace, shouldLoad, snapshot, selectFlushable, selectPrimary, selectUnsaved, selectUnsynced, selectionRoots, useSpace } from "../src/components/space-store";
 import { enqueue } from "../src/components/space/save-queue";
 import { formatKeys, shortcutFor, shortcuts } from "../src/components/space/space-shortcuts";
 import { announcement } from "../src/components/space/space-announcer";
 import { FIT_PADDING, MAX_ZOOM, MIN_ZOOM, creationKind, normalizeDeg } from "../src/components/space/space-utils";
 import { runShortcut } from "../src/components/space/use-space-keys";
+import { dropSlides } from "../src/components/space/space-commands";
 import { type Board, type Shape, templateIds } from "../src/lib/domain";
 import { boundsOf, canvasLayout, firstSelectable, fitAllBounds, fitCamera, fitSelectionBounds, marqueeHits, placeIsFixed, resolveTarget, scopeOf, snapMove, snapResize, snapTargets, toLocal, toWorld, visibleShapes, worldBounds, worldDeltaToLocal, worldOf } from "../src/lib/space-geometry";
 import { alignShapes, cloneSubtrees, fitAllGroups, fitGroupBounds, groupShapes, holdsTopFrame, isHidden, isLocked, moveSelection, moveSibling, moveSiblings, simplifyStroke, strokeExtent, strokeToShape, toggleHidden, toggleLocked, ungroupShapes } from "../src/lib/space-ops";
 import { LOG_LIMIT, NO_FILE_NOTE, capLog, draftFrame, frameCount } from "../src/lib/space-log";
-import { GRID, moveSlides, needsReview, slideTitle, slides, viewOf } from "../src/lib/space-slides";
+import { GRID, deckSlides, moveSlides, needsReview, slideTitle, slides, viewOf } from "../src/lib/space-slides";
 import { splitFrame } from "../src/lib/space-parts";
 import { buildTemplate, framePresets, templates } from "../src/lib/space-templates";
 import { freshDb } from "../src/server/db";
@@ -2170,4 +2174,120 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   check("a locked slide stays and nothing is said", remove(deck, ["s3"]), []);
   check("a part inside a slide is not a slide", remove(deck, ["p1"]), []);
   check("Freeform says nothing", remove(deck, ["s2"], "freeform"), []);
+}
+
+// P4b.7 reorder: the two keys, what a move says, and one order for the grid, the exports and Layers
+{
+  const store = useSpace;
+  const frameOf = (id: string, extra: Partial<Shape> = {}) => shape(id, { kind: "frame", w: 640, h: 360, slide: true, text: `${id} words`, ...extra });
+  const deck = [frameOf("s1"), shape("kid", { kind: "text", parentId: "s1", text: "Typed title\nSecond line" }), frameOf("s2"), shape("loose"), frameOf("hid", { hidden: true }), frameOf("inner", { parentId: "s1" }), frameOf("s3", { text: "" })];
+  const board = () => {
+    const current = store.getState().board;
+    if (!current) throw new Error("no board");
+    return current;
+  };
+  const order = () => slides(board().shapes).map((item) => item.id);
+
+  check("the two reorder rows", shortcuts.filter((row) => row.id === "slide-earlier" || row.id === "slide-later"), [
+    { id: "slide-earlier", label: "Move slide earlier", keys: "Alt+ArrowUp", group: "View" },
+    { id: "slide-later", label: "Move slide later", keys: "Alt+ArrowDown", group: "View" },
+  ]);
+  const press = (init: Partial<KeyboardEvent>) => shortcutFor({ key: "", code: "", shiftKey: false, ctrlKey: false, metaKey: false, altKey: false, ...init } as KeyboardEvent);
+  check("Alt+Up and Alt+Down match", [press({ key: "ArrowUp", altKey: true }), press({ key: "ArrowDown", altKey: true })], ["slide-earlier", "slide-later"]);
+  check("a plain arrow is still a nudge, and more modifiers are nothing", [press({ key: "ArrowUp" }), press({ key: "ArrowUp", altKey: true, metaKey: true }), press({ key: "ArrowUp", altKey: true, shiftKey: true }), press({ key: "ArrowLeft", altKey: true })], ["nudge", null, null, null]);
+  check("a Mac shows arrows, other platforms the key names", [formatKeys("Alt+ArrowUp", true), formatKeys("Alt+ArrowDown", true), formatKeys("Alt+ArrowUp", false)], ["\u2325\u2191", "\u2325\u2193", "Alt+ArrowUp"]);
+
+  let prevented = 0;
+  const run = (id: "slide-earlier" | "slide-later") =>
+    runShortcut(id, { preventDefault: () => void (prevented += 1), repeat: false, target: null, key: "" } as unknown as KeyboardEvent, { onSave: () => undefined, notify: () => {} });
+  const state = () => [order(), store.getState().past.length, store.getState().message];
+
+  resetSpace();
+  run("slide-earlier");
+  check("with no board the key does nothing", store.getState().board, null);
+
+  store.getState().load(boardOf(deck, "slides"));
+  store.getState().select(["s2"]);
+  prevented = 0;
+  run("slide-earlier");
+  check("Alt+Up moves the slide, says where, and takes the key", [...state(), prevented], [["s2", "s1", "s3"], 1, "Slide moved to position 1 of 3", 1]);
+  const said = store.getState().said;
+  run("slide-earlier");
+  check("at the start it says so and records nothing", state(), [["s2", "s1", "s3"], 1, "This is the first slide."]);
+  run("slide-earlier");
+  check("the same line twice counts twice, so it is spoken again", store.getState().said - said, 2);
+  store.getState().select(["s3"]);
+  run("slide-later");
+  check("at the end it says so", state(), [["s2", "s1", "s3"], 1, "This is the last slide."]);
+  store.getState().select(["s2", "s1"]);
+  run("slide-later");
+  check("two slides move together, and the first of them is named", state(), [["s3", "s2", "s1"], 2, "Slide moved to position 2 of 3"]);
+
+  // A drop is given as the place in the deck to put the slides before.
+  const drop = (id: string, at: number) => {
+    dropSlides(id, at);
+    return [order(), store.getState().selectedIds];
+  };
+  store.getState().load(boardOf(deck, "slides"));
+  check("a dropped slide that was not selected becomes the selection", drop("s3", 0), [["s3", "s1", "s2"], ["s3"]]);
+  check("a drop is one step and says where", [store.getState().past.length, store.getState().message], [1, "Slide moved to position 1 of 3"]);
+  check("dropped beside itself it stays", [drop("s3", 1), store.getState().past.length], [[["s3", "s1", "s2"], ["s3"]], 1]);
+  store.getState().select(["s3", "s1"]);
+  check("a dropped selected slide takes the selection with it", drop("s1", 3), [["s2", "s3", "s1"], ["s3", "s1"]]);
+
+  store.getState().load(boardOf(deck, "freeform"));
+  store.getState().select(["s2"]);
+  run("slide-earlier");
+  check("Freeform ignores the keys", state(), [["s1", "s2", "s3"], 0, null]);
+  store.getState().load(boardOf(deck, "slides"));
+  store.getState().openSlide("s2");
+  run("slide-earlier");
+  check("so does an open slide", state(), [["s1", "s2", "s3"], 0, null]);
+
+  // Both exports read this list.
+  check("the exports get every visible top-level frame, with its name and its words", deckSlides(deck), [
+    { id: "s1", title: "Typed title", body: "Typed title\nSecond line" },
+    { id: "s2", title: "s2 words", body: "s2 words" },
+    { id: "s3", title: "Slide 3", body: "" },
+  ]);
+
+  // One order: the slides, the export list and the top-level frames of Layers, after every kind of change.
+  const layers = (shapes: Shape[]) => {
+    // Every frame row is named "Frame", so each shape is handed over as a text named by its id. The order depends only on the list.
+    const rows = shapes.map((item): Shape => ({ ...item, kind: "text", text: item.id }));
+    const html = renderToStaticMarkup(createElement(LayerTree, { shapes: rows, selectedIds: [], onSelect: () => {}, onToggle: () => {} }));
+    const named = Array.from(html.matchAll(/aria-label="Layer ([^"]+)"/g), (match) => match[1]);
+    const frames = new Set(slides(shapes).map((item) => item.id));
+    // Layers lists the top of the stack first: the deck read from the end.
+    return named.filter((id) => frames.has(id ?? "")).reverse();
+  };
+  const agree = (step: string) => {
+    const { shapes } = board();
+    check(`${step}: exports`, deckSlides(shapes).map((item) => item.id), order());
+    check(`${step}: Layers`, layers(shapes), order());
+  };
+  store.getState().load(boardOf([frameOf("s1"), frameOf("s2"), shape("loose"), frameOf("s3"), frameOf("s4")], "slides"));
+  agree("load");
+  const changes: [string, () => void][] = [
+    ["reorder", () => void (store.getState().select(["s4"]), store.getState().moveSlides({ index: 0 }))],
+    ["delete", () => void (store.getState().select(["s2"]), store.getState().removeSelected())],
+    ["hide", () => void (store.getState().select(["s1"]), store.getState().toggleHide())],
+    ["duplicate", () => void (store.getState().select(["s4"]), duplicateSelection())],
+    ["paste", () => void (store.getState().select(["s3"]), copySelection(), pasteClipboard())],
+    ["bring forward", () => void (store.getState().select(["s4"]), store.getState().arrange("forward"))],
+    ["undo", () => store.getState().undo()],
+    ["redo", () => store.getState().redo()],
+  ];
+  for (const [step, change] of changes) {
+    const before = board().shapes;
+    change();
+    check(`${step} changed the board`, board().shapes === before, false);
+    agree(step);
+  }
+
+  // One order is also the stacking order (question 9).
+  store.getState().load(boardOf([frameOf("s1"), frameOf("s2"), frameOf("s3")], "freeform"));
+  store.getState().select(["s1"]);
+  store.getState().arrange("forward");
+  check("in Freeform, Bring forward on a frame moves it one slide later", order(), ["s2", "s1", "s3"]);
 }

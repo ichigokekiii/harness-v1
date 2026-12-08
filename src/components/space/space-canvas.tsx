@@ -10,15 +10,12 @@ import { SpaceGuides } from "@/components/space/space-guides";
 import { ShapeView } from "@/components/space/space-shape";
 import { SpaceSlidesGrid } from "@/components/space/space-slides-grid";
 import { CanvasToolbar, ZoomControls } from "@/components/space/space-toolbar";
-import { DRAW_FREEFORM_NOTE, FREEFORM_ONLY_NOTE, MAX_STROKE_POINTS, STROKE_STEP, STROKE_WIDTH, creationKind, newShape } from "@/components/space/space-utils";
+import { DRAG_SLOP, DRAW_FREEFORM_NOTE, FREEFORM_ONLY_NOTE, MAX_STROKE_POINTS, STROKE_STEP, STROKE_WIDTH, creationKind, newShape } from "@/components/space/space-utils";
 import { usePointerDrag } from "@/components/space/use-pointer-drag";
 import { Button } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import { marqueeHits, resolveTarget, scopeOf } from "@/lib/space-geometry";
 import { isLocked, simplifyStroke, strokeToShape } from "@/lib/space-ops";
-
-/** A press that travels less than this many screen pixels is a click, not a drag. */
-const DRAG_SLOP = 4;
 
 export function SpaceCanvas({ phone, hidden, onGenerate, onRevise }: { phone: boolean; hidden: boolean; onGenerate: () => void; onRevise: () => void }) {
   const board = useSpace((state) => state.board)!;

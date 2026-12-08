@@ -276,6 +276,25 @@ test.describe("Shape model", () => {
     await expect(page.locator(".print-root")).not.toContainText("Nested slide");
   });
 
+  test("after a reorder the print articles follow the new order", async ({ page }) => {
+    await login(page, "faculty");
+    const boardId = await seedBoard(
+      page,
+      [
+        { kind: "frame", x: 40, y: 40, w: 640, h: 360, text: "First printed", slide: true },
+        { kind: "frame", x: 740, y: 40, w: 640, h: 360, text: "Left out", hidden: true },
+        { kind: "frame", x: 1440, y: 40, w: 640, h: 360, text: "Second printed", slide: true },
+      ],
+      { mode: "slides", title: "Print order" },
+    );
+    await page.goto(`/space/${boardId}`);
+    const articles = page.locator(".print-root article");
+    await expect(articles).toHaveText(["First printed", "Second printed"]);
+    await page.getByRole("listbox", { name: "Slides" }).getByRole("option", { name: /Second printed/ }).click();
+    await page.keyboard.press("Alt+ArrowUp");
+    await expect(articles).toHaveText(["Second printed", "First printed"]);
+  });
+
   test("the server refuses an unknown shape kind and accepts ellipse and group", async ({ page }) => {
     await login(page, "faculty");
     const boardId = await seedBoard(page, [{ x: 10, y: 10 }]);

@@ -4,11 +4,11 @@ import type { useToast } from "@/components/providers";
 import { type ClipResult, copySelection, cutSelection, duplicateSelection, pasteClipboard } from "@/components/space-clipboard";
 import { type Draft, selectLayout, selectOpenSlide, selectionRoots, useSpace } from "@/components/space-store";
 import type { ShortcutId } from "@/components/space/space-shortcuts";
-import { BOARD_FULL_NOTE, FRAMES_TOP_NOTE, FRAME_IN_SLIDE_NOTE, FREEFORM_ONLY_NOTE, GRID_TOOLS_NOTE, LOCKED_NOTE, creationKind, newShape } from "@/components/space/space-utils";
+import { BOARD_FULL_NOTE, FIRST_SLIDE_NOTE, FRAMES_TOP_NOTE, FRAME_IN_SLIDE_NOTE, FREEFORM_ONLY_NOTE, GRID_TOOLS_NOTE, LAST_SLIDE_NOTE, LOCKED_NOTE, creationKind, newShape } from "@/components/space/space-utils";
 import type { Shape, Tool } from "@/lib/domain";
 import { type CanvasLayout, fitSelectionBounds, toLocal, toWorld } from "@/lib/space-geometry";
 import { isLocked } from "@/lib/space-ops";
-import { slides } from "@/lib/space-slides";
+import { type SlideMove, slides } from "@/lib/space-slides";
 
 /**
  * The edits that a key chord and the right-click menu both run. One function per command, so the two cannot differ: the shortcut id dispatches
@@ -101,6 +101,59 @@ function bringBack(before: Shape[], left: Shape[], step: Draft | undefined, epoc
     });
     return shapes.length === draft.shapes.length ? draft : { ...draft, shapes };
   });
+}
+
+/** The reorder drag in the grid, while there is one. The key handler hears Esc before the grid could, so the drag leaves its cancel here. */
+export const reorderDrag: { cancel: (() => void) | null } = { cancel: null };
+
+/** Moves the selected slides in the deck as one step, and says where they went or why they could not. */
+function moveSelectedSlides(to: SlideMove): void {
+  const { board, moveSlides, say } = useSpace.getState();
+  if (!board) return;
+  const before = slides(board.shapes);
+  const result = moveSlides(to);
+  switch (result) {
+    case "done": {
+      const { board: after, selectedIds } = useSpace.getState();
+      const deck = slides(after?.shapes ?? []);
+      // Of the selected slides, the first one that changed place.
+      const at = deck.findIndex((slide, index) => selectedIds.includes(slide.id) && before[index]?.id !== slide.id);
+      say(`Slide moved to position ${at + 1} of ${deck.length}`);
+      return;
+    }
+    case "first":
+      say(FIRST_SLIDE_NOTE);
+      return;
+    case "last":
+      say(LAST_SLIDE_NOTE);
+      return;
+    case "nothing":
+      return;
+    default:
+      result satisfies never;
+  }
+}
+
+/** Alt+Up and Alt+Down. The slide with focus is the one that moves: one outside the selection becomes the selection first. */
+export function moveSlidesByKey(to: "earlier" | "later", target: EventTarget | null): void {
+  const tile = typeof Element !== "undefined" && target instanceof Element ? target.closest("[data-slide-id]")?.getAttribute("data-slide-id") : null;
+  const { selectedIds, select } = useSpace.getState();
+  if (tile && !selectedIds.includes(tile)) select([tile]);
+  moveSelectedSlides(to);
+}
+
+/**
+ * A dragged slide let go before the slide at `at` in the deck as it was (the deck's length: after the last one).
+ * A dragged slide outside the selection becomes the selection; a selected one takes the others with it.
+ */
+export function dropSlides(id: string, at: number): void {
+  const { selectedIds, select } = useSpace.getState();
+  if (!selectedIds.includes(id)) select([id]);
+  const { board, selectedIds: moved } = useSpace.getState();
+  if (!board) return;
+  // `moveSlides` counts the place among the slides that stay.
+  const index = slides(board.shapes).slice(0, at).filter((slide) => !moved.includes(slide.id)).length;
+  moveSelectedSlides({ index });
 }
 
 /** Why a command was refused: Slides is not Freeform, a slide cannot go into a group, or the board is full. Null for a result that is not a refusal. */

@@ -44,6 +44,13 @@ export const FRAMES_TOP_NOTE = "Frames stay on the board's top level.";
 /** What Paste and Duplicate say when the copies would not fit: the server holds at most `MAX_SHAPES` shapes per board. */
 export const BOARD_FULL_NOTE = "Board is full.";
 
+/** What a slide that cannot move further says. */
+export const FIRST_SLIDE_NOTE = "This is the first slide.";
+export const LAST_SLIDE_NOTE = "This is the last slide.";
+
+/** A press that travels less than this many screen pixels is a click, not a drag. */
+export const DRAG_SLOP = 4;
+
 /** What Slides says when the Draw tool is used there: Slides only shows frames, so a stroke would not appear. */
 export const DRAW_FREEFORM_NOTE = "Switch to Freeform to draw.";
 

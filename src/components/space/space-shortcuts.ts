@@ -48,6 +48,8 @@ export const shortcuts = [
   { id: "context-menu-alt", label: "Open the menu for the selection", keys: "ContextMenu", group: "View" },
   { id: "nudge", label: "Nudge the selection, or pan the view when nothing is selected", keys: "Arrows", group: "View" },
   { id: "nudge-large", label: "Nudge by 10, or pan by 200", keys: "Shift+Arrows", group: "View" },
+  { id: "slide-earlier", label: "Move slide earlier", keys: "Alt+ArrowUp", group: "View" },
+  { id: "slide-later", label: "Move slide later", keys: "Alt+ArrowDown", group: "View" },
   { id: "pan-hold", label: "Pan while held", keys: "Space+Drag", group: "View" },
   { id: "shortcuts", label: "Show or hide this list", keys: "?", group: "View" },
 ] as const satisfies readonly Row[];
@@ -117,19 +119,20 @@ export function isMacPlatform() {
   return typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 }
 
-/** `Mod+Shift+Z` as "⌘⇧Z" on macOS and "Ctrl+Shift+Z" elsewhere. Delete is "⌫" on macOS. */
+/** `Mod+Shift+Z` as "⌘⇧Z" on macOS and "Ctrl+Shift+Z" elsewhere. Delete is "⌫" and the up and down arrows are glyphs on macOS. */
 export function formatKeys(keys: string, mac: boolean): string {
   const parts = keys.split("+");
   if (!mac) return parts.map((part) => (part === "Mod" ? "Ctrl" : part)).join("+");
   const glyph: Record<string, string> = { Mod: "⌘", Shift: "⇧", Alt: "⌥" };
+  const keyGlyph: Record<string, string> = { Delete: "⌫", ArrowUp: "↑", ArrowDown: "↓" };
   let lead = "";
   let index = 0;
   while (index < parts.length - 1 && glyph[parts[index]]) {
     lead += glyph[parts[index]];
     index += 1;
   }
-  // The key itself: the backspace glyph is what a Mac shows for Delete.
-  return lead + parts.slice(index).map((part) => (part === "Delete" ? "⌫" : part)).join("+");
+  // The key itself, as a Mac shows it.
+  return lead + parts.slice(index).map((part) => keyGlyph[part] ?? part).join("+");
 }
 
 /** The keys of a row as shown to people: "F", "⌘Z" on macOS, "Ctrl+Z" elsewhere. */

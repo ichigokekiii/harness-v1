@@ -18,6 +18,11 @@ export function slideTitle(shapes: Shape[], frame: Shape): string {
   return line ?? `Slide ${slides(shapes).findIndex((slide) => slide.id === frame.id) + 1}`;
 }
 
+/** What both exports print, in deck order: each slide's name in the grid, and its words as typed. */
+export function deckSlides(shapes: Shape[]): { id: string; title: string; body: string }[] {
+  return slides(shapes).map((frame) => ({ id: frame.id, title: slideTitle(shapes, frame), body: frameCopy(shapes, frame) }));
+}
+
 /** What the Slides canvas shows: the grid of every slide, or one open slide. */
 export type SlidesView = { kind: "grid" } | { kind: "slide"; id: string };
 

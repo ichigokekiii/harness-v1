@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 import type { ClipResult } from "@/components/space-clipboard";
 import { selectLayout, useSpace } from "@/components/space-store";
-import { DONE_NOTE, type Notify, closeShortcutSheet, deleteSelection, openContextMenuAtSelection, openShortcutSheet, placeArmedShape, refusalNote, runCommand, toolRefusalNow } from "@/components/space/space-commands";
+import { DONE_NOTE, type Notify, closeShortcutSheet, deleteSelection, moveSlidesByKey, openContextMenuAtSelection, openShortcutSheet, placeArmedShape, refusalNote, reorderDrag, runCommand, toolRefusalNow } from "@/components/space/space-commands";
 import { type ShortcutId, shortcutFor } from "@/components/space/space-shortcuts";
 import { FREEFORM_ONLY_NOTE, SLIDE_PLACE_NOTE } from "@/components/space/space-utils";
 import type { Tool } from "@/lib/domain";
@@ -16,7 +16,7 @@ const NUDGE_KEY = "nudge";
 
 /** Keys that change the board or save it. While a pointer drag is changing the board live they do nothing, or the drag would record a second step. */
 const EDIT_IDS: readonly ShortcutId[] = [
-  "save", "undo", "redo", "redo-alt", "cut", "paste", "duplicate", "group", "ungroup", "bring-forward", "send-backward", "bring-to-front", "send-to-back", "lock", "hide", "delete", "nudge", "nudge-large", "place-armed", "select-all",
+  "save", "undo", "redo", "redo-alt", "cut", "paste", "duplicate", "group", "ungroup", "bring-forward", "send-backward", "bring-to-front", "send-to-back", "lock", "hide", "delete", "nudge", "nudge-large", "place-armed", "select-all", "slide-earlier", "slide-later",
 ];
 
 /** Keys that act once per press: a held key repeats, and a repeat of these would pile up copies or flicker a toggle. */
@@ -66,7 +66,8 @@ export function runShortcut(id: ShortcutId, event: KeyboardEvent, ctx: { onSave:
     return;
   }
   // A drag that is still changing the board live would record a second step from an edit or a save made under it.
-  if (state.gesturing && EDIT_IDS.includes(id)) {
+  // So would one made while a slide is being carried to a new place.
+  if ((state.gesturing || reorderDrag.cancel) && EDIT_IDS.includes(id)) {
     event.preventDefault();
     return;
   }
@@ -175,6 +176,12 @@ export function runShortcut(id: ShortcutId, event: KeyboardEvent, ctx: { onSave:
       runCommand(id);
       return;
     case "deselect":
+      // Esc during a reorder drag drops the drag, and nothing else.
+      if (reorderDrag.cancel) {
+        event.preventDefault();
+        reorderDrag.cancel();
+        return;
+      }
       // Esc closes the open sheet first, and leaves the selection alone.
       if (state.shortcutSheet) {
         event.preventDefault();
@@ -197,6 +204,12 @@ export function runShortcut(id: ShortcutId, event: KeyboardEvent, ctx: { onSave:
       if (!selectedIds.length) return;
       event.preventDefault();
       deleteSelection(ctx.notify);
+      return;
+    // Only the grid reorders. The chord is taken everywhere, so it never scrolls a panel instead.
+    case "slide-earlier":
+    case "slide-later":
+      event.preventDefault();
+      if (selectLayout(state) === "grid") moveSlidesByKey(id === "slide-earlier" ? "earlier" : "later", event.target);
       return;
     case "nudge":
     case "nudge-large": {
