@@ -142,7 +142,8 @@ const shapeCheck = z
     locked: z.boolean().optional(),
     hidden: z.boolean().optional(),
     generated: z.literal(true).optional(),
-    cite: z.object({ docId: z.string().max(MAX_TEXT), title: z.string().max(MAX_TEXT), page: z.number().int().positive() }).optional(),
+    // The chip puts `docId` into a link, and encoding a malformed one (a lone surrogate) would throw. Document ids are plain.
+    cite: z.object({ docId: z.string().max(MAX_TEXT).regex(/^[A-Za-z0-9_-]+$/), title: z.string().max(MAX_TEXT), page: z.number().int().positive() }).optional(),
     text: z.string().max(MAX_TEXT).optional(),
     fill: z.string().max(200).optional(),
     parentId: z.string().nullable().optional(),

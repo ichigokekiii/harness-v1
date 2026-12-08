@@ -32,7 +32,7 @@ test.describe("Data fields", () => {
     const status = async (data: object) => (await page.request.put(`/api/harness/boards/${boardId}`, { data })).status();
     const step = (items: unknown) => ({ log: [{ id: "log-1", kind: "step", label: "Drafted 1 frame", state: "done", items }] });
 
-    for (const extra of [{ generated: false }, { generated: null }, { cite: null }, { cite: { ...cite, page: 0 } }, { cite: { ...cite, page: 1.5 } }, { cite: { docId: "d", page: 1 } }, { cite: { ...cite, title: "x".repeat(100_001) } }]) {
+    for (const extra of [{ generated: false }, { generated: null }, { cite: null }, { cite: { ...cite, page: 0 } }, { cite: { ...cite, page: 1.5 } }, { cite: { docId: "d", page: 1 } }, { cite: { ...cite, title: "x".repeat(100_001) } }, { cite: { ...cite, docId: "" } }, { cite: { ...cite, docId: "\ud800" } }, { cite: { ...cite, docId: "doc one" } }, { cite: { ...cite, docId: "../doc" } }]) {
       expect(await status({ shapes: [{ ...shape, ...extra }] }), JSON.stringify(extra).slice(0, 80)).toBe(400);
     }
     for (const href of ["library/doc", "https://example.test", "javascript:alert(1)", "//example.test", "/\\example.test", "/\t/example.test", "/\n/example.test", "/\r\\example.test", "/library/a b", "/library\u0000", "/library\u007f"]) {
