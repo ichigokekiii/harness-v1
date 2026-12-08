@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { audit, noOverflow } from "./helpers";
+import { audit, dialogKeys, focusWalk, noOverflow, nontextContrast } from "./helpers";
 
 // Planted defects, kept on purpose: if audit() stops seeing one of these, the whole sweep is blind to it.
 
@@ -68,4 +68,121 @@ test("the layout default title and an empty title report title", async ({ page }
   expect(await rules(page, doc(body, "It's Tabi"))).toEqual(["title"]);
   // Axe reports a missing title too.
   expect(await rules(page, doc(body, ""))).toEqual(["document-title", "title"]);
+});
+
+// The keyboard and non-text checks. A strong ring by default, so each plant below is the only defect on its page.
+const keyed = (body: string) => doc(`<style>:focus-visible{outline:2px solid #000;outline-offset:2px}button,input,select{margin:12px;height:40px}</style><main><h1>Sample</h1>${body}</main>`);
+const walk = async (page: Page, body: string) => {
+  await page.setContent(keyed(body));
+  const found = await focusWalk(page, 20);
+  const names = (list: typeof found.light) => list.map((finding) => `${finding.rule} ${finding.nodes}`);
+  return { light: names(found.light), dark: names(found.dark), walked: found.walked, complete: found.complete };
+};
+
+test("a page with visible, uncovered tab stops has no walk finding", async ({ page }) => {
+  const file = "<style>.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}label:focus-within{box-shadow:0 0 0 2px #000}</style><label style='display:inline-block;padding:8px'>Upload<input class='sr-only' type='file'></label>";
+  // A date input takes several Tabs of its own (day, month, year, picker), which is not a trap.
+  expect(await walk(page, `<button>One</button><input aria-label='Two' style='border:1px solid #555'>${file}<input type='date' aria-label='Day'><button>Last</button>`)).toEqual({ light: [], dark: [], walked: 5, complete: true });
+});
+
+test("a button with its outline removed reports focus-visible", async ({ page }) => {
+  expect((await walk(page, "<button>One</button><button style='outline:none'>Two</button>")).light).toEqual(["focus-visible 1"]);
+});
+
+test("a ring that was there before focus is not a focus indicator", async ({ page }) => {
+  expect((await walk(page, "<button style='outline:none;box-shadow:0 0 0 1px #000'>One</button>")).light).toEqual(["focus-visible 1"]);
+});
+
+test("a button under a fixed bar reports focus-obscured", async ({ page }) => {
+  expect((await walk(page, "<button>One</button><div style='position:fixed;left:0;right:0;bottom:0;height:80px;background:#000'></div><button style='position:fixed;left:20px;bottom:10px'>Two</button><div style='position:fixed;left:0;right:0;bottom:0;height:80px;background:#000'></div>")).light).toEqual(["focus-obscured 1"]);
+});
+
+test("a control that swallows Tab reports focus-trap", async ({ page }) => {
+  expect((await walk(page, "<button onkeydown='if(event.key===\"Tab\")event.preventDefault()'>One</button><button>Two</button>")).light).toEqual(["focus-trap 1"]);
+});
+
+test("Tab sent back to an earlier control reports focus-trap", async ({ page }) => {
+  const back = "if(event.key===\"Tab\"){event.preventDefault();document.getElementById(\"b\").focus()}";
+  expect((await walk(page, `<button>One</button><button id='b'>Two</button><button onkeydown='${back}'>Three</button><button>Four</button>`)).light).toEqual(["focus-trap 1"]);
+});
+
+test("a pale focus ring reports nontext-contrast in each theme it is pale in", async ({ page }) => {
+  const theme = "<script>document.documentElement.classList.add('light')</script><style>.dark body{background:#000;color:#fff}.pale:focus-visible{outline-color:#ddd}.night:focus-visible{outline-color:#222}</style>";
+  const pale = await walk(page, `${theme}<button class='pale'>One</button><button class='night' style='background:none'>Two</button>`);
+  expect(pale.light).toEqual(["nontext-contrast 1"]);
+  expect(pale.dark).toEqual(["nontext-contrast 1"]);
+  // #ddd shows on black and not on white. #222 shows on white and not on black.
+  const found = await focusWalk(page, 20);
+  expect([found.light, found.dark].map((list) => list[0]?.targets.map((target) => target.split(" ")[0]))).toEqual([["button[One]"], ["button[Two]"]]);
+});
+
+const contrast = async (page: Page, body: string) => {
+  await page.setContent(keyed(body));
+  return (await nontextContrast(page.locator("body"))).flatMap((finding) => finding.targets.map((target) => `${finding.rule} ${target.replace(/ [\d.]+:1$/, "")}`));
+};
+
+test("a strong input border and focus cue pass nontext-contrast", async ({ page }) => {
+  const body = "<style>.own:focus{outline:none;border-color:#000!important}</style><input aria-label='Ring' style='border:1px solid #666'><input class='own' aria-label='Border' style='border:1px solid #777'><select aria-label='Pick' style='border:1px solid #666'><option>One</option></select><button>Go</button>";
+  await page.setContent(keyed(body));
+  // A mouse click first, as the state sweep does before it measures.
+  await page.getByRole("button", { name: "Go" }).click();
+  expect(await nontextContrast(page.locator("body"))).toEqual([]);
+});
+
+test("a pale input border reports nontext-contrast", async ({ page }) => {
+  expect(await contrast(page, "<input aria-label='Sample' style='border:1px solid #ddd'>")).toEqual(["nontext-contrast input[Sample] border"]);
+});
+
+test("a pale focus cue reports nontext-contrast", async ({ page }) => {
+  const body = "<style>input:focus{outline:none;border-color:#aaa!important}</style><input aria-label='Sample' style='border:1px solid #666'><textarea aria-label='Bare' style='outline:none;border:0'></textarea>";
+  await page.setContent(keyed(body));
+  // #aaa on white is 2.32:1. No change at all is 1:1.
+  expect((await nontextContrast(page.locator("body")))[0]?.targets).toEqual(["input[Sample] focus 2.32:1", "textarea[Bare] focus 1.00:1"]);
+});
+
+test("a borderless input inside a wrapper that shows a strong ring passes", async ({ page }) => {
+  const body = "<style>div:focus-within{box-shadow:0 0 0 2px #000}</style><div><textarea aria-label='Sample' style='outline:none;border:0'></textarea></div>";
+  expect(await contrast(page, body)).toEqual([]);
+});
+
+// A dialog and the button that opens it. `trap`, `esc` and `back` turn each behaviour off.
+const popup = async (page: Page, has: { trap: boolean; esc: boolean; back: boolean }) => {
+  await page.setContent(
+    keyed(`<button id="open">Open</button><button>Behind</button><div id="box" role="dialog" aria-label="Sample" hidden><button id="a">First</button><button id="b">Last</button></div>
+<script>
+const get = (id) => document.getElementById(id);
+get("open").onclick = () => { get("box").hidden = false; get("a").focus(); };
+get("box").onkeydown = (event) => {
+  if (${has.trap} && event.key === "Tab") { event.preventDefault(); (document.activeElement === get("a") ? get("b") : get("a")).focus(); }
+  if (${has.esc} && event.key === "Escape") { get("box").hidden = true; if (${has.back}) get("open").focus(); }
+};
+</script>`),
+  );
+  const opener = page.getByRole("button", { name: "Open" });
+  await opener.click();
+  const found = await dialogKeys(page, { dialog: page.getByRole("dialog", { name: "Sample" }), opener, modal: true });
+  return found.map((finding) => `${finding.rule} ${finding.nodes}`);
+};
+
+test("a dialog that traps Tab, closes on Esc and returns focus passes", async ({ page }) => {
+  expect(await popup(page, { trap: true, esc: true, back: true })).toEqual([]);
+});
+
+test("a dialog that Tab walks out of reports focus-trap", async ({ page }) => {
+  expect(await popup(page, { trap: false, esc: true, back: true })).toEqual(["focus-trap 1"]);
+});
+
+test("a dialog that Esc does not close reports focus-trap", async ({ page }) => {
+  expect(await popup(page, { trap: true, esc: false, back: true })).toEqual(["focus-trap 1"]);
+});
+
+test("a dialog that drops focus on close reports focus-return", async ({ page }) => {
+  expect(await popup(page, { trap: true, esc: true, back: false })).toEqual(["focus-return 1"]);
+});
+
+test("a native modal dialog passes", async ({ page }) => {
+  await page.setContent(keyed("<button id='open' onclick='document.querySelector(\"dialog\").showModal()'>Open</button><dialog aria-label='Sample'><button>First</button><button>Last</button></dialog>"));
+  const opener = page.getByRole("button", { name: "Open" });
+  await opener.click();
+  expect(await dialogKeys(page, { dialog: page.getByRole("dialog", { name: "Sample" }), opener, modal: true })).toEqual([]);
 });

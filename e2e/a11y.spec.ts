@@ -1,11 +1,11 @@
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { roles } from "../src/lib/domain";
 import { canVisit, navigation, ruleFor } from "../src/lib/rbac";
 import { known } from "./a11y-known";
-import { audit, expectKnown, login, reset } from "./helpers";
-import { accountOf, exempt, pages, type PageDef } from "./routes";
+import { audit, expectKnown, focusWalk, login, nontextContrast, reset, visit, type Theme } from "./helpers";
+import { accountOf, exempt, keysState, pages, schools, schoolState, states, walkState, type PageDef } from "./routes";
 
 test.beforeEach(async ({ page }) => {
   await reset(page);
@@ -14,14 +14,16 @@ test.beforeEach(async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
 });
 
-/** Loads a row and waits until it has drawn: the right URL, the row's loaded content, no skeleton left. */
-async function visit(page: Page, row: PageDef) {
-  await page.goto(row.path);
-  await expect(page).toHaveURL((url) => url.pathname === row.path);
-  for (const text of row.ready) await expect(page.locator("#content, main").getByText(text).first(), `${row.name} has loaded "${text}"`).toBeAttached();
-  await expect(page.locator(".animate-pulse")).toHaveCount(0);
-  // The server sends the sign-in card faded out; hydration shows it. Read before that, its contrast is meaningless.
-  if (row.name === "login") await expect(page.locator('[data-mp-id="login-form"]')).toHaveCSS("opacity", "1");
+const themes = ["light", "dark"] as const;
+/** The school palettes change these and nothing but colour, so their pass keeps only the colour rules. */
+const COLOUR_RULES = ["color-contrast", "link-in-text-block", "nontext-contrast"];
+
+/** What next-themes does for attribute="class", without leaving the page. */
+async function theme(page: Page, to: Theme) {
+  await page.evaluate((name) => {
+    document.documentElement.classList.remove("light", "dark");
+    document.documentElement.classList.add(name);
+  }, to);
 }
 
 test("every page.tsx is in the table or exempt", () => {
@@ -48,10 +50,32 @@ test("the table covers each role's navigation and nothing a role may not open", 
   }
 });
 
-test("every known finding names a page that is audited", () => {
-  // "kit" is audited by kit.spec.ts, "all" by the title test below.
-  const names = new Set<string>([...pages.map((row) => row.name), "kit", "all"]);
-  expect(Object.keys(known).filter((key) => !names.has(key.slice(key.indexOf("@") + 1).split("/")[0] ?? ""))).toEqual([]);
+/** Every `page/theme` and `page/theme/state` some test compares with the ratchet. A key outside this set is never read. */
+function audited(): Set<string> {
+  // The title test below.
+  const found = new Set<string>(["all/light"]);
+  for (const row of pages) {
+    for (const name of themes) {
+      found.add(`${row.name}/${name}`);
+      found.add(`${row.name}/${name}/${walkState}`);
+      if (row.as !== "public") for (const school of schools) found.add(`${row.name}/${name}/${schoolState(school)}`);
+    }
+  }
+  for (const state of states) {
+    for (const name of state.themes ?? themes) found.add(`${state.on}/${name}/${state.name}`);
+    if (state.dialog) found.add(`${state.on}/light/${keysState(state.name)}`);
+  }
+  // The state audits other specs make, read from their source so a renamed one cannot leave its keys behind.
+  const specs = readdirSync(__dirname).filter((file) => file.endsWith(".spec.ts") && !file.startsWith("a11y"));
+  for (const file of specs) {
+    for (const [, page, name, state] of readFileSync(path.join(__dirname, file), "utf8").matchAll(/\{ page: "([^"]+)", theme: "([^"]+)", state: "([^"]+)" \}/g)) found.add(`${page}/${name}/${state}`);
+  }
+  return found;
+}
+
+test("every known finding names a page, theme and state that is audited", () => {
+  const where = audited();
+  expect(Object.keys(known).filter((key) => !where.has(key.slice(key.indexOf("@") + 1)))).toEqual([]);
 });
 
 test("a row whose data does not arrive fails instead of matching", async ({ page }) => {
@@ -85,10 +109,12 @@ for (const row of pages) {
     if (row.as !== "public") await login(page, row.as);
     await visit(page, row);
     const light = await audit(page);
-    // What next-themes does for attribute="class", without leaving the page.
-    await page.evaluate(() => document.documentElement.classList.replace("light", "dark"));
-    await expect(page.locator("html")).toHaveClass(/\bdark\b/);
+    await theme(page, "dark");
     const dark = await audit(page);
+    // After both audits: it moves focus through the fields.
+    dark.push(...(await nontextContrast(page.locator("body"))));
+    await theme(page, "light");
+    light.push(...(await nontextContrast(page.locator("body"))));
     // A phone loads the page at its own width, so load it again rather than shrinking the desktop one.
     for (const width of [375, 320]) {
       await page.setViewportSize({ width, height: 812 });
@@ -98,4 +124,59 @@ for (const row of pages) {
     expectKnown(light, { page: row.name, theme: "light" });
     expectKnown(dark, { page: row.name, theme: "dark" });
   });
+}
+
+for (const state of states) {
+  test(`${state.on} with ${state.name} matches the known findings`, async ({ page }) => {
+    test.setTimeout(90_000);
+    const row = pages.find((item) => item.name === state.on)!;
+    const width = state.width ?? 1440;
+    await page.setViewportSize({ width, height: width < 768 ? 812 : 900 });
+    await login(page, row.as);
+    await visit(page, row);
+    await state.open(page);
+    const shows = state.shows(page);
+    const found = new Map<Theme, Awaited<ReturnType<typeof audit>>>();
+    for (const name of state.themes ?? themes) {
+      await theme(page, name);
+      await expect(shows).toBeVisible();
+      found.set(name, await audit(page));
+      // Still open, so the audit read the state and not the page behind it.
+      await expect(shows).toBeVisible();
+    }
+    // After every audit: it moves focus and the mouse, which closes a preview. A state with no field of its own is left alone.
+    const fields = await shows.locator("input, textarea, select").count();
+    for (const [name, list] of found) {
+      await theme(page, name);
+      if (fields > 0) list.push(...(await nontextContrast(shows)));
+      expectKnown(list, { page: state.on, theme: name, state: state.name });
+    }
+  });
+}
+
+for (const role of roles) {
+  for (const school of schools) {
+    test(`${role} pages keep their contrast in the ${school} colours`, async ({ page }) => {
+      test.setTimeout(240_000);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await login(page, accountOf[role]);
+      const primary = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--primary"));
+      for (const row of pages.filter((item) => item.as === accountOf[role])) {
+        await visit(page, row);
+        const plain = await primary();
+        // The Settings switch only offers a person their own school, so set what it sets.
+        await page.evaluate((id) => (document.documentElement.dataset.school = id), school);
+        expect(await primary(), `${school} colours apply`).not.toBe(plain);
+        const light = await audit(page);
+        await theme(page, "dark");
+        const dark = await audit(page);
+        await theme(page, "light");
+        const walk = await focusWalk(page, 200);
+        expect(await primary(), `${school} colours stayed on`).not.toBe(plain);
+        const colour = (list: typeof light) => list.filter((finding) => COLOUR_RULES.includes(finding.rule));
+        expectKnown(colour([...light, ...walk.light]), { page: row.name, theme: "light", state: schoolState(school) });
+        expectKnown(colour([...dark, ...walk.dark]), { page: row.name, theme: "dark", state: schoolState(school) });
+      }
+    });
+  }
 }
