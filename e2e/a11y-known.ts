@@ -89,10 +89,4 @@ export const known: Record<string, number> = {
   "nontext-contrast@super-settings/light": 2,
   "overflow-1280@space-board/light/agent-log-open": 2,
   "overflow-1440@space-board/dark/present": 1,
-  "target-size@space-board/dark/open-slide": 1,
-  "target-size@space-board/light/agent-log-open": 2,
-  "target-size@space-board/light/layers-tab": 2,
-  "target-size@space-board/light/open-slide": 1,
-  "target-size@space-board/light/open-slide-citations": 1,
-  "target-size@space-board/light/shortcuts-and-menu": 2,
 };

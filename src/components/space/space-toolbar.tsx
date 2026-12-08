@@ -6,7 +6,7 @@ import { selectLayout, selectOpenSlide, useSpace } from "@/components/space-stor
 import { toolRefusal } from "@/components/space/space-commands";
 import { hintFor, keysFor, type ShortcutId } from "@/components/space/space-shortcuts";
 import { ToolIcon } from "@/components/space/tool-icon";
-import { frameTool, moveTool, type ShapeToolId, shapeTools, textTools, ZOOM_STEP } from "@/components/space/space-utils";
+import { frameEntryLabel, frameTool, moveTool, type ShapeToolId, shapeTools, textTools, ZOOM_STEP } from "@/components/space/space-utils";
 import { Menu, type MenuEntry } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import type { Tool } from "@/lib/domain";
@@ -17,7 +17,7 @@ const buttonClass = "inline-flex size-9 items-center justify-center rounded-lg t
 const quiet = "text-secondary hover:bg-soft hover:text-ink";
 /** A tool that is off still shows its title, which says why. */
 const off = "disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent";
-/** The narrow button beside a tool that opens its menu. */
+/** The narrow button beside a tool that opens its menu. It stays 16 px: the canvas menu offers the same on full-size targets. */
 const caretClass = "inline-flex h-9 w-4 items-center justify-center rounded-lg transition-colors";
 
 /**
@@ -70,6 +70,7 @@ export function CanvasToolbar({ phone, onGenerate }: { phone: boolean; onGenerat
   };
   /** A caret goes off with its tool button. */
   const caret = (list: "frames" | "shapes", label: string, tool: Tool) => {
+    const offers = list === "frames" ? framePresets.map((item) => frameEntryLabel(item.label)) : shapeTools.map((item) => item.label);
     const refusal = toolRefusal(tool, layout, slideLocked);
     const open = menu?.list === list;
     return (
@@ -81,6 +82,7 @@ export function CanvasToolbar({ phone, onGenerate }: { phone: boolean; onGenerat
         disabled={refusal !== null}
         aria-haspopup="menu"
         aria-expanded={open}
+        data-equivalent={`Canvas menu: ${offers.join("; ")}`}
         onClick={(event) => {
           const anchor = event.currentTarget;
           setMenu((current) => (current?.list === list ? null : { list, anchor }));

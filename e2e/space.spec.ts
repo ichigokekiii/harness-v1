@@ -2248,6 +2248,8 @@ test.describe("Groups", () => {
 });
 
 test.describe("Context menu", () => {
+  /** The empty Freeform canvas: Paste, Select all, three frame sizes and two shapes. */
+  const SHORT_MENU = 7;
   const cards: Partial<Shape>[] = [
     { x: 80, y: 80, w: 160, h: 80, text: "Card A" },
     { x: 140, y: 120, w: 160, h: 80, text: "Card B" },
@@ -2326,11 +2328,11 @@ test.describe("Context menu", () => {
     await expect(menuOf(page)).toBeVisible();
     const second = await menuOf(page).boundingBox();
     expect(second?.x).not.toBe(first?.x);
-    // On empty canvas: two items.
+    // On empty canvas: the short menu.
     const stage = await canvas.boundingBox();
     if (!stage) throw new Error("No canvas box");
     await page.mouse.click(stage.x + 24, stage.y + 24, { button: "right" });
-    await expect(menuOf(page).getByRole("menuitem")).toHaveCount(2);
+    await expect(menuOf(page).getByRole("menuitem")).toHaveCount(SHORT_MENU);
     await expect(item(page, /^Paste/)).toHaveAttribute("aria-disabled", "true");
     await expect(item(page, /^Select all/)).not.toHaveAttribute("aria-disabled", "true");
     await item(page, /^Select all/).click();
@@ -2393,7 +2395,7 @@ test.describe("Context menu", () => {
     await expect(shape(canvas, "seed-3")).toHaveAttribute("data-selected", "true");
     // Right-clicking it gets the short menu and leaves the selection.
     await rightClick(canvas, "seed-1");
-    await expect(menuOf(page).getByRole("menuitem")).toHaveCount(2);
+    await expect(menuOf(page).getByRole("menuitem")).toHaveCount(SHORT_MENU);
     await expect(shape(canvas, "seed-3")).toHaveAttribute("data-selected", "true");
     await page.keyboard.press("Escape");
     // Unlock from the menu: pick the locked shape from Layers, right-click it.
@@ -2477,11 +2479,40 @@ test.describe("Context menu", () => {
     await page.keyboard.press("Delete");
     await expect(shape(canvas, "seed-3")).toBeVisible();
     await page.keyboard.press("Escape");
-    // With nothing selected the menu opens in the middle of the canvas and holds Paste and Select all.
+    // With nothing selected the menu opens in the middle of the canvas and is the short one.
     await page.keyboard.press("Escape");
     await expect(canvas.locator('[data-selected="true"]')).toHaveCount(0);
     await page.keyboard.press("Shift+F10");
-    await expect(menuOf(page).getByRole("menuitem")).toHaveCount(2);
+    await expect(menuOf(page).getByRole("menuitem")).toHaveCount(SHORT_MENU);
+  });
+
+  // WCAG 2.5.8: the carets stay 16 px, so everything they open is also on the empty canvas's right-click menu, on 24 px targets.
+  test("the empty canvas menu offers every frame size and shape the carets do", async ({ page }) => {
+    const canvas = await open(page, cards.slice(0, 1));
+    const stage = await canvas.boundingBox();
+    if (!stage) throw new Error("No canvas box");
+    // The camera centres the one card, so the corner is empty.
+    const emptyMenu = () => page.mouse.click(stage.x + 24, stage.y + 24, { button: "right" });
+    for (const name of ["Frame sizes", "More shapes"]) await expect(page.getByRole("button", { name })).toHaveAttribute("data-equivalent", /^Canvas menu: /);
+    await emptyMenu();
+    await expect(menuOf(page).getByRole("menuitem")).toHaveText([/^Paste/, /^Select all/, "Frame: Slide 16:9", "Frame: A4 portrait", "Frame: Letter", /^Rectangle\s*R$/, /^Ellipse\s*O$/]);
+    for (const row of await menuOf(page).getByRole("menuitem").all()) expect((await row.boundingBox())?.height).toBeGreaterThanOrEqual(24);
+    await item(page, "Frame: Letter").click();
+    await expect(canvas).toHaveAttribute("data-tool", "frame");
+    await page.mouse.click(stage.x + 60, stage.y + 60);
+    await expect(page.getByRole("complementary", { name: "Inspector" }).getByText("Letter", { exact: true })).toBeVisible();
+    await emptyMenu();
+    await item(page, /^Ellipse/).click();
+    await expect(canvas).toHaveAttribute("data-tool", "ellipse");
+  });
+
+  test("an open slide's empty canvas menu offers the shapes and no frame sizes", async ({ page }) => {
+    const canvas = await open(page, [{ kind: "frame", x: 0, y: 0, w: 640, h: 360, text: "", slide: true }], { mode: "slides", slide: /Slide 1\b/ });
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Shift+F10");
+    await expect(menuOf(page).getByRole("menuitem")).toHaveText([/^Paste/, /^Select all/, /^Rectangle\s*R$/, /^Ellipse\s*O$/]);
+    await item(page, /^Rectangle/).click();
+    await expect(canvas).toHaveAttribute("data-tool", "rect");
   });
 
   test("a menu action is one undo step", async ({ page }) => {

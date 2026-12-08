@@ -25,6 +25,9 @@ export const shapeTools = [
 
 export type ShapeToolId = (typeof shapeTools)[number]["id"];
 
+/** A frame size in the canvas menu, where "Letter" alone would not say it is a frame. */
+export const frameEntryLabel = (size: string) => `Frame: ${size}`;
+
 /** What Slides says when someone tries a Freeform-only action: a marquee, snapping, align or group. One string, shared by every place that refuses. */
 export const FREEFORM_ONLY_NOTE = "Switch to Freeform to select several, snap, align or group.";
 

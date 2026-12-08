@@ -263,6 +263,8 @@ export function SpaceCanvas({ documents, phone, hidden, onGenerate, onRevise }: 
       ) : (
         <div
           className={cn("dots absolute inset-0 select-none", panning && "cursor-grab")}
+          // A right-click here opens that menu, which the pill's 16 px carets name as their equivalent.
+          data-menu-surface="Canvas menu"
           // Middle button, the hand tool and Space-hold pan from anywhere, over a shape too, so this runs before the shape sees the press.
           onPointerDownCapture={(event) => {
             if (phone) return;

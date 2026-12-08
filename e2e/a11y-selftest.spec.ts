@@ -31,6 +31,37 @@ test("two 16 px buttons side by side report target-size", async ({ page }) => {
   expect(found[0]?.nodes).toBe(2);
 });
 
+// WCAG 2.5.8's equivalent exception: two 16 px buttons that name a right-click menu doing the same on bigger targets.
+const equivalent = async (page: Page, items: { name: string; height: number }[], surface = true) => {
+  const small = "width:16px;height:16px;padding:0;border:0;font-size:10px";
+  const buttons = ["Rectangle", "Ellipse"].map((name) => `<button style="${small}" aria-label="${name} list" data-equivalent="Sample menu: ${name}">a</button>`).join("");
+  const rows = items.map((item) => `<button role="menuitem" data-label="${item.name}" style="display:block;width:120px;height:${item.height}px;padding:0">${item.name}</button>`).join("");
+  const open = surface ? `<div data-menu-surface="Sample menu" style="width:200px;height:100px" oncontextmenu="event.preventDefault();const m=document.getElementById('m');m.hidden=false;m.querySelector('button').focus()"></div>` : "";
+  const menu = `<div id="m" role="menu" aria-label="Sample menu" hidden onkeydown="if(event.key==='Escape')this.hidden=true">${rows}</div>`;
+  await page.setContent(doc(`<main><h1>Sample</h1><div style="display:flex">${buttons}</div>${open}${menu}</main>`));
+  const found = await audit(page);
+  // The audit closes what it opened.
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  return found.map((finding) => `${finding.rule} ${finding.targets.join(" | ")}`);
+};
+const both = [{ name: "Rectangle", height: 28 }, { name: "Ellipse", height: 28 }];
+
+test("a small target whose right-click equivalent is there is not flagged", async ({ page }) => {
+  expect(await equivalent(page, both)).toEqual([]);
+});
+
+test("a small target whose equivalent menu lacks its item is still flagged", async ({ page }) => {
+  expect(await equivalent(page, both.slice(0, 1))).toEqual(['target-size button[aria-label="Ellipse list"]']);
+});
+
+test("an equivalent item under 24 px does not count", async ({ page }) => {
+  expect(await equivalent(page, [both[0]!, { name: "Ellipse", height: 20 }])).toEqual(['target-size button[aria-label="Ellipse list"]']);
+});
+
+test("a named equivalent with no surface to open it does not count", async ({ page }) => {
+  expect(await equivalent(page, both, false)).toEqual(['target-size button[aria-label="Rectangle list"] | button[aria-label="Ellipse list"]']);
+});
+
 test("a clipped 600 px box at 375 reports overflow", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   const box = "<div style='overflow:hidden'><div id='wide' style='width:600px;height:20px'></div></div>";

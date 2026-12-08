@@ -3,17 +3,18 @@
 import { useToast } from "@/components/providers";
 import { useSpaceClipboard } from "@/components/space-clipboard";
 import { selectLayout, selectionRoots, slideRefusal, useSpace } from "@/components/space-store";
-import { type CommandId, deleteSelection, noteFor, refusalNote, runCommand } from "@/components/space/space-commands";
+import { type CommandId, deleteSelection, noteFor, refusalNote, runCommand, toolRefusalNow } from "@/components/space/space-commands";
 import { keysFor } from "@/components/space/space-shortcuts";
-import { FREEFORM_ONLY_NOTE } from "@/components/space/space-utils";
+import { FREEFORM_ONLY_NOTE, frameEntryLabel, shapeTools } from "@/components/space/space-utils";
 import { reviseTargets } from "@/components/space/use-agent-draft";
 import { Menu, type MenuEntry } from "@/components/ui/menu";
 import { groupShapes, isHidden, isLocked, lockHolders, moveSiblings, ungroupShapes } from "@/lib/space-ops";
+import { framePresets } from "@/lib/space-templates";
 
 /** The group id used only to ask whether a group could be made: a taken id would refuse, a free one never lands in the board. */
 const PROBE_ID = "group-probe";
 
-/** The right-click menu of the canvas. It shows the selection's actions, or Paste and Select all on the empty canvas. */
+/** The right-click menu of the canvas. It shows the selection's actions, or on the empty canvas Paste, Select all and what the pill's carets offer. */
 export function SpaceContextMenu({ onRevise }: { onRevise: () => void }) {
   const menu = useSpace((state) => state.contextMenu);
   const close = useSpace((state) => state.closeContextMenu);
@@ -37,7 +38,7 @@ export function SpaceContextMenu({ onRevise }: { onRevise: () => void }) {
     if (!menu || !board) return [];
     const { shapes, mode } = board;
     const paste: MenuEntry = { type: "item", label: "Paste", shortcut: keysFor("paste"), onSelect: () => run("paste"), disabled: !pasteable };
-    if (!menu.onShape) return [paste, { type: "item", label: "Select all", shortcut: keysFor("select-all"), onSelect: () => run("select-all"), disabled: shapes.length === 0 }];
+    if (!menu.onShape) return [paste, { type: "item", label: "Select all", shortcut: keysFor("select-all"), onSelect: () => run("select-all"), disabled: shapes.length === 0 }, ...addEntries()];
     const roots = selectionRoots(shapes, selectedIds);
     const slides = mode === "slides";
     const held = lockHolders(shapes);
@@ -78,6 +79,20 @@ export function SpaceContextMenu({ onRevise }: { onRevise: () => void }) {
       separator,
       { type: "item", label: "Generate from this", onSelect: onRevise, disabled: reviseTargets(shapes, selectedIds).length === 0 },
     ];
+  }
+
+  /**
+   * The sizes and shapes behind the pill's two carets, here on full-size targets because the carets are 16 px wide (WCAG 2.5.8).
+   * A tool that is off here is left out, so the grid of slides keeps the two items.
+   */
+  function addEntries(): MenuEntry[] {
+    const { pickFramePreset, setTool } = useSpace.getState();
+    const frames: MenuEntry[] = toolRefusalNow("frame") ? [] : framePresets.map((item) => ({ type: "item", label: frameEntryLabel(item.label), onSelect: () => pickFramePreset(item.id) }));
+    const shapeItems: MenuEntry[] = shapeTools
+      .filter((item) => !toolRefusalNow(item.id))
+      .map((item) => ({ type: "item", label: item.label, shortcut: keysFor(item.shortcut), onSelect: () => setTool(item.id) }));
+    const added = [...frames, ...shapeItems];
+    return added.length ? [{ type: "separator" }, ...added] : [];
   }
 
   return <Menu label="Canvas menu" at={menu ? { x: menu.x, y: menu.y } : null} entries={entries} onClose={close} restoreFocus={menu?.from ?? null} />;

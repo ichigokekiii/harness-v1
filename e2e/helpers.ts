@@ -54,6 +54,42 @@ export async function noOverflow(page: Page, root?: string): Promise<string[]> {
 }
 
 /**
+ * WCAG 2.5.8's equivalent exception. An undersized target with `data-equivalent="<menu>: item; item"` is not a finding when
+ * a right-click on `[data-menu-surface="<menu>"]` opens that menu with every item named, each on a target of 24 by 24 px or more.
+ * Returns the targets that are still findings.
+ */
+async function withoutEquivalent(page: Page, targets: string[]): Promise<string[]> {
+  const left: string[] = [];
+  for (const target of targets) {
+    const named = await page.locator(target).getAttribute("data-equivalent");
+    const [menu, items] = named?.split(/: (.*)/) ?? [];
+    if (!menu || !items || !(await offers(page, menu, items.split("; ")))) left.push(target);
+  }
+  return left;
+}
+
+async function offers(page: Page, name: string, items: string[]): Promise<boolean> {
+  const surface = page.locator(`[data-menu-surface="${name}"]`);
+  if ((await surface.count()) !== 1) return false;
+  const box = await surface.boundingBox();
+  if (!box) return false;
+  // The surface's own corner, so the event's target is the surface and not something drawn on it.
+  await surface.dispatchEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: box.x + 2, clientY: box.y + 2 });
+  const menu = page.getByRole("menu", { name, exact: true });
+  const opened = await menu.waitFor({ timeout: 2000 }).then(() => true, () => false);
+  if (!opened) return false;
+  const big = await menu.getByRole("menuitem").evaluateAll((rows) =>
+    rows.flatMap((row) => {
+      const size = row.getBoundingClientRect();
+      return size.width >= 24 && size.height >= 24 ? [row.getAttribute("data-label") ?? row.textContent?.trim() ?? ""] : [];
+    }),
+  );
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  return items.every((item) => big.includes(item));
+}
+
+/**
  * The one accessibility check: axe (WCAG 2.2 AA, serious and critical) plus overflow, main-count and title,
  * at the window's current size and theme. `root` narrows axe and overflow to part of the page.
  */
@@ -61,12 +97,17 @@ export async function audit(page: Page, opts: { root?: string; skipAxe?: boolean
   const still = await page.addStyleTag({ content: STILL });
   try {
     const found: Finding[] = [];
+    let small: string[] = [];
     if (!opts.skipAxe) {
       // options() replaces the whole option object, so withTags() has to come after it.
       const axe = new AxeBuilder({ page }).options({ rules: { "target-size": { enabled: true } } }).withTags(TAGS);
       const { violations } = await (opts.root ? axe.include(opts.root) : axe).analyze();
       for (const item of violations) {
         if (item.impact !== "serious" && item.impact !== "critical") continue;
+        if (item.id === "target-size") {
+          small = item.nodes.map((node) => node.target.join(" "));
+          continue;
+        }
         found.push({ rule: item.id, nodes: item.nodes.length, targets: item.nodes.map((node) => node.target.join(" ")) });
       }
     }
@@ -75,6 +116,8 @@ export async function audit(page: Page, opts: { root?: string; skipAxe?: boolean
     if (wide.length > 0) found.push({ rule: `overflow-${width}`, nodes: wide.length, targets: wide });
     if (mains !== 1) found.push({ rule: "main-count", nodes: 1, targets: [`${mains} main landmarks`] });
     if (title === "" || title === DEFAULT_TITLE) found.push({ rule: "title", nodes: 1, targets: [title === "" ? "empty title" : "the layout default"] });
+    // Last: it opens a menu, and everything above reads the page as it was.
+    found.push(...listed("target-size", await withoutEquivalent(page, small)));
     return found;
   } finally {
     await still.evaluate((node) => (node as ChildNode).remove());
