@@ -75,7 +75,12 @@ export const states: readonly StateDef[] = [
     name: "palette",
     on: "chat",
     open: async (page) => {
-      await searchRow(page).click();
+      // On a phone Search is in the menu drawer.
+      const menu = button("Open menu")(page);
+      if (await menu.isVisible()) {
+        await menu.click();
+        await named("Menu")(page).getByRole("button", { name: /^Search/ }).click();
+      } else await searchRow(page).click();
       await named("Command palette")(page).getByRole("link", { name: /Grade 7 ecosystems/ }).waitFor();
     },
     shows: named("Command palette"),
@@ -147,6 +152,8 @@ export const states: readonly StateDef[] = [
   {
     name: "shortcuts-and-menu",
     on: "space-board",
+    // A phone board is view-only: no keys and no canvas menu.
+    width: 1440,
     themes: ["dark"],
     open: async (page) => {
       await openSpaceSheet(page);

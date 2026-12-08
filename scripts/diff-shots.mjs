@@ -1,18 +1,25 @@
 // Usage: node scripts/diff-shots.mjs <dirA> <dirB>
-// Prints changed/same/missing per same-named PNG. Uses Playwright's Chromium canvas, no new dependency.
+// Prints changed/same/missing for every PNG name in either folder, and exits 1 if any is missing from one. Uses Playwright's Chromium canvas, no new dependency.
 import { chromium } from "@playwright/test";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 
 const [a, b] = process.argv.slice(2);
 if (!a || !b) { console.error("usage: diff-shots <dirA> <dirB>"); process.exit(1); }
-const names = (await readdir(b)).filter((n) => n.endsWith(".png")).sort();
+const list = async (dir) => new Set((await readdir(dir)).filter((n) => n.endsWith(".png")));
+const [inA, inB] = [await list(a), await list(b)];
+const names = [...new Set([...inA, ...inB])].sort();
+if (names.length === 0) { console.error("no PNGs in either folder"); process.exit(1); }
 const browser = await chromium.launch();
 const page = await browser.newPage();
 await page.goto("about:blank");
 for (const name of names) {
-  let left;
-  try { left = await readFile(path.join(a, name)); } catch { console.log(`missing ${name}`); continue; }
+  if (!inA.has(name) || !inB.has(name)) {
+    console.log(`missing ${name} in ${inA.has(name) ? b : a}`);
+    process.exitCode = 1;
+    continue;
+  }
+  const left = await readFile(path.join(a, name));
   const right = await readFile(path.join(b, name));
   const ratio = await page.evaluate(async ([l, r]) => {
     const load = (b64) => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = `data:image/png;base64,${b64}`; });
