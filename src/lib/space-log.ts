@@ -1,5 +1,5 @@
 import type { AgentEntry, Board, Cite, Shape } from "@/lib/domain";
-import { MAX_ITEMS, clipText } from "@/lib/space-limits";
+import { MAX_ITEMS, MAX_SHAPES, clipText } from "@/lib/space-limits";
 import { lockedIds, selectionRoots, subtreeIds } from "@/lib/space-ops";
 import { splitFrame } from "@/lib/space-parts";
 import { slideTitle, slides } from "@/lib/space-slides";
@@ -67,15 +67,24 @@ function rootOf(shapes: Shape[], shape: Shape): Shape {
   return parent ? rootOf(shapes, parent) : shape;
 }
 
-/** Tags the targets' words as a sample revision and marks the frame that holds each as generated. */
-function revised(shapes: Shape[], targets: Shape[]): Shape[] {
+/**
+ * Tags the targets' words as a sample revision and marks the frame that holds each as generated. A frame with no words at all gets
+ * `words` in a new text part: the editor never draws a frame's own text.
+ */
+function revised(shapes: Shape[], targets: Shape[], words: string, newId: () => string): Shape[] {
   const edited = new Set(targets.map((target) => target.id));
   const marked = new Set(targets.map((target) => rootOf(shapes, target)).filter((root) => root.kind === "frame").map((root) => root.id));
-  return shapes.map((shape) => {
-    if (!edited.has(shape.id) && !marked.has(shape.id)) return shape;
-    const next: Shape = edited.has(shape.id) ? { ...shape, text: clipText(`${shape.text} (Sample revision, check before use.)`) } : { ...shape };
+  return shapes.flatMap((shape) => {
+    if (!edited.has(shape.id) && !marked.has(shape.id)) return [shape];
+    const next: Shape = { ...shape };
     if (marked.has(shape.id)) next.generated = true;
-    return next;
+    if (!edited.has(shape.id)) return [next];
+    if (shape.kind === "frame" && !shape.text) {
+      // The part `splitFrame` would make, under an id of its own: an older part of this frame may sit in a group by now.
+      const part = splitFrame({ ...shape, parentId: undefined, image: undefined, text: words })[1];
+      return part ? [next, { ...part, id: `shape-${newId()}` }] : [next];
+    }
+    return [{ ...next, text: clipText(`${shape.text} (Sample revision, check before use.)`) }];
   });
 }
 
@@ -93,7 +102,9 @@ export function draftFrame(board: Board, said: string, newId: () => string, revi
   let drafted: Pick<Extract<AgentEntry, { kind: "step" }>, "label" | "items">;
   let sources: Cite[] = [];
   if (revise) {
-    shapes = revised(board.shapes, targets);
+    shapes = revised(board.shapes, targets, words || "Draft section", newId);
+    // The server refuses a board over its limit, and one refused save blocks every later one.
+    if (shapes.length > MAX_SHAPES) return { shapes: board.shapes, log: board.log };
     // A revised slide brings every chip on it. Anything else brings only its own, not its neighbors'.
     const edited = targets.map((target) => {
       const root = rootOf(board.shapes, target);

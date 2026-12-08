@@ -22,8 +22,8 @@ export function useAgentDraft() {
     if (next.log === board.log) return;
     // One commit, so one Undo takes back the whole draft: the shapes and the log together.
     commit((draft) => ({ ...draft, ...next }));
-    // A new frame is the first of the shapes a draft appends. A revision appends none and keeps the selection.
-    const added = next.shapes[board.shapes.length];
+    // A new frame is the first of the shapes a draft appends. A revision keeps the selection, even when it gives an empty slide a text part.
+    const added = revise ? undefined : next.shapes[board.shapes.length];
     if (added) select([added.id]);
     setPrompt("");
   }

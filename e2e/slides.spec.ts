@@ -457,6 +457,25 @@ test.describe("Slides grid", () => {
     await expect(grid(page).getByText("Draft-AI")).toHaveCount(0);
   });
 
+  test("Generate on an empty slide writes words the open slide shows", async ({ page }) => {
+    await open(page, []);
+    await add(page).click();
+    await page.getByLabel("Agent prompt").fill("Water cycle");
+    await pill(page, "Generate").click();
+    await expect(tiles(page)).toHaveCount(1);
+    await tiles(page).first().dblclick();
+    await expect(canvasOf(page).getByText("Water cycle", { exact: true })).toBeVisible();
+
+    // With nothing typed it still writes, and the open slide still shows it.
+    await back(page).click();
+    await add(page).click();
+    await pill(page, "Generate").click();
+    await expect(tiles(page)).toHaveCount(2);
+    await expect(tiles(page).nth(1)).toHaveAttribute("aria-selected", "true");
+    await tiles(page).nth(1).dblclick();
+    await expect(canvasOf(page).getByText("Draft section", { exact: true })).toBeVisible();
+  });
+
   test("the keyboard menu opens on the selected tile", async ({ page }) => {
     await open(page);
     await tile(page, /Beta/).click();

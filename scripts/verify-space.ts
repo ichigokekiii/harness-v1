@@ -2576,3 +2576,22 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   const own = [frameOf("s1", { text: "Own words" }), shape("grp", { kind: "group", parentId: "s1", y: 100 }), words("deep", "grp", "Grouped")];
   check("with no text part the frame's own words come first", bodyOf(own), "Own words\nGrouped");
 }
+
+// P4b.13 fix wave: Generate on an empty slide writes words the open slide draws
+{
+  const SUFFIX = " (Sample revision, check before use.)";
+  const shapes = [shape("e", { kind: "frame", w: 640, h: 360, fontSize: 24, fontWeight: 600 }), shape("f", { kind: "frame", w: 640, h: 360 }), shape("f-text", { kind: "text", parentId: "f", text: "Kept" })];
+  let made = 0;
+  const run = (board: Board, said: string, ids: string[]) => draftFrame(board, said, () => `n${++made}`, ids);
+  const said = run(boardOf(shapes, "slides"), "Water cycle", ["e"]);
+  const [frame, part] = said.shapes;
+  check("an empty slide takes the words in a text part of its own", [said.shapes.length, said.shapes.map((item) => item.id).slice(2), frame?.text, frame?.generated, part?.parentId, part?.kind, part?.text, part?.w, part?.h, "generated" in (part ?? {})], [4, ["f", "f-text"], "", true, "e", "text", "Water cycle", 592, 304, false]);
+  check("its id is new", [part?.id.startsWith("shape-"), new Set(said.shapes.map((item) => item.id)).size], [true, 4]);
+  check("it is logged as a revision", said.log.map((entry) => (entry.kind === "step" ? entry.label : entry.text)), ["Water cycle", "Draft section", "Check gaps", NO_FILE_NOTE]);
+  check("with no words it is a Draft section", run(boardOf(shapes, "slides"), "", ["e"]).shapes[1]?.text, "Draft section");
+  check("a second pass tags that part, and adds no other", run(boardOf(said.shapes, "slides"), "", ["e"]).shapes.map((item) => item.text), ["", `Water cycle${SUFFIX}`, "", "Kept"]);
+  check("a slide with words is only tagged", run(boardOf(shapes, "slides"), "Shorter", ["f"]).shapes.map((item) => item.text), ["", "", `Kept${SUFFIX}`]);
+  const full = boardOf([...shapes, ...Array.from({ length: MAX_SHAPES - shapes.length }, (_, index) => shape(`r${index}`))], "slides");
+  const refused = run(full, "Water cycle", ["e"]);
+  check("a full board takes no new part", [refused.shapes === full.shapes, refused.log === full.log], [true, true]);
+}
