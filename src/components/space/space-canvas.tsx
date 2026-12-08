@@ -247,9 +247,12 @@ export function SpaceCanvas({ phone, hidden, onGenerate, onRevise }: { phone: bo
   // An open slide draws only itself (and so what is inside it), where it is stored.
   const visible = board.shapes.filter((shape) => (openId ? shape.id === openId : !shape.parentId));
   const panning = tool === "hand" || spaceHeld;
+  // The pill comes before the grid in the tab order, and after the canvas elsewhere. One key, so it moves without losing its state.
+  const tools = <CanvasToolbar key="tools" phone={phone} onGenerate={onGenerate} />;
 
   return (
     <section ref={stageRef} tabIndex={-1} className={cn("relative min-h-[480px] overflow-hidden bg-root focus:outline-none", hidden && "hidden")} aria-label="Canvas" data-tool={tool}>
+      {layout === "grid" ? tools : null}
       {layout === "grid" ? (
         <SpaceSlidesGrid phone={phone} />
       ) : (
@@ -369,7 +372,7 @@ export function SpaceCanvas({ phone, hidden, onGenerate, onRevise }: { phone: bo
       {marquee ? <div className="pointer-events-none absolute border border-ink bg-ink/5" style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }} data-marquee aria-hidden="true" /> : null}
       <SpaceGuides />
       <ZoomControls phone={phone} />
-      <CanvasToolbar phone={phone} onGenerate={onGenerate} />
+      {layout === "grid" ? null : tools}
       <SpaceContextMenu onRevise={onRevise} />
     </section>
   );

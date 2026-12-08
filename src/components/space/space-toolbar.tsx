@@ -71,7 +71,7 @@ export function CanvasToolbar({ phone, onGenerate }: { phone: boolean; onGenerat
 
   return (
     <>
-      <div className="absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-0.5 rounded-xl bg-elevated p-1 shadow-pop" role="toolbar" aria-label="Canvas tools">
+      <div className="absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-0.5 rounded-xl bg-elevated p-1 shadow-pop" role="toolbar" aria-label="Canvas tools">
         {toolButton(moveTool)}
         {phone ? null : (
           <>

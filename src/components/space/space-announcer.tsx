@@ -10,25 +10,26 @@ export function announcement(count: number): string {
 }
 
 /**
- * A visually hidden polite live region that says how many objects are selected when the selection changes. Loading a board
- * (which also picks the first shape) says nothing: the region starts empty and a new board resets it. The message is derived while rendering, with no timer.
+ * A visually hidden polite live region that says how many objects are selected when the selection changes, or the store's `message`
+ * when an edit has something better to say. Loading a board (which also picks the first shape) says nothing: the region starts empty
+ * and a new board resets it. The text is derived while rendering, with no timer.
  */
 export function SpaceAnnouncer() {
   const epoch = useSpace((state) => state.epoch);
   const selectedIds = useSpace((state) => state.selectedIds);
+  const message = useSpace((state) => state.message);
   const key = selectedIds.join("|");
-  const [seen, setSeen] = useState({ epoch, key });
-  const [message, setMessage] = useState("");
-  if (seen.epoch !== epoch) {
-    setSeen({ epoch, key });
-    setMessage("");
-  } else if (seen.key !== key) {
-    setSeen({ epoch, key });
-    setMessage(announcement(selectedIds.length));
+  const [seen, setSeen] = useState({ epoch, key, message });
+  const [text, setText] = useState("");
+  if (seen.epoch !== epoch || seen.key !== key || seen.message !== message) {
+    setSeen({ epoch, key, message });
+    if (seen.epoch !== epoch) setText("");
+    else if (message !== null && message !== seen.message) setText(message);
+    else if (seen.key !== key) setText(announcement(selectedIds.length));
   }
   return (
     <div className="sr-only" aria-live="polite" aria-atomic="true" data-space-announcer>
-      {message}
+      {text}
     </div>
   );
 }

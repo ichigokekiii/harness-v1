@@ -330,11 +330,11 @@ test.describe("Slides grid", () => {
     await add(page).click();
     await expect(tiles(page)).toHaveCount(1);
     await expect(tiles(page).first()).toHaveAttribute("aria-selected", "true");
-    await expect(canvas.getByText("Slide 1 added", { exact: true })).toHaveCount(1);
+    await expect(page.locator("[data-space-announcer]")).toHaveText("Slide 1 added");
     await add(page).click();
     await expect(tiles(page)).toHaveCount(2);
     await expect(tiles(page).nth(1)).toHaveAttribute("aria-selected", "true");
-    await expect(canvas.getByText("Slide 2 added", { exact: true })).toHaveCount(1);
+    await expect(page.locator("[data-space-announcer]")).toHaveText("Slide 2 added");
     await expect(inspector(page).getByLabel("Width")).toHaveValue("640");
     await expect(inspector(page).getByLabel("Height")).toHaveValue("360");
     // One step each.
@@ -503,7 +503,162 @@ test.describe("Slides grid", () => {
     });
   });
 });
-test.describe("Grid keyboard", () => {});
+test.describe("Grid keyboard", () => {
+  const deck: Partial<Shape>[] = ["Alpha", "Beta", "Gamma", "Delta", "Epsilon"].map((name, index) => ({ kind: "frame", x: 80 + index * 700, y: 80, w: 640, h: 360, text: `${name} slide`, slide: true }));
+  const canvasOf = (page: Page) => page.getByRole("region", { name: "Canvas" });
+  const grid = (page: Page) => page.getByRole("listbox", { name: "Slides" });
+  const tiles = (page: Page) => grid(page).getByRole("option");
+  const tile = (page: Page, name: RegExp) => grid(page).getByRole("option", { name });
+  const add = (page: Page) => canvasOf(page).getByRole("button", { name: "Add slide" });
+  const pill = (page: Page, name: string) => page.getByRole("toolbar", { name: "Canvas tools" }).getByRole("button", { name, exact: true });
+  const toast = (page: Page) => page.getByRole("status").filter({ hasText: /deleted/ });
+  const said = (page: Page) => page.locator("[data-space-announcer]");
+  const picked = (page: Page) => grid(page).locator('[aria-selected="true"]');
+
+  async function open(page: Page, shapes: Partial<Shape>[] = deck) {
+    await login(page, "faculty");
+    const boardId = await seedBoard(page, shapes, { mode: "slides" });
+    await page.goto(`/space/${boardId}`);
+    await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
+    await expect(canvasOf(page)).toBeVisible();
+  }
+
+  test("arrows, Home and End move focus, not the selection", async ({ page }) => {
+    await open(page);
+    // One tab stop: the selected slide.
+    await expect(grid(page).locator('[tabindex="0"]')).toHaveCount(1);
+    await expect(tiles(page).first()).toHaveAttribute("tabindex", "0");
+    await tiles(page).first().focus();
+    for (const [key, index] of [["ArrowRight", 1], ["ArrowDown", 2], ["ArrowLeft", 1], ["ArrowUp", 0], ["ArrowLeft", 0], ["End", 4], ["ArrowRight", 4], ["Home", 0], ["Shift+ArrowRight", 1]] as const) {
+      await page.keyboard.press(key);
+      await expect(tiles(page).nth(index), key).toBeFocused();
+    }
+    await expect(grid(page).locator('[tabindex="0"]')).toHaveCount(1);
+    await expect(tiles(page).nth(1)).toHaveAttribute("tabindex", "0");
+    await expect(picked(page)).toHaveCount(1);
+    await expect(tiles(page).first()).toHaveAttribute("aria-selected", "true");
+    // The arrows belong to the grid: the slide's place note stays quiet.
+    await expect(page.getByRole("status").getByText("A slide's place follows its order. Reorder slides in the grid.")).toHaveCount(0);
+  });
+
+  test("Shift toggles, by Space and by click", async ({ page }) => {
+    await open(page);
+    await tiles(page).first().focus();
+    await page.keyboard.press("End");
+    await page.keyboard.press("Shift+Space");
+    await expect(picked(page)).toHaveText([/Alpha/, /Epsilon/]);
+    await expect(said(page)).toHaveText("2 objects selected");
+    await page.keyboard.press("Shift+Space");
+    await expect(picked(page)).toHaveText([/Alpha/]);
+    await tile(page, /Gamma/).click({ modifiers: ["Shift"] });
+    await expect(picked(page)).toHaveText([/Alpha/, /Gamma/]);
+    await expect(tile(page, /Gamma/)).toHaveAttribute("tabindex", "0");
+    await tile(page, /Gamma/).click({ modifiers: ["Shift"] });
+    await expect(picked(page)).toHaveText([/Alpha/]);
+    // Space alone takes only the focused slide.
+    await page.keyboard.press("Space");
+    await expect(picked(page)).toHaveText([/Gamma/]);
+  });
+
+  test("Delete toasts, keeps focus in the grid, and Undo restores", async ({ page }) => {
+    await open(page);
+    await tile(page, /Beta/).click();
+    await page.keyboard.press("Delete");
+    await expect(toast(page)).toContainText("Slide deleted");
+    await expect(tiles(page)).toHaveCount(4);
+    await expect(tile(page, /Gamma/)).toBeFocused();
+    await toast(page).getByRole("button", { name: "Undo" }).click();
+    await expect(tiles(page)).toHaveText([/Alpha/, /Beta/, /Gamma/, /Delta/, /Epsilon/]);
+
+    await tile(page, /Delta/).click();
+    await tile(page, /Epsilon/).click({ modifiers: ["Shift"] });
+    await page.keyboard.press("Backspace");
+    await expect(toast(page)).toContainText("2 slides deleted");
+    await expect(tile(page, /Gamma/)).toBeFocused();
+    // A slide added since: the toast's Undo still brings back what it names, and keeps the new one.
+    await add(page).click();
+    await expect(tiles(page)).toHaveCount(4);
+    await toast(page).getByRole("button", { name: "Undo" }).click();
+    await expect(tiles(page)).toHaveCount(6);
+    for (const name of [/Delta/, /Epsilon/, /Slide \d/]) await expect(tile(page, name)).toHaveCount(1);
+  });
+
+  test("Delete from the menu toasts too, and the last one leaves focus on Add slide", async ({ page }) => {
+    await open(page, deck.slice(0, 1));
+    await tiles(page).first().focus();
+    await page.keyboard.press("Shift+F10");
+    await page.getByRole("menu", { name: "Canvas menu" }).getByRole("menuitem", { name: /^Delete/ }).click();
+    await expect(toast(page)).toContainText("Slide deleted");
+    await expect(canvasOf(page).getByText("No slides yet.", { exact: true })).toBeVisible();
+    await expect(add(page)).toBeFocused();
+  });
+
+  test("Add slide by keyboard", async ({ page }) => {
+    await open(page, []);
+    // Opening an empty board takes no focus.
+    await expect(add(page)).toBeVisible();
+    await expect(add(page)).not.toBeFocused();
+    await add(page).focus();
+    await page.keyboard.press("Enter");
+    await expect(tiles(page)).toHaveCount(1);
+    await expect(add(page)).toBeFocused();
+    // One thing is said, not the count on top of it.
+    await expect(said(page)).toHaveText("Slide 1 added");
+    await expect(page.getByText("Slide 1 added", { exact: true })).toHaveCount(1);
+    await page.keyboard.press("Space");
+    await expect(tiles(page)).toHaveCount(2);
+    await expect(add(page)).toBeFocused();
+    await expect(said(page)).toHaveText("Slide 2 added");
+    // The new slide is the tab stop, one Shift+Tab back.
+    await page.keyboard.press("Shift+Tab");
+    await expect(tiles(page).nth(1)).toBeFocused();
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("Space");
+    await expect(said(page)).toHaveText("1 object selected");
+  });
+
+  test("Tab reaches the grid after the toolbar", async ({ page }) => {
+    await open(page);
+    await pill(page, "Move").focus();
+    await page.keyboard.press("Tab");
+    await expect(pill(page, "Chat")).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(pill(page, "Generate")).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(tiles(page).first()).toBeFocused();
+    // The whole listbox is one stop.
+    await page.keyboard.press("Tab");
+    await expect(add(page)).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Shift+Tab");
+    await expect(pill(page, "Generate")).toBeFocused();
+    // The pill still takes the pointer over the grid, and keeps its state between the grid and a slide.
+    await pill(page, "Chat").click();
+    await tiles(page).first().dblclick();
+    await pill(page, "More shapes").click();
+    await page.getByRole("menuitem", { name: /^Ellipse/ }).click();
+    await page.getByRole("button", { name: "All slides" }).click();
+    await expect(pill(page, "Ellipse")).toBeVisible();
+  });
+
+  test("a focused tile is not left under the tool pill", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 700 });
+    await open(page, Array.from({ length: 15 }, (_, index) => ({ kind: "frame" as const, x: 80, y: 80 + index * 400, w: 640, h: 360, text: `Slide text ${index + 1}`, slide: true })));
+    await tiles(page).first().focus();
+    const clear = async () => {
+      const bar = await page.getByRole("toolbar", { name: "Canvas tools" }).boundingBox();
+      const box = await grid(page).locator(":focus").boundingBox();
+      const stage = await canvasOf(page).boundingBox();
+      return Boolean(bar && box && stage && box.y >= stage.y && box.y + box.height <= bar.y);
+    };
+    for (let step = 0; step < 14; step += 1) {
+      await page.keyboard.press("ArrowRight");
+      expect(await clear(), `slide ${step + 2}`).toBe(true);
+    }
+    await page.keyboard.press("Home");
+    expect(await clear()).toBe(true);
+  });
+});
 test.describe("Reorder", () => {});
 test.describe("Present", () => {});
 test.describe("Frame presets", () => {});

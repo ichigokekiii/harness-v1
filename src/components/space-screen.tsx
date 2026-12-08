@@ -54,7 +54,7 @@ function Workspace({ documents, sync }: { documents: LibraryDocument[]; sync: Bo
   const [mobilePane, setMobilePane] = useState<Pane>("canvas");
   const agent = useAgentDraft();
   const toast = useToast();
-  useSpaceKeys({ phone, onSave: sync.save, onNotify: (text) => toast.push(text) });
+  useSpaceKeys({ phone, onSave: sync.save, onNotify: toast.push });
   // The toolbar's Chat button asks for the Agent. On a compact screen the Agent pane is shown in the same render, so the prompt can take focus.
   const agentFocus = useSpace((state) => state.agentFocus);
   const [seenFocus, setSeenFocus] = useState(agentFocus);

@@ -69,7 +69,8 @@ test("space undo restores a deleted frame", async ({ page }) => {
   await page.keyboard.press("Delete");
   const tiles = page.getByRole("listbox", { name: "Slides" }).getByRole("option");
   await expect(tiles).toHaveCount(9);
-  await page.getByRole("button", { name: "Undo" }).click();
+  // The toast offers Undo too, so name the one in the history cluster.
+  await page.getByRole("group", { name: "History and zoom" }).getByRole("button", { name: "Undo" }).click();
   await expect(tiles).toHaveCount(10);
   await expect(tiles.first()).toHaveAccessibleName(/Show, don't tell/);
   await expect(page.getByRole("button", { name: "All slides" })).toHaveCount(0);

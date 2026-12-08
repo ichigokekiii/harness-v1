@@ -2123,3 +2123,51 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   press("ArrowDown");
   check("an arrow with nothing selected leaves the grid's camera", store.getState().camera === camera, true);
 }
+
+// P4b.6 grid keyboard: the message channel, and what Delete says in Slides
+{
+  const store = useSpace;
+  const frameOf = (id: string, extra: Partial<Shape> = {}) => shape(id, { kind: "frame", w: 640, h: 360, slide: true, ...extra });
+  const deck = [frameOf("s1"), shape("p1", { parentId: "s1" }), frameOf("s2"), frameOf("s3", { locked: true })];
+
+  store.getState().load(boardOf(deck, "slides"));
+  store.getState().say("Slide 4 added");
+  check("say holds a message", store.getState().message, "Slide 4 added");
+  store.getState().select(["s1"]);
+  check("the same selection keeps it", store.getState().message, "Slide 4 added");
+  store.getState().select(["s2"]);
+  check("the next selection change clears it", store.getState().message, null);
+  store.getState().say("Slide 4 added");
+  store.getState().load(boardOf(deck, "slides"));
+  check("a new board starts with no message", store.getState().message, null);
+
+  const toasts: { text: string; undo?: () => void }[] = [];
+  const ctx = { onSave: () => undefined, notify: (text: string, action?: { label: string; onClick: () => void }) => void toasts.push({ text: action ? `${text} / ${action.label}` : text, undo: action?.onClick }) };
+  const remove = (shapes: Shape[], chosen: string[], mode: Board["mode"] = "slides") => {
+    toasts.length = 0;
+    store.getState().load(boardOf(shapes, mode));
+    store.getState().select(chosen);
+    runShortcut("delete", { preventDefault() {}, repeat: false, target: null, key: "Delete" } as unknown as KeyboardEvent, ctx);
+    return toasts.map((item) => item.text);
+  };
+
+  check("one slide", remove(deck, ["s2"]), ["Slide deleted / Undo"]);
+  toasts[0]?.undo?.();
+  check("Undo restores it, as the undo of that step", [ids(), store.getState().past.length], [["s1", "p1", "s2", "s3"], 0]);
+  check("two slides, counted without their parts", remove(deck, ["s1", "s2"]), ["2 slides deleted / Undo"]);
+  store.getState().updateBoard({ title: "Renamed since" });
+  toasts[0]?.undo?.();
+  check("Undo after another edit puts the slides back and keeps the edit", [ids(), store.getState().board?.title], [["s1", "p1", "s2", "s3"], "Renamed since"]);
+  remove(deck, ["s2"]);
+  store.getState().undo();
+  const steps = store.getState().past.length;
+  toasts[0]?.undo?.();
+  check("Undo after Cmd+Z does nothing more", [ids(), store.getState().past.length], [["s1", "p1", "s2", "s3"], steps]);
+  remove(deck, ["s2"]);
+  store.getState().load(boardOf([frameOf("other")], "slides"));
+  toasts[0]?.undo?.();
+  check("Undo leaves another board alone", ids(), ["other"]);
+  check("a locked slide stays and nothing is said", remove(deck, ["s3"]), []);
+  check("a part inside a slide is not a slide", remove(deck, ["p1"]), []);
+  check("Freeform says nothing", remove(deck, ["s2"], "freeform"), []);
+}

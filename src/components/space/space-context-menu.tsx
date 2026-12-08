@@ -3,7 +3,7 @@
 import { useToast } from "@/components/providers";
 import { useSpaceClipboard } from "@/components/space-clipboard";
 import { selectLayout, selectionRoots, slideRefusal, useSpace } from "@/components/space-store";
-import { type CommandId, noteFor, refusalNote, runCommand } from "@/components/space/space-commands";
+import { type CommandId, deleteSelection, noteFor, refusalNote, runCommand } from "@/components/space/space-commands";
 import { keysFor } from "@/components/space/space-shortcuts";
 import { FREEFORM_ONLY_NOTE } from "@/components/space/space-utils";
 import { reviseTargets } from "@/components/space/use-agent-draft";
@@ -25,6 +25,10 @@ export function SpaceContextMenu({ onRevise }: { onRevise: () => void }) {
   const entries: MenuEntry[] = menu && board ? entriesFor() : [];
 
   function run(id: CommandId) {
+    if (id === "delete") {
+      deleteSelection(toast.push);
+      return;
+    }
     const note = noteFor(id, runCommand(id));
     if (note) toast.push(note);
   }

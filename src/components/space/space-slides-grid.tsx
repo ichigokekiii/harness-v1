@@ -1,7 +1,7 @@
 "use client";
 
 import { Plus } from "@phosphor-icons/react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useToast } from "@/components/providers";
 import { useSpace } from "@/components/space-store";
 import { focusToReturn } from "@/components/space/space-commands";
@@ -17,8 +17,20 @@ function tileId(target: EventTarget): string | null {
   return target instanceof Element ? (target.closest("[data-slide-id]")?.getAttribute("data-slide-id") ?? null) : null;
 }
 
+/** The tiles in deck order, which is also their order in the page. */
+function tilesIn(grid: HTMLElement | null) {
+  return Array.from(grid?.querySelectorAll<HTMLElement>("[data-slide-id]") ?? []);
+}
+
+/** Focuses a tile or the Add slide button and scrolls it clear of the tool pill, which covers the bottom of the grid. */
+function reach(element: HTMLElement) {
+  element.focus({ preventScroll: true });
+  element.scrollIntoView({ block: "nearest" });
+}
+
 /**
  * Slides as a grid: one numbered tile per slide, in deck order, then Add slide. A click selects, Enter or a double-click opens.
+ * The tiles are one tab stop: the arrows, Home and End move focus between them, and the selection stays until Space or a click.
  * On a phone the board is view-only, so a tap opens and there is nothing to add.
  */
 export function SpaceSlidesGrid({ phone }: { phone: boolean }) {
@@ -30,21 +42,48 @@ export function SpaceSlidesGrid({ phone }: { phone: boolean }) {
   const openSlide = useSpace((state) => state.openSlide);
   const addSlide = useSpace((state) => state.addSlide);
   const addShape = useSpace((state) => state.addShape);
+  const say = useSpace((state) => state.say);
   const toast = useToast();
-  /** What a screen reader hears after Add slide. */
-  const [said, setSaid] = useState("");
+  const root = useRef<HTMLDivElement>(null);
+  /** The tile that last had focus: the grid's one tab stop. */
+  const [focused, setFocused] = useState<string | null>(null);
+  const deck = board ? slides(board.shapes) : [];
+  const order = deck.map((slide) => slide.id);
+  const stop = focused && order.includes(focused) ? focused : (order.find((id) => selectedIds.includes(id)) ?? order[0]);
+
+  // Focus that sat on something this change removed (a deleted slide, the empty state's Add slide) is put back in the grid.
+  const orderKey = order.join("|");
+  const seen = useRef(orderKey);
+  useEffect(() => {
+    // Only a change moves focus: opening a board takes none.
+    if (seen.current === orderKey) return;
+    const before = seen.current ? seen.current.split("|") : [];
+    seen.current = orderKey;
+    const now = new Set(orderKey.split("|"));
+    const gone = before.findIndex((id) => !now.has(id));
+    if (gone < 0 && before.length > 0) return;
+    const active = document.activeElement;
+    // Nowhere, or still in the menu that did the deleting. A control that has focus keeps it.
+    if (active && active !== document.body && !active.closest('[role="menu"]')) return;
+    const left = tilesIn(root.current);
+    const next = (gone < 0 ? undefined : left[Math.min(gone, left.length - 1)]) ?? root.current?.querySelector<HTMLElement>("[data-add-slide]");
+    if (next) reach(next);
+  }, [orderKey]);
+
   if (!board) return null;
-  const deck = slides(board.shapes);
 
   function add() {
     const result = addSlide();
     if (result === "full") toast.push(BOARD_FULL_NOTE);
-    else if (result === "done") setSaid(`Slide ${deck.length + 1} added`);
+    if (result !== "done") return;
+    setFocused(useSpace.getState().selectedIds[0] ?? null);
+    say(`Slide ${deck.length + 1} added`);
   }
 
   return (
     <div
-      className="@container absolute inset-0 select-none overflow-y-auto"
+      ref={root}
+      className="@container absolute inset-0 scroll-pt-4 scroll-pb-28 select-none overflow-y-auto"
       onClick={(event) => {
         // A plain click on the empty grid clears the selection, as on the canvas.
         if (event.shiftKey || (event.target instanceof Element && event.target.closest('[role="option"], button'))) return;
@@ -77,7 +116,7 @@ export function SpaceSlidesGrid({ phone }: { phone: boolean }) {
             <p className="text-14 font-medium text-ink">No slides yet.</p>
             <p className="text-13 text-muted">Add a slide, or start from a template on Space home.</p>
             {phone ? null : (
-              <Button className="mt-3" size="sm" variant="secondary" onClick={add}>
+              <Button className="mt-3" size="sm" variant="secondary" data-add-slide onClick={add}>
                 <Plus size={14} aria-hidden /> Add slide
               </Button>
             )}
@@ -93,7 +132,7 @@ export function SpaceSlidesGrid({ phone }: { phone: boolean }) {
                     key={slide.id}
                     role="option"
                     aria-selected={selected}
-                    tabIndex={0}
+                    tabIndex={slide.id === stop ? 0 : -1}
                     data-slide-id={slide.id}
                     className={cn(
                       "flex min-w-0 cursor-pointer flex-col gap-1.5 rounded-lg border bg-panel p-1.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink",
@@ -105,9 +144,16 @@ export function SpaceSlidesGrid({ phone }: { phone: boolean }) {
                       else select([slide.id]);
                     }}
                     onDoubleClick={() => openSlide(slide.id)}
+                    onFocus={() => setFocused(slide.id)}
                     onKeyDown={(event) => {
                       if (event.ctrlKey || event.metaKey || event.altKey) return;
-                      if (event.key === "Enter") openSlide(slide.id);
+                      // Reading order: Right and Down go on, Left and Up go back, and the ends stop.
+                      const moves: Record<string, number> = { ArrowRight: index + 1, ArrowDown: index + 1, ArrowLeft: index - 1, ArrowUp: index - 1, Home: 0, End: deck.length - 1 };
+                      const to = moves[event.key];
+                      if (to !== undefined) {
+                        const next = tilesIn(root.current)[to];
+                        if (next) reach(next);
+                      } else if (event.key === "Enter") openSlide(slide.id);
                       else if (event.key === " ") {
                         if (event.shiftKey) toggleSelect(slide.id);
                         else select([slide.id]);
@@ -129,6 +175,7 @@ export function SpaceSlidesGrid({ phone }: { phone: boolean }) {
             </div>
             {phone ? null : (
               <button
+                data-add-slide
                 className="flex min-h-24 flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-line text-13 text-secondary hover:border-ink/30 hover:bg-soft hover:text-ink"
                 type="button"
                 onClick={add}
@@ -140,9 +187,6 @@ export function SpaceSlidesGrid({ phone }: { phone: boolean }) {
           </div>
         )}
       </div>
-      <p className="sr-only" aria-live="polite">
-        {said}
-      </p>
     </div>
   );
 }

@@ -159,6 +159,8 @@ type SpaceState = {
   slidesView: SlidesView;
   /** [] is nothing; order is selection order, and the first id is the primary. */
   selectedIds: string[];
+  /** What the announcer says in place of the selection count, until the selection next changes. Not content. */
+  message: string | null;
   tool: Tool;
   /** The open right-click menu, or null. Not content. */
   contextMenu: ContextMenuState | null;
@@ -176,6 +178,8 @@ type SpaceState = {
   viewport: { w: number; h: number };
   load: (board: Board) => void;
   setTool: (tool: Tool) => void;
+  /** Announces `message`. Call it after the edit it describes, or that edit's selection change clears it. */
+  say: (message: string) => void;
   /** Replaces the guides drawn over the canvas. An empty list clears them. */
   setGuides: (guides: SnapLine[]) => void;
   openContextMenu: (menu: ContextMenuState) => void;
@@ -290,6 +294,7 @@ export const useSpace = create<SpaceState>((set, get) => ({
   guides: [],
   slidesView: GRID,
   selectedIds: [],
+  message: null,
   tool: "select",
   contextMenu: null,
   shortcutSheet: null,
@@ -318,11 +323,13 @@ export const useSpace = create<SpaceState>((set, get) => ({
       contextMenu: null,
       shortcutSheet: null,
       slidesView: GRID,
+      message: null,
       // A board opens with a shape the canvas draws and shows, so Delete and the arrows never act on something unseen.
       selectedIds: first ? [first] : [],
     }));
   },
   setTool: (tool) => set({ tool }),
+  say: (message) => set({ message }),
   setGuides: (guides) => set((state) => (state.guides.length === 0 && guides.length === 0 ? state : { guides })),
   openContextMenu: (contextMenu) => set({ contextMenu }),
   closeContextMenu: () => set((state) => (state.contextMenu === null ? state : { contextMenu: null })),
@@ -582,6 +589,11 @@ export const useSpace = create<SpaceState>((set, get) => ({
     }),
 }));
 
+// Any selection change, from wherever it comes, puts the count back in charge of the announcer.
+useSpace.subscribe((state, previous) => {
+  if (state.message !== null && state.message === previous.message && state.selectedIds.join("|") !== previous.selectedIds.join("|")) useSpace.setState({ message: null });
+});
+
 /**
  * Forgets the open board, its history, its selection and every transient mode. The store outlives a page change, so a person who
  * signs out (or in) must not leave their board behind for the next one. The camera and viewport stay: they belong to the screen, not the person.
@@ -599,6 +611,7 @@ export function resetSpace(): void {
     guides: [],
     slidesView: GRID,
     selectedIds: [],
+    message: null,
     tool: "select",
     contextMenu: null,
     shortcutSheet: null,

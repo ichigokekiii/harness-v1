@@ -1,12 +1,14 @@
 "use client";
 
+import type { useToast } from "@/components/providers";
 import { type ClipResult, copySelection, cutSelection, duplicateSelection, pasteClipboard } from "@/components/space-clipboard";
-import { selectLayout, selectOpenSlide, selectionRoots, useSpace } from "@/components/space-store";
+import { type Draft, selectLayout, selectOpenSlide, selectionRoots, useSpace } from "@/components/space-store";
 import type { ShortcutId } from "@/components/space/space-shortcuts";
 import { BOARD_FULL_NOTE, FRAMES_TOP_NOTE, FRAME_IN_SLIDE_NOTE, FREEFORM_ONLY_NOTE, GRID_TOOLS_NOTE, LOCKED_NOTE, creationKind, newShape } from "@/components/space/space-utils";
 import type { Shape, Tool } from "@/lib/domain";
 import { type CanvasLayout, fitSelectionBounds, toLocal, toWorld } from "@/lib/space-geometry";
 import { isLocked } from "@/lib/space-ops";
+import { slides } from "@/lib/space-slides";
 
 /**
  * The edits that a key chord and the right-click menu both run. One function per command, so the two cannot differ: the shortcut id dispatches
@@ -60,6 +62,45 @@ export function runCommand(id: CommandId): ClipResult {
       throw new Error(`No command ${String(unhandled)}`);
     }
   }
+}
+
+/** The toast: a line, and an action when the line can be taken back. */
+export type Notify = ReturnType<typeof useToast>["push"];
+
+/** Delete, for the key and the menu. In Slides, the slides that went are counted in a toast that can bring them back. */
+export function deleteSelection(notify: Notify): void {
+  const { board, epoch } = useSpace.getState();
+  runCommand("delete");
+  const { board: after, past } = useSpace.getState();
+  const left = after?.shapes;
+  if (!board || board.mode !== "slides" || !left) return;
+  const step = past.at(-1);
+  const kept = new Set(left.map((shape) => shape.id));
+  const count = slides(board.shapes).filter((slide) => !kept.has(slide.id)).length;
+  if (!count) return;
+  notify(count === 1 ? "Slide deleted" : `${count} slides deleted`, { label: "Undo", onClick: () => bringBack(board.shapes, left, step, epoch) });
+}
+
+/**
+ * The toast's Undo. With the delete still the latest change it is a plain undo. After other edits it puts back only what the delete took,
+ * by its old position in the list, so it never takes back something else. Another board is left alone.
+ */
+function bringBack(before: Shape[], left: Shape[], step: Draft | undefined, epoch: number): void {
+  const state = useSpace.getState();
+  if (!state.board || state.epoch !== epoch) return;
+  if (state.past.at(-1) === step) {
+    state.undo();
+    return;
+  }
+  const kept = new Set(left.map((shape) => shape.id));
+  state.commit((draft) => {
+    const have = new Set(draft.shapes.map((shape) => shape.id));
+    const shapes = [...draft.shapes];
+    before.forEach((shape, index) => {
+      if (!kept.has(shape.id) && !have.has(shape.id)) shapes.splice(index, 0, shape);
+    });
+    return shapes.length === draft.shapes.length ? draft : { ...draft, shapes };
+  });
 }
 
 /** Why a command was refused: Slides is not Freeform, a slide cannot go into a group, or the board is full. Null for a result that is not a refusal. */

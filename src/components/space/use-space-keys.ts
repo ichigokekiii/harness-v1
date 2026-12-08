@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 import type { ClipResult } from "@/components/space-clipboard";
 import { selectLayout, useSpace } from "@/components/space-store";
-import { DONE_NOTE, closeShortcutSheet, openContextMenuAtSelection, openShortcutSheet, placeArmedShape, refusalNote, runCommand, toolRefusalNow } from "@/components/space/space-commands";
+import { DONE_NOTE, type Notify, closeShortcutSheet, deleteSelection, openContextMenuAtSelection, openShortcutSheet, placeArmedShape, refusalNote, runCommand, toolRefusalNow } from "@/components/space/space-commands";
 import { type ShortcutId, shortcutFor } from "@/components/space/space-shortcuts";
 import { FREEFORM_ONLY_NOTE, SLIDE_PLACE_NOTE } from "@/components/space/space-utils";
 import type { Tool } from "@/lib/domain";
@@ -44,7 +44,7 @@ function hasTextSelected() {
 }
 
 /** Takes the key and says what happened, unless there was nothing to act on. A refusal (Slides, a slide into a group, a full board) says why. */
-function reply(event: KeyboardEvent, ctx: { notify: (text: string) => void }, result: ClipResult, done: string | null) {
+function reply(event: KeyboardEvent, ctx: { notify: Notify }, result: ClipResult, done: string | null) {
   if (result === "nothing") return;
   event.preventDefault();
   const refusal = refusalNote(result);
@@ -58,7 +58,7 @@ function arm(tool: Tool) {
 }
 
 /** Runs one shortcut. Every id in the table has a case here; an id with none does not compile. */
-export function runShortcut(id: ShortcutId, event: KeyboardEvent, ctx: { onSave: () => void; notify: (text: string) => void }): void {
+export function runShortcut(id: ShortcutId, event: KeyboardEvent, ctx: { onSave: () => void; notify: Notify }): void {
   const state = useSpace.getState();
   // A held key repeats. Paste, Duplicate and the toggles must act once per press (the server refuses a board of more than 2000 shapes).
   if (event.repeat === true && ONCE_IDS.includes(id)) {
@@ -196,7 +196,7 @@ export function runShortcut(id: ShortcutId, event: KeyboardEvent, ctx: { onSave:
       // With nothing selected there is nothing to delete, so the key keeps its browser meaning.
       if (!selectedIds.length) return;
       event.preventDefault();
-      runCommand(id);
+      deleteSelection(ctx.notify);
       return;
     case "nudge":
     case "nudge-large": {
@@ -261,7 +261,7 @@ export function runShortcut(id: ShortcutId, event: KeyboardEvent, ctx: { onSave:
 }
 
 /** Every key in the shortcut table, run by id. Never fires while typing (except Save) or on a phone (view-only). */
-export function useSpaceKeys({ phone, onSave, onNotify }: { phone: boolean; onSave: () => void; onNotify: (text: string) => void }) {
+export function useSpaceKeys({ phone, onSave, onNotify }: { phone: boolean; onSave: () => void; onNotify: Notify }) {
   const save = useRef(onSave);
   const notify = useRef(onNotify);
   useEffect(() => {
@@ -276,7 +276,9 @@ export function useSpaceKeys({ phone, onSave, onNotify }: { phone: boolean; onSa
       const id = shortcutFor(event);
       if (!id) return;
       if (id !== "save" && isTyping(event.target)) return;
-      runShortcut(id, event, { onSave: () => save.current(), notify: (text) => notify.current(text) });
+      // On a slide tile the arrows move focus through the grid, so they are not a nudge.
+      if ((id === "nudge" || id === "nudge-large") && event.target instanceof Element && event.target.closest("[data-slide-id]")) return;
+      runShortcut(id, event, { onSave: () => save.current(), notify: (text, action) => notify.current(text, action) });
     }
     // Space-hold ends when the key comes up, or when the window loses focus (the key-up would never arrive).
     function onKeyUp(event: KeyboardEvent) {
