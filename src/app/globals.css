@@ -11,6 +11,8 @@
   --bg-soft: #ebeae5;
   --bg-bubble: #ebeae5;
   --border-subtle: #e3e2dd;
+  /* The edge of a text field or select: 3:1 on every surface (WCAG 1.4.11). Dividers keep --border-subtle. */
+  --border-field: #86857c;
   --text-primary: #26251e;
   --text-secondary: #57564f;
   --text-muted: #67665f;
@@ -56,6 +58,7 @@
   --bg-soft: #2b2923;
   --bg-bubble: #2b2923;
   --border-subtle: #34322b;
+  --border-field: #76746b;
   --text-primary: #edecec;
   --text-secondary: #bdbbb5;
   --text-muted: #a8a6a0;
@@ -124,6 +127,7 @@ html.dark[data-school="inst-north"] {
   --color-elevated: var(--bg-elevated);
   --color-soft: var(--bg-soft);
   --color-line: var(--border-subtle);
+  --color-field: var(--border-field);
   --color-ink: var(--text-primary);
   --color-secondary: var(--text-secondary);
   --color-muted: var(--text-muted);
@@ -210,6 +214,14 @@ html.dark[data-school="inst-north"] {
   textarea, input { caret-color: var(--text-primary); }
   * { scrollbar-width: thin; scrollbar-color: color-mix(in oklab, var(--text-primary) 18%, transparent) transparent; }
   table { font-variant-numeric: tabular-nums; }
+}
+
+/* A box that draws the focus ring for the borderless text field inside it. A file input has its ring on its own label. */
+@utility field-ring {
+  &:has(:is(textarea, input:not([type="file"])):focus-visible) {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
 }
 
 .sr-only {

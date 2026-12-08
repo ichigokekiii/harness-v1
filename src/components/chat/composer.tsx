@@ -96,7 +96,7 @@ export function Composer({
   return (
     <>
       <form
-        className="rounded-composer bg-panel px-2.5 pb-2 pt-3 shadow-composer transition-shadow focus-within:shadow-[0_0_0_1px_color-mix(in_oklab,var(--text-primary)_22%,transparent),0_8px_24px_-10px_rgb(38_37_30/22%)]"
+        className="field-ring rounded-composer bg-panel px-2.5 pb-2 pt-3 shadow-composer"
         data-mp-def="composer"
         data-mp-id="composer"
         onSubmit={(event) => {
@@ -150,7 +150,7 @@ export function Composer({
           }}
         />
         <div className="mt-2 flex items-center gap-0.5">
-          <label className="inline-flex size-9 cursor-pointer items-center justify-center rounded-full text-secondary hover:bg-soft hover:text-ink" title="Attach a file">
+          <label className="inline-flex size-9 cursor-pointer items-center justify-center rounded-full text-secondary hover:bg-soft hover:text-ink focus-within:ring-2 focus-within:ring-focus" title="Attach a file">
             <Plus size={18} />
             <span className="sr-only">Attach a file</span>
             <input

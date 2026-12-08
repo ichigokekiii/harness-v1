@@ -898,7 +898,7 @@ function Palette({ role, onClose }: { role: Role; onClose: () => void }) {
       <div className="flex items-center gap-2.5 px-4">
         <MagnifyingGlass size={18} className="text-muted" />
         <input
-          className="h-[52px] w-full bg-transparent text-15 focus-visible:outline-none"
+          className="h-[52px] w-full bg-transparent text-15 focus-visible:-outline-offset-2"
           placeholder="Search pages and chats"
           aria-label="Search pages and chats"
           role="combobox"

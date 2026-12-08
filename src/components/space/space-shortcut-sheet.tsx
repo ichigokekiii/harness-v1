@@ -37,7 +37,7 @@ export function SpaceShortcutSheet() {
           type="button"
           aria-label="Close"
           title="Close (Esc)"
-          className="inline-flex size-8 items-center justify-center rounded-md text-muted hover:bg-soft hover:text-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ink/40"
+          className="inline-flex size-8 items-center justify-center rounded-md text-muted hover:bg-soft hover:text-ink"
           onClick={closeShortcutSheet}
         >
           <X size={14} aria-hidden />

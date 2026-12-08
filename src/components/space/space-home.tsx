@@ -63,7 +63,7 @@ export function SpaceHome() {
     <Shell>
       <Panel title="Space">
         <form
-          className="rounded-composer bg-panel px-3 pb-2.5 pt-3.5 shadow-composer"
+          className="field-ring rounded-composer bg-panel px-3 pb-2.5 pt-3.5 shadow-composer"
           onSubmit={(event) => {
             event.preventDefault();
             if (!prompt.trim() || busy) return;

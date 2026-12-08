@@ -43,6 +43,8 @@ const pairs = [
   // Smart guides are a non-text graphic drawn over the canvas and over shapes: 1.4.11, 3:1.
   ["space-guide", "bg-root", 3],
   ["space-guide", "bg-panel", 3],
+  // A field's border and the focus ring, on every surface a field sits on: 1.4.11, 3:1.
+  ...["border-field", "focus"].flatMap((fg) => [...surfaces, "bg-elevated"].map((bg) => [fg, bg, 3])),
   // chart-2, chart-6 and the rest are fills that always carry a number and a legend, so 1.4.11 does not apply.
 ];
 

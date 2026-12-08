@@ -262,7 +262,7 @@ function QuestionEditor({ message, replacesAfter, onCancel, onSave }: { message:
 
   return (
     <form
-      className="ml-auto w-full max-w-[640px] rounded-[22px] bg-bubble px-4 py-3"
+      className="field-ring ml-auto w-full max-w-[640px] rounded-[22px] bg-bubble px-4 py-3"
       onSubmit={(event) => {
         event.preventDefault();
         if (ready) onSave(value);

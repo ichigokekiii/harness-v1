@@ -72,7 +72,7 @@ export function EvalScreen() {
       >
         <label className="mb-6 block max-w-sm text-sm">
           Participant id, optional
-          <input className="mt-1 min-h-9 w-full rounded-control border border-line bg-panel px-3" value={participant} onChange={(event) => setParticipant(event.target.value)} />
+          <input className="mt-1 min-h-9 w-full rounded-control border border-field bg-panel px-3" value={participant} onChange={(event) => setParticipant(event.target.value)} />
         </label>
         {running ? <p role="status" className="sr-only">{`Timer ${elapsed} seconds`}</p> : null}
         <ul className="grid gap-x-5 gap-y-6 sm:grid-cols-2 xl:grid-cols-3">

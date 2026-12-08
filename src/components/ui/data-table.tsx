@@ -132,7 +132,7 @@ export function DataTable<Row>({
         <div className="mb-3 flex flex-wrap items-center gap-2">
           {search ? (
             <input
-              className="h-9 w-full min-w-0 rounded-control border border-line bg-panel px-3 text-14 hover:border-ink/25 focus:border-ink/40 focus-visible:outline-none sm:w-auto sm:max-w-xs sm:flex-1"
+              className="h-9 w-full min-w-0 rounded-control border border-field bg-panel px-3 text-14 hover:border-secondary sm:w-auto sm:max-w-xs sm:flex-1"
               type="search"
               placeholder={search.placeholder}
               aria-label={search.placeholder}

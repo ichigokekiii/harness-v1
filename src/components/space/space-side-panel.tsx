@@ -156,7 +156,7 @@ export function SpaceSidePanel({
               onDraft();
             }}
           >
-            <div className="rounded-xl border border-line bg-panel px-2.5 pb-2 pt-2.5 focus-within:border-ink/25">
+            <div className="field-ring rounded-xl border border-field bg-panel px-2.5 pb-2 pt-2.5">
               <label className="sr-only" htmlFor="agent-prompt">Agent prompt</label>
               <textarea
                 ref={promptRef}

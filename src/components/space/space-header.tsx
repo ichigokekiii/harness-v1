@@ -41,7 +41,7 @@ export function SpaceHeader({ sync }: { sync: BoardSync }) {
     <>
       <header className="flex min-h-[52px] shrink-0 flex-wrap items-center gap-1.5 border-b border-line px-3 py-1.5">
         <input
-          className="h-8 min-w-0 flex-1 rounded-md bg-transparent px-2 text-14 font-medium hover:bg-soft/70 focus:bg-soft/70 focus-visible:outline-none"
+          className="h-8 min-w-0 flex-1 rounded-md bg-transparent px-2 text-14 font-medium hover:bg-soft/70 focus:bg-soft/70"
           aria-label="Board title"
           maxLength={MAX_TEXT}
           value={typing && typing.base === board.title ? typing.text : board.title}

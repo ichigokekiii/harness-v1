@@ -16,7 +16,7 @@ import { type Align, hiddenIds, isTopFrame, lockSource, lockedIds, selectionRoot
 import { framePresets } from "@/lib/space-templates";
 
 const inspectorField =
-  "h-8 w-full min-w-0 rounded-md border border-transparent bg-soft px-2 text-13 text-ink hover:border-line focus:border-ink/30 focus-visible:outline-none";
+  "h-8 w-full min-w-0 rounded-md border border-transparent bg-soft px-2 text-13 text-ink hover:border-line";
 
 /** Figma-style right rail: layout first, then the fields the selected kind actually has. */
 export function SpaceInspector({ hidden, onRevise, sync }: { hidden: boolean; onRevise: () => void; sync: BoardSync }) {
@@ -110,7 +110,7 @@ export function SpaceInspector({ hidden, onRevise, sync }: { hidden: boolean; on
           ) : null}
           {selected.image && !selected.text ? (
             <InspectorGroup title="Picture">
-              <label className="inline-flex h-8 cursor-pointer items-center rounded-lg border border-line bg-panel px-2.5 text-13 text-ink hover:bg-soft focus-within:border-ink/30">
+              <label className="inline-flex h-8 cursor-pointer items-center rounded-lg border border-line bg-panel px-2.5 text-13 text-ink hover:bg-soft focus-within:ring-2 focus-within:ring-focus focus-within:ring-offset-2">
                 Replace picture
                 <input
                   className="sr-only"
@@ -239,7 +239,7 @@ function MultiInspector() {
               title={name}
               aria-label={name}
               disabled={frozen}
-              className="inline-flex h-8 min-w-8 flex-1 items-center justify-center rounded-md border border-line bg-panel text-ink hover:bg-soft focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ink/40 disabled:pointer-events-none disabled:opacity-50 max-sm:h-11"
+              className="inline-flex h-8 min-w-8 flex-1 items-center justify-center rounded-md border border-line bg-panel text-ink hover:bg-soft disabled:pointer-events-none disabled:opacity-50 max-sm:h-11"
               onClick={() => alignSelected(how)}
             >
               <Icon size={16} aria-hidden />
@@ -299,7 +299,7 @@ function NumberField({ label, name, value, step = 1, readOnly = false, disabled 
   const closeEdit = useSpace((state) => state.closeEdit);
   const [draft, setDraft] = useState<string | null>(null);
   return (
-    <label className="flex min-w-0 items-center gap-1.5 rounded-md bg-soft pl-2 focus-within:ring-1 focus-within:ring-ink/30 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50">
+    <label className="field-ring flex min-w-0 items-center gap-1.5 rounded-md bg-soft pl-2 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50">
       <span className="flex w-3 shrink-0 justify-center text-12 text-muted" aria-hidden>
         {label}
       </span>

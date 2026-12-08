@@ -105,7 +105,7 @@ export function FormEditor({ id }: { id: string }) {
             >
               <p className="px-4 pb-2 pt-3 text-12 text-[#67665f]">{form.sourceLabel}</p>
               {form.sourcePreview && form.sourceFile ? (
-                <a href={form.sourceFile} target="_blank" rel="noreferrer" aria-label={`Open ${form.sourceLabel}`}>
+                <a className="block focus-visible:-outline-offset-2 focus-visible:outline-[#26251e]" href={form.sourceFile} target="_blank" rel="noreferrer" aria-label={`Open ${form.sourceLabel}`}>
                   <Image src={form.sourcePreview} alt="" width={540} height={700} className="h-auto w-full" />
                 </a>
               ) : null}

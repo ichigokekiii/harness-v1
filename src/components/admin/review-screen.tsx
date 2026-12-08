@@ -320,7 +320,7 @@ function Review({
                 </span>
               ) : null}
             </div>
-            <div className="mt-1 grid rounded-control border border-line bg-panel focus-within:border-ink/40">
+            <div className="field-ring mt-1 grid rounded-control border border-field bg-panel">
               <div aria-hidden className="col-start-1 row-start-1 min-h-40 whitespace-pre-wrap break-words px-3 py-2.5 text-14 leading-6 text-transparent">
                 <Highlights text={values.ocrText} words={item.lowWords} line={flag?.line} />
               </div>

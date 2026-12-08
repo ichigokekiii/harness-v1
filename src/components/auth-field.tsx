@@ -14,7 +14,7 @@ export function AuthField({ label, error, alertId, ...input }: React.ComponentPr
       <label className="block text-13 font-medium text-secondary">
         {label}
         <input
-          className="mt-1.5 h-10 w-full rounded-control border border-line bg-panel px-3 text-15 transition-colors hover:border-ink/25 focus:border-ink/40 focus-visible:outline-none"
+          className="mt-1.5 h-10 w-full rounded-control border border-field bg-panel px-3 text-15 transition-colors hover:border-secondary"
           aria-invalid={error || alertId ? true : undefined}
           aria-describedby={describedBy || undefined}
           {...input}
