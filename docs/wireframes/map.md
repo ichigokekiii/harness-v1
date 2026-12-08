@@ -1,7 +1,5 @@
 # Wireframe map
 
-Open `/wireframes` for the grey boxes.
-
 Chat is a left thread rail and a 720px column. The composer sits at the bottom of that column.
 
 Space is five regions: top bar, left tabs (Agent, Library, Layers), canvas, right inspector, bottom navy tool dock.

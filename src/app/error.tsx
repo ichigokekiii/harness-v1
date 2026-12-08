@@ -2,7 +2,8 @@
 
 export default function ErrorScreen({ reset }: { error: Error; reset: () => void }) {
   return (
-    <div className="grid min-h-dvh place-items-center px-6">
+    <main className="grid min-h-dvh place-items-center px-6">
+      <title>Something went wrong</title>
       <div className="max-w-md text-center">
         <h1 className="text-xl font-semibold">Something went wrong</h1>
         <p className="mt-2 text-sm text-secondary">The page could not finish loading.</p>
@@ -10,6 +11,6 @@ export default function ErrorScreen({ reset }: { error: Error; reset: () => void
           Try again
         </button>
       </div>
-    </div>
+    </main>
   );
 }

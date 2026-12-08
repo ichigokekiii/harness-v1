@@ -25,4 +25,3 @@
 | `/super-admin/audit` | super admin | Cross-institution audit |
 | `/super-admin/health` | super admin | Model, OCR, index |
 | `/settings` | all three | Profile, theme, password |
-| `/wireframes` | public | Grey boxes for the route map |

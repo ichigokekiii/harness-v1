@@ -233,6 +233,8 @@ html.dark[data-school="inst-north"] {
   height: auto;
   margin: 0;
   clip: auto;
+  /* Tailwind's own sr-only hides with clip-path as well. */
+  clip-path: none;
   padding: 8px 12px;
   background: var(--bg-panel);
   color: var(--text-primary);

@@ -66,11 +66,11 @@ export function SettingsScreen() {
           <h2 className="text-sm font-medium">Password</h2>
           <label className="block text-sm">
             Current password
-            <input className="mt-1 min-h-9 w-full rounded-control border border-line px-3" type="password" {...form.register("current")} />
+            <input className="mt-1 min-h-9 w-full rounded-control border border-line px-3" type="password" autoComplete="current-password" {...form.register("current")} />
           </label>
           <label className="block text-sm">
             New password
-            <input className="mt-1 min-h-9 w-full rounded-control border border-line px-3" type="password" {...form.register("next")} />
+            <input className="mt-1 min-h-9 w-full rounded-control border border-line px-3" type="password" autoComplete="new-password" {...form.register("next")} />
           </label>
           {form.formState.errors.next ? <p className="text-sm text-danger">{form.formState.errors.next.message}</p> : null}
           {save.isError ? <p className="text-sm text-danger">{save.error.message}</p> : null}

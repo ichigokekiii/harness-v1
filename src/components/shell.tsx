@@ -231,9 +231,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
               </Link>
             ) : <span aria-hidden="true" />}
           </header>
-          <div id="content" className={cn("min-w-0 flex-1 transition-opacity duration-200 ease-out motion-reduce:transition-none", contentOn ? "opacity-100" : "opacity-0")}>
+          <main id="content" className={cn("min-w-0 flex-1 transition-opacity duration-200 ease-out motion-reduce:transition-none", contentOn ? "opacity-100" : "opacity-0")}>
             {children}
-          </div>
+          </main>
         </div>
       </div>
       {open ? (

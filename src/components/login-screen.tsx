@@ -5,10 +5,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import { motion, useReducedMotion } from "motion/react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { call } from "@/api/client";
+import { AuthField } from "@/components/auth-field";
 import { Mark } from "@/components/mark";
 
 const schema = z.object({
@@ -18,15 +19,15 @@ const schema = z.object({
 
 type FormValues = z.infer<typeof schema>;
 
-const field =
-  "mt-1.5 h-10 w-full rounded-control border border-line bg-panel px-3 text-15 transition-colors hover:border-ink/25 focus:border-ink/40 focus-visible:outline-none";
-
 export function LoginScreen() {
   const router = useRouter();
   const client = useQueryClient();
   const params = useSearchParams();
   const failed = params.get("error") === "google";
-  const [error, setError] = useState<string | null>(failed ? "Google sign-in is not set up on this server." : null);
+  // `refused`: the server turned down what was typed, so the two fields point at the message.
+  const [error, setError] = useState<{ message: string; refused: boolean } | null>(failed ? { message: "Google sign-in is not set up on this server.", refused: false } : null);
+  const errorId = useId();
+  const alertId = error?.refused ? errorId : undefined;
   const form = useForm<FormValues>({ resolver: zodResolver(schema), defaultValues: { username: "", password: "" } });
   const reduceMotion = useReducedMotion();
 
@@ -42,7 +43,7 @@ export function LoginScreen() {
       router.push(result.home);
       router.refresh();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Sign-in failed.");
+      setError({ message: caught instanceof Error ? caught.message : "Sign-in failed.", refused: true });
     }
   }
 
@@ -56,9 +57,10 @@ export function LoginScreen() {
           className="w-full max-w-[400px] rounded-panel border border-line bg-panel p-7 shadow-resting"
           data-mp-def="login-form"
           data-mp-id="login-form"
-          initial={reduceMotion ? false : { opacity: 0, y: 12 }}
+          // The server does not know the motion setting, so the first frame is the same for everyone.
+          initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
+          transition={reduceMotion ? { duration: 0 } : { duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
         >
           <h1 className="text-2xl font-semibold leading-tight tracking-[-0.02em]">
             Sign in to Tabi
@@ -78,17 +80,9 @@ export function LoginScreen() {
                 <span className="h-px flex-1 bg-line" />
               </div>
               <form className="space-y-4" onSubmit={form.handleSubmit(onSubmit)} noValidate>
-                <label className="block text-13 font-medium text-secondary">
-                  Username
-                  <input className={field} autoComplete="username" autoCapitalize="none" spellCheck={false} {...form.register("username")} />
-                  {form.formState.errors.username ? <span className="mt-1.5 block text-13 font-normal text-danger">{form.formState.errors.username.message}</span> : null}
-                </label>
-                <label className="block text-13 font-medium text-secondary">
-                  Password
-                  <input className={field} type="password" autoComplete="current-password" {...form.register("password")} />
-                  {form.formState.errors.password ? <span className="mt-1.5 block text-13 font-normal text-danger">{form.formState.errors.password.message}</span> : null}
-                </label>
-                {error ? <p className="text-14 text-danger" role="alert">{error}</p> : null}
+                <AuthField label="Username" autoComplete="username" autoCapitalize="none" spellCheck={false} error={form.formState.errors.username?.message} alertId={alertId} {...form.register("username")} />
+                <AuthField label="Password" type="password" autoComplete="current-password" error={form.formState.errors.password?.message} alertId={alertId} {...form.register("password")} />
+                {error ? <p id={errorId} className="text-14 text-danger" role="alert">{error.message}</p> : null}
                 <button
                   className="h-10 w-full rounded-control bg-primary text-15 font-medium text-primary-ink shadow-resting transition-[background-color,box-shadow] duration-150 hover:bg-primary-hover hover:shadow-hover disabled:opacity-60"
                   type="submit"

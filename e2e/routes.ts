@@ -218,7 +218,6 @@ export const exempt: Record<string, string> = {
   "/": "redirects by role",
   "/kit": "dev only, 404 in production",
   "/admin/activity": "redirects to /admin",
-  "/wireframes": "to be deleted (user decision 2026-12-08)",
 };
 
 export const accountOf: Record<Role, Account> = { faculty: "faculty", institution_admin: "admin", super_admin: "superadmin" };
