@@ -1884,3 +1884,24 @@ test.describe("Agent log steps", () => {
     expect(results.violations.filter((item) => item.impact === "serious" || item.impact === "critical").map((item) => `${item.id}: ${item.nodes.map((node) => node.target.join(" ")).join(", ")}`)).toEqual([]);
   });
 });
+
+test.describe("Exports", () => {
+  test("the print deck holds every text on a slide, each on its own line", async ({ page }) => {
+    await login(page, "faculty");
+    const boardId = await seedBoard(
+      page,
+      [
+        { kind: "frame", x: 80, y: 80, w: 640, h: 360, slide: true },
+        { kind: "text", parentId: "seed-1", x: 24, y: 28, w: 300, h: 100, text: "Practice\nA short task for pairs." },
+        { kind: "text", parentId: "seed-1", x: 24, y: 200, w: 300, h: 80, text: "Added box" },
+      ],
+      { mode: "slides" },
+    );
+    await page.goto(`/space/${boardId}`);
+    await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
+    await page.emulateMedia({ media: "print" });
+    const heading = page.locator(".print-root article h1");
+    await expect(heading).toBeVisible();
+    await expect.poll(() => heading.innerText()).toBe("Practice\nA short task for pairs.\nAdded box");
+  });
+});

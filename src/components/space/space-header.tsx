@@ -118,7 +118,7 @@ export function PrintDeck() {
       <p className="mb-4 px-8 pt-8 text-sm text-[#6b6a63]">{SAMPLE_NOTE}</p>
       {deckSlides(shapes).map(({ id, body }) => (
         <article key={id} className="mb-6 p-8">
-          <h1 className="text-3xl text-[#002d62]">{body}</h1>
+          <h1 className="whitespace-pre-line text-3xl text-[#002d62]">{body}</h1>
         </article>
       ))}
     </div>

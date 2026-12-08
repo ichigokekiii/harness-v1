@@ -1,5 +1,6 @@
 import type { Shape } from "@/lib/domain";
-import { moveSiblings } from "@/lib/space-ops";
+import { worldBounds, worldOf } from "@/lib/space-geometry";
+import { hiddenIds, moveSiblings, subtreeIds } from "@/lib/space-ops";
 import { frameCopy, nestParts, sortKeys } from "@/lib/space-parts";
 
 /** The deck of a board: which shapes are slides, their order, and their names. No React, no store, and no input is changed. */
@@ -18,9 +19,31 @@ export function slideTitle(shapes: Shape[], frame: Shape): string {
   return line ?? `Slide ${slides(shapes).findIndex((slide) => slide.id === frame.id) + 1}`;
 }
 
+/**
+ * Every word a slide shows: its visible text shapes at any depth, top to bottom and then left to right with the slide held upright,
+ * one after the other. The frame's own words go first when it has no text part. Comments stay out.
+ */
+function slideBody(shapes: Shape[], frame: Shape): string {
+  const ids = subtreeIds(shapes, frame.id);
+  const inside = shapes.filter((shape) => ids.has(shape.id)).map((shape) => (shape.id === frame.id ? { ...shape, x: 0, y: 0, rotation: undefined } : shape));
+  const hidden = hiddenIds(inside);
+  const world = worldOf(inside);
+  const texts = inside
+    .flatMap((shape) => {
+      const at = world.get(shape.id);
+      if (shape.kind !== "text" || hidden.has(shape.id) || !at) return [];
+      const { x, y } = worldBounds(at);
+      // Whole pixels, so two boxes set level do not swap places over a rounding error.
+      return [{ text: shape.text, x: Math.round(x), y: Math.round(y) }];
+    })
+    .sort((a, b) => a.y - b.y || a.x - b.x);
+  const own = inside.some((shape) => shape.kind === "text" && shape.parentId === frame.id) ? "" : frame.text;
+  return [own, ...texts.map((item) => item.text)].filter((text) => text.trim()).join("\n");
+}
+
 /** What both exports print, in deck order: each slide's name in the grid, and its words as typed. */
 export function deckSlides(shapes: Shape[]): { id: string; title: string; body: string }[] {
-  return slides(shapes).map((frame) => ({ id: frame.id, title: slideTitle(shapes, frame), body: frameCopy(shapes, frame) }));
+  return slides(shapes).map((frame) => ({ id: frame.id, title: slideTitle(shapes, frame), body: slideBody(shapes, frame) }));
 }
 
 /** What the Slides canvas shows: the grid of every slide, or one open slide. */

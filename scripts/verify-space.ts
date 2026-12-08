@@ -2547,3 +2547,32 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   const said = [both, plain].flat().flatMap((entry) => (entry.kind === "step" ? [entry.label, ...(entry.items ?? []).map((item) => item.text)] : [entry.text]));
   check("no line says a file was Read", said.filter((line) => /\bRead\b/.test(line)), []);
 }
+
+// P4b.13 fix wave: an export holds every word a slide shows
+{
+  const frameOf = (id: string, extra: Partial<Shape> = {}) => shape(id, { kind: "frame", w: 640, h: 360, ...extra });
+  const words = (id: string, parentId: string | undefined, text: string, extra: Partial<Shape> = {}) => shape(id, { kind: "text", parentId, text, ...extra });
+  const bodyOf = (shapes: Shape[]) => deckSlides(shapes)[0]?.body;
+  const deck = [
+    frameOf("s1"),
+    words("first", "s1", "Practice\nA short task.", { y: 20 }),
+    words("low", "s1", "Added below", { y: 300 }),
+    words("mid", "s1", "Added in the middle", { y: 150 }),
+    words("shy", "s1", "Hidden words", { y: 60, hidden: true }),
+    shape("pin", { kind: "comment", parentId: "s1", text: "A comment", y: 80 }),
+    shape("grp", { kind: "group", parentId: "s1", y: 200, w: 200, h: 60 }),
+    words("deep", "grp", "Inside a group"),
+    shape("shut", { kind: "group", parentId: "s1", y: 250, hidden: true }),
+    words("under", "shut", "Under a hidden group"),
+    words("blank", "s1", "  \n ", { y: 100 }),
+    words("loose", undefined, "Not on a slide"),
+  ];
+  check("a slide's export body is every visible text on it, top to bottom", bodyOf(deck), "Practice\nA short task.\nAdded in the middle\nInside a group\nAdded below");
+  check("its name is still the first line", deckSlides(deck)[0]?.title, "Practice");
+  const side = [frameOf("s1"), words("right", "s1", "Right", { x: 300, y: 40 }), words("left", "s1", "Left", { x: 20, y: 40 })];
+  check("boxes level with each other read left to right", bodyOf(side), "Left\nRight");
+  const turned = [frameOf("s1", { rotation: 180 }), words("a", "s1", "Top", { y: 20 }), words("b", "s1", "Bottom", { y: 300 })];
+  check("a turned slide keeps its own top", bodyOf(turned), "Top\nBottom");
+  const own = [frameOf("s1", { text: "Own words" }), shape("grp", { kind: "group", parentId: "s1", y: 100 }), words("deep", "grp", "Grouped")];
+  check("with no text part the frame's own words come first", bodyOf(own), "Own words\nGrouped");
+}
