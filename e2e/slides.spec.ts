@@ -1206,6 +1206,211 @@ test.describe("Present", () => {
   });
 });
 test.describe("Frame presets", () => {});
-test.describe("Space home", () => {});
+test.describe("Space home", () => {
+  const NOT_READ = "Not read. This version drafts a sample.";
+  const REFUSED = "Choose a PDF or DOCX under 20 MB.";
+  const NO_READ = "Sample draft. No file was read. Teacher review required.";
+  const CHIPS = ["Plan a 45-minute lesson on figurative language", "Slides for a syllabus overview", "Exit ticket on a short reading", "Rubric for a persuasive essay"];
+  const TEMPLATES = ["45-minute lesson plan", "Syllabus outline", "Exit ticket", "16:9 slide deck", "Blank board"];
+
+  const box = (page: Page) => page.getByRole("textbox", { name: "What should the board hold?" });
+  const make = (page: Page) => page.getByRole("button", { name: "Make a board" });
+  const attach = (page: Page) => page.getByRole("button", { name: "Attach PDF or DOCX" });
+  const remove = (page: Page) => page.getByRole("button", { name: "Remove attachment" });
+  const picker = (page: Page) => page.locator('input[type="file"]');
+  const templatesRegion = (page: Page) => page.getByRole("region", { name: "Start from a template" });
+  const template = (page: Page, name: string) => templatesRegion(page).getByRole("button", { name: new RegExp(`^${name}`) });
+  const cards = (page: Page) => page.getByRole("region", { name: "Recent boards" }).getByRole("link");
+  const card = (page: Page, title: string) => cards(page).filter({ has: page.getByText(title, { exact: true }) });
+  const grid = (page: Page) => page.getByRole("listbox", { name: "Slides" });
+  const file = (name: string, size = 2048) => ({ name, mimeType: "application/octet-stream", buffer: Buffer.alloc(size) });
+  const post = async (page: Page, data: object) => {
+    const made = await page.request.post("/api/harness/boards", { data });
+    expect(made.ok()).toBeTruthy();
+    return ((await made.json()) as { boardId: string }).boardId;
+  };
+  const noOverflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth && [...document.querySelectorAll("main, main *")].every((node) => node.closest("[data-slide-thumb]") || node.getBoundingClientRect().right <= window.innerWidth + 0.5));
+
+  test.beforeEach(async ({ page }) => {
+    await login(page, "faculty");
+    await page.goto("/space");
+    await expect(cards(page).first()).toBeVisible();
+  });
+
+  test("a chip fills the box and focuses it", async ({ page }) => {
+    for (const text of CHIPS) {
+      await page.getByRole("button", { name: text, exact: true }).click();
+      await expect(box(page)).toHaveValue(text);
+      await expect(box(page)).toBeFocused();
+    }
+    await expect(make(page)).toBeEnabled();
+  });
+
+  test("an attached file is named, sized, marked not read, and can be removed", async ({ page }) => {
+    await expect(picker(page)).toHaveAttribute("accept", ".pdf,.docx");
+    const chooser = page.waitForEvent("filechooser");
+    await attach(page).click();
+    await (await chooser).setFiles(file("sample-lesson.pdf"));
+    await expect(page.getByText(NOT_READ, { exact: true })).toBeVisible();
+    await expect(page.getByText("sample-lesson.pdf", { exact: true })).toBeVisible();
+    await expect(page.getByText("2 KB", { exact: true })).toBeVisible();
+    await remove(page).click();
+    await expect(page.getByText(NOT_READ)).toHaveCount(0);
+    await expect(attach(page)).toBeFocused();
+    // The same file can be picked again after removing it, and the extension is not case sensitive.
+    await picker(page).setInputFiles(file("sample-lesson.pdf"));
+    await expect(page.getByText(NOT_READ, { exact: true })).toBeVisible();
+    await picker(page).setInputFiles(file("SAMPLE-OUTLINE.DOCX", 3 * 1024 * 1024));
+    await expect(page.getByText("SAMPLE-OUTLINE.DOCX", { exact: true })).toBeVisible();
+    await expect(page.getByText("3.0 MB", { exact: true })).toBeVisible();
+  });
+
+  test("a 30 MB file and a .txt are refused", async ({ page }) => {
+    for (const bad of [file("sample-scan.pdf", 30 * 1024 * 1024), file("sample-notes.txt")]) {
+      await picker(page).setInputFiles(bad);
+      await expect(page.getByRole("alert").filter({ hasText: REFUSED })).toHaveText(REFUSED);
+      await expect(page.getByText(NOT_READ)).toHaveCount(0);
+      await expect(remove(page)).toHaveCount(0);
+    }
+    await picker(page).setInputFiles(file("sample-lesson.pdf"));
+    await expect(page.getByText(REFUSED)).toHaveCount(0);
+  });
+
+  test("the request after Attach has no file name or bytes, and the board's log says no file was read", async ({ page }) => {
+    await picker(page).setInputFiles({ name: "sample-lesson.pdf", mimeType: "application/pdf", buffer: Buffer.from("SAMPLE-BYTES") });
+    await box(page).fill("A short lesson.");
+    const sent = page.waitForRequest((request) => request.method() === "POST" && request.url().endsWith("/api/harness/boards"));
+    await make(page).click();
+    const request = await sent;
+    expect(request.postDataJSON()).toEqual({ title: "A short lesson.", prompt: "A short lesson.", attached: true });
+    expect(request.postData()).not.toMatch(/sample-lesson|SAMPLE-BYTES|pdf/i);
+    await expect(page.getByText(NO_READ, { exact: true })).toBeVisible();
+  });
+
+  test("Cmd+Enter and Ctrl+Enter create a board, and Enter alone does not", async ({ page }) => {
+    await box(page).fill("First line");
+    await box(page).press("Enter");
+    await expect(box(page)).toHaveValue("First line\n");
+    await box(page).press("Meta+Enter");
+    await expect(page.getByRole("textbox", { name: "Board title" })).toHaveValue(/First line/);
+    await page.goto("/space");
+    await box(page).fill("Second board");
+    await box(page).press("Control+Enter");
+    await expect(page.getByRole("textbox", { name: "Board title" })).toHaveValue("Second board");
+  });
+
+  test("five template cards and the frame sizes", async ({ page }) => {
+    await expect(templatesRegion(page).getByRole("button")).toHaveText(["45-minute lesson planHook, teach, practice, exit", "Syllabus outlineUnits, weeks, assessments", "Exit ticketThree quick checks", "16:9 slide deckTitle plus six slides", "Blank boardStart from nothing"]);
+    await expect(templatesRegion(page).getByText("Frame sizes: 16:9, A4, Letter", { exact: true })).toBeVisible();
+  });
+
+  test("the Exit ticket card opens 4 slides in the grid", async ({ page }) => {
+    const sent = page.waitForRequest((request) => request.method() === "POST" && request.url().endsWith("/api/harness/boards"));
+    await template(page, "Exit ticket").click();
+    expect((await sent).postDataJSON()).toEqual({ templateId: "exit-ticket" });
+    await expect(grid(page).getByRole("option")).toHaveCount(4);
+    await expect(grid(page).getByRole("option").first()).toHaveAccessibleName("1 Exit ticket");
+  });
+
+  test("the Blank board card shows the empty grid", async ({ page }) => {
+    await template(page, "Blank board").click();
+    const canvas = page.getByRole("region", { name: "Canvas" });
+    await expect(canvas.getByText("No slides yet.", { exact: true })).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Add slide" })).toBeVisible();
+    await expect(page.getByRole("option")).toHaveCount(0);
+  });
+
+  test("recent boards are newest first, with thumbnail text, counts and dates", async ({ page }) => {
+    await post(page, { templateId: "exit-ticket", title: "Sample ticket" });
+    await post(page, { prompt: "Sample prompt", title: "Sample prompt" });
+    await post(page, { templateId: "blank" });
+    await page.reload();
+    await expect(page.getByRole("heading", { level: 2, name: "Recent boards" })).toBeVisible();
+    await expect(cards(page)).toHaveText([/Blank board/, /Sample prompt/, /Sample ticket/, /Show, don't tell/]);
+    await expect(card(page, "Sample ticket").locator("[data-slide-thumb]").getByText("Name and date.")).toBeVisible();
+    await expect(card(page, "Sample ticket")).toContainText("Exit ticket template, 4 slides");
+    await expect(card(page, "Sample ticket")).toContainText("just now");
+    await expect(card(page, "Sample prompt").getByText("1 slide", { exact: true })).toBeVisible();
+    await expect(card(page, "Show, don't tell").getByText("10 slides", { exact: true })).toBeVisible();
+    // A board with no slide shows an empty outline in the thumbnail's place.
+    const empty = card(page, "Blank board");
+    await expect(empty).toContainText("Blank board template, 0 slides");
+    await expect(empty.locator("[data-slide-thumb]")).toHaveCount(0);
+    await expect(empty.locator("[data-empty-thumb]")).toBeVisible();
+    await expect(cards(page).getByText("Draft-AI")).toHaveCount(0);
+    // A click on the thumbnail opens the board: the card is one link and holds nothing else to press.
+    await expect(cards(page).locator("a, button, input, textarea, [tabindex]")).toHaveCount(0);
+    await card(page, "Sample ticket").locator("[data-slide-thumb]").click();
+    await expect(page.getByRole("textbox", { name: "Board title" })).toHaveValue("Sample ticket");
+  });
+
+  test("at most 12 recent boards", async ({ page }) => {
+    for (let index = 1; index <= 13; index++) await post(page, { templateId: "blank", title: `Sample ${index}` });
+    await page.reload();
+    await expect(cards(page)).toHaveCount(12);
+    await expect(cards(page).first()).toContainText("Sample 13");
+    await expect(cards(page).last()).toContainText("Sample 2");
+  });
+
+  test("No boards yet", async ({ page }) => {
+    await page.route("**/api/harness/boards", (route) => route.fulfill({ json: { boards: [] } }));
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "No boards yet" })).toBeVisible();
+    await expect(cards(page)).toHaveCount(0);
+  });
+
+  test("Draft-AI shows on the card, even when the board is left before the autosave lands, and clears on Save", async ({ page }) => {
+    const boardId = await seedBoard(page, [{ kind: "frame", x: 80, y: 80, w: 640, h: 360, text: "Alpha slide", slide: true }], { mode: "slides", title: "Sample deck" });
+    await page.goto(`/space/${boardId}`);
+    // A slow save: the home's own read of the boards answers first.
+    await page.route(`**/api/harness/boards/${boardId}`, async (route) => {
+      if (route.request().method() === "PUT") await new Promise((done) => setTimeout(done, 700));
+      await route.continue();
+    });
+    await page.getByLabel("Agent prompt").fill("Gamma slide");
+    await page.getByRole("button", { name: "Draft section" }).click();
+    await expect(grid(page).getByRole("option")).toHaveCount(2);
+    await page.getByRole("link", { name: "Space", exact: true }).first().click();
+    await expect(card(page, "Sample deck")).toContainText("2 slides");
+    await expect(card(page, "Sample deck").getByText("Draft-AI", { exact: true })).toBeVisible();
+    await card(page, "Sample deck").click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(grid(page).getByText("Draft-AI")).toHaveCount(0);
+    await page.getByRole("link", { name: "Space", exact: true }).first().click();
+    await expect(card(page, "Sample deck")).toContainText("2 slides");
+    await expect(card(page, "Sample deck").getByText("Draft-AI")).toHaveCount(0);
+  });
+
+  test("Tab goes composer, Attach, Make a board, chips, templates, boards", async ({ page }) => {
+    await box(page).fill("A short lesson.");
+    const stops = [attach(page), make(page), ...CHIPS.map((text) => page.getByRole("button", { name: text, exact: true })), ...TEMPLATES.map((name) => template(page, name)), cards(page).first()];
+    for (const stop of stops) {
+      await page.keyboard.press("Tab");
+      await expect(stop).toBeFocused();
+    }
+  });
+
+  test("375 has no overflow", async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await post(page, { templateId: "exit-ticket", title: "SampleBoardTitleThatIsVeryLongAndHasNoSpacesAtAllInIt" });
+    await page.reload();
+    await expect(cards(page).first()).toBeVisible();
+    await picker(page).setInputFiles(file("sample-lesson-with-a-very-long-name-that-has-no-spaces-anywhere-in-it.pdf"));
+    await expect(page.getByText(NOT_READ)).toBeVisible();
+    expect(await noOverflow(page)).toBe(true);
+    await picker(page).setInputFiles(file("sample-notes.txt"));
+    await expect(page.getByText(REFUSED)).toBeVisible();
+    expect(await noOverflow(page)).toBe(true);
+  });
+
+  test("Space home has no serious axe violation", async ({ page }) => {
+    await box(page).fill("A short lesson.");
+    await picker(page).setInputFiles(file("sample-lesson.pdf"));
+    await picker(page).setInputFiles(file("sample-notes.txt"));
+    await expect(page.getByText(REFUSED)).toBeVisible();
+    const results = await new AxeBuilder({ page }).analyze();
+    expect(results.violations.filter((item) => item.impact === "serious" || item.impact === "critical").map((item) => `${item.id}: ${item.nodes.map((node) => node.target.join(" ")).join(", ")}`)).toEqual([]);
+  });
+});
 test.describe("Library citation", () => {});
 test.describe("Agent log steps", () => {});

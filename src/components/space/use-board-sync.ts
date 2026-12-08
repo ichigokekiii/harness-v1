@@ -82,7 +82,8 @@ export function useBoardSync(id: string): BoardSync {
         }
         // The cache mirrors the server, so a board opened again later reads the same saved version the server holds.
         client.setQueryData<BoardData>(["board", id], (old) => (old ? { ...old, board: { ...old.board, ...content, saved: serverSaved ?? old.board.saved } } : old));
-        if (content.title !== titleBefore) void client.invalidateQueries({ queryKey: ["boards"] });
+        // A send made while leaving the board can land after Space home has read the list, so the list is read again.
+        if (content.title !== titleBefore || flush) void client.invalidateQueries({ queryKey: ["boards"] });
         if (checkpoint) push.current("Board saved");
       }, () => {
         // Whatever threw, this content may not be on the server: stay unsynced and try again, a little later each time.

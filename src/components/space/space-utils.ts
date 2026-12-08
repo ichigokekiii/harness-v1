@@ -44,6 +44,9 @@ export const FRAMES_TOP_NOTE = "Frames stay on the board's top level.";
 /** What Paste and Duplicate say when the copies would not fit: the server holds at most `MAX_SHAPES` shapes per board. */
 export const BOARD_FULL_NOTE = "Board is full.";
 
+/** Space home's answer to a file it will not take. */
+export const ATTACH_REFUSED_NOTE = "Choose a PDF or DOCX under 20 MB.";
+
 /** What a slide that cannot move further says. */
 export const FIRST_SLIDE_NOTE = "This is the first slide.";
 export const LAST_SLIDE_NOTE = "This is the last slide.";

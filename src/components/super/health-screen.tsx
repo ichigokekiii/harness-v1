@@ -6,23 +6,13 @@ import { StatusPill, UptimeStrip } from "@/components/charts";
 import { useToast } from "@/components/providers";
 import { Panel, Shell } from "@/components/shell";
 import { Button } from "@/components/ui";
+import { relativeTime } from "@/lib/dates";
 import type { Health } from "@/lib/domain";
 import type { HealthView } from "@/server/health";
 
 /* Health is a log of checks (P2.4). Nothing pings a real service until Gate 2, so every row says Simulated. */
 
 const timeFormat = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-
-export function relativeTime(at: string | null, now: string) {
-  if (!at) return "never";
-  const minutes = Math.max(0, Math.floor((Date.parse(now) - Date.parse(at)) / 60_000));
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes} ${minutes === 1 ? "minute" : "minutes"} ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours} ${hours === 1 ? "hour" : "hours"} ago`;
-  const days = Math.floor(hours / 24);
-  return `${days} ${days === 1 ? "day" : "days"} ago`;
-}
 
 export function HealthRows({ history }: { history: HealthView }) {
   return (
