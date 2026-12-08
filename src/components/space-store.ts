@@ -10,7 +10,7 @@ import { MAX_SHAPES } from "@/lib/space-limits";
 import { nestParts, sortKeys, splitFrame } from "@/lib/space-parts";
 import { type PresentEvent, type PresentState, present } from "@/lib/space-present";
 import { GRID, type SlideMove, type SlidesView, moveSlides, slides, viewOf } from "@/lib/space-slides";
-import { slideFrame } from "@/lib/space-templates";
+import { type FramePresetId, framePresets, slideFrame } from "@/lib/space-templates";
 
 /** What history, save and discard work on: the board without its identity. */
 export type Draft = BoardContent;
@@ -165,6 +165,10 @@ type SpaceState = {
   /** Counts the calls to `say`, so the same line twice is spoken twice. */
   said: number;
   tool: Tool;
+  /** The frame size last picked, for the Frame tool and Add slide. Null until one is picked. Not content. */
+  framePreset: FramePresetId | null;
+  /** Remembers a frame size and arms Frame. */
+  pickFramePreset: (framePreset: FramePresetId) => void;
   /** The open right-click menu, or null. Not content. */
   contextMenu: ContextMenuState | null;
   /** The open shortcut sheet and what had focus (it gets it back), or null. Not content. */
@@ -211,7 +215,7 @@ type SpaceState = {
   openSlide: (id: string) => void;
   /** Back to the grid, with the slide that was open selected. */
   closeSlide: () => void;
-  /** Appends an empty 16:9 slide after the last one and selects it, as one step. `full` when the board holds `MAX_SHAPES`. */
+  /** Appends an empty slide (16:9 unless another size was picked) after the last one and selects it, as one step. `full` when the board holds `MAX_SHAPES`. */
   addSlide: () => EditResult | "full";
   /** Reorders the selected slides in the deck, as one step. */
   moveSlides: (to: SlideMove) => SlideMoveResult;
@@ -304,6 +308,7 @@ export const useSpace = create<SpaceState>((set, get) => ({
   message: null,
   said: 0,
   tool: "select",
+  framePreset: null,
   contextMenu: null,
   shortcutSheet: null,
   presentation: { kind: "idle" },
@@ -339,6 +344,7 @@ export const useSpace = create<SpaceState>((set, get) => ({
     }));
   },
   setTool: (tool) => set({ tool }),
+  pickFramePreset: (framePreset) => set({ framePreset, tool: "frame" }),
   dispatchPresent: (event) =>
     set((state) => {
       const presentation = present(state.presentation, event);
@@ -381,12 +387,14 @@ export const useSpace = create<SpaceState>((set, get) => ({
     }),
   closeSlide: () => set((state) => (state.slidesView.kind === "slide" ? { slidesView: GRID, selectedIds: [state.slidesView.id], openKey: null, tool: "select" } : state)),
   addSlide: () => {
-    const { board, commit, select } = get();
+    const { board, framePreset, commit, select } = get();
     if (!board) return "nothing";
     if (board.shapes.length >= MAX_SHAPES) return "full";
     const last = slides(board.shapes).at(-1);
     // Beside the last slide, so Freeform does not stack them. The first one starts where a template's does.
-    const added = slideFrame({ id: newShapeId(), x: last ? last.x + last.w + 40 : 96, y: last?.y ?? 96, text: "", fontSize: 24, fontWeight: 600 });
+    const frame = slideFrame({ id: newShapeId(), x: last ? last.x + last.w + 40 : 96, y: last?.y ?? 96, text: "", fontSize: 24, fontWeight: 600 });
+    const size = framePresets.find((item) => item.id === framePreset);
+    const added = size ? { ...frame, w: size.w, h: size.h } : frame;
     const at = last ? board.shapes.indexOf(last) + 1 : board.shapes.length;
     commit((draft) => ({ ...draft, shapes: [...draft.shapes.slice(0, at), added, ...draft.shapes.slice(at)] }));
     select([added.id]);
@@ -629,6 +637,7 @@ export function resetSpace(): void {
     selectedIds: [],
     message: null,
     tool: "select",
+    framePreset: null,
     contextMenu: null,
     shortcutSheet: null,
     presentation: { kind: "idle" },

@@ -303,7 +303,7 @@ export function SpaceCanvas({ phone, hidden, onGenerate, onRevise }: { phone: bo
             if (tool === "draw" || tool === "hand") return;
             if (tool !== "select") {
               const at = toBoard(event);
-              placeShape(newShape(creationKind(tool) ?? "frame", at.x, at.y));
+              placeShape(newShape(creationKind(tool) ?? "frame", at.x, at.y, undefined, useSpace.getState().framePreset));
               return;
             }
             if (board.mode === "slides") {

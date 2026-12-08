@@ -6,7 +6,7 @@ import { type Draft, contentOf, nestParts, resetSpace, shouldLoad, snapshot, sel
 import { enqueue } from "../src/components/space/save-queue";
 import { formatKeys, shortcutFor, shortcuts } from "../src/components/space/space-shortcuts";
 import { announcement } from "../src/components/space/space-announcer";
-import { FIT_PADDING, MAX_ZOOM, MIN_ZOOM, creationKind, normalizeDeg } from "../src/components/space/space-utils";
+import { FIT_PADDING, MAX_ZOOM, MIN_ZOOM, creationKind, newShape, normalizeDeg } from "../src/components/space/space-utils";
 import { runShortcut } from "../src/components/space/use-space-keys";
 import { dropSlides, exitPresent, startPresent } from "../src/components/space/space-commands";
 import { type Board, type Shape, templateIds } from "../src/lib/domain";
@@ -2379,4 +2379,26 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   startPresent();
   resetSpace();
   check("sign out ends it", state().presentation, idle);
+}
+
+// P4b.9 frame presets: the size the Frame tool and Add slide use
+{
+  const store = useSpace;
+  const size = (made: Shape | undefined) => (made ? [made.w, made.h] : null);
+  const lastSize = () => size(slides(store.getState().board?.shapes ?? []).at(-1));
+  check("with no preset a frame keeps its own size", size(newShape("frame", 0, 0)), [320, 180]);
+  check("a preset sizes a new frame", [size(newShape("frame", 0, 0, undefined, "slide")), size(newShape("frame", 0, 0, undefined, "a4")), size(newShape("frame", 0, 0, undefined, "letter"))], [[640, 360], [595, 842], [612, 792]]);
+  check("and no other kind", [size(newShape("rect", 0, 0, undefined, "a4")), size(newShape("text", 0, 0, undefined, "a4"))], [[320, 180], [220, 80]]);
+
+  resetSpace();
+  store.getState().load(boardOf([], "slides"));
+  store.getState().addSlide();
+  check("with none picked a new slide is 16:9", lastSize(), [640, 360]);
+  store.getState().pickFramePreset("a4");
+  check("picking one arms Frame and is not an edit", [store.getState().tool, store.getState().framePreset, store.getState().past.length], ["frame", "a4", 1]);
+  store.getState().load(boardOf([], "slides"));
+  store.getState().addSlide();
+  check("Add slide uses the last preset, on another board too", lastSize(), [595, 842]);
+  resetSpace();
+  check("sign out forgets it", store.getState().framePreset, null);
 }

@@ -11,38 +11,42 @@ import { Menu, type MenuEntry } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import type { Tool } from "@/lib/domain";
 import { isLocked } from "@/lib/space-ops";
+import { framePresets } from "@/lib/space-templates";
 
 const buttonClass = "inline-flex size-9 items-center justify-center rounded-lg transition-colors";
 const quiet = "text-secondary hover:bg-soft hover:text-ink";
 /** A tool that is off still shows its title, which says why. */
 const off = "disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent";
+/** The narrow button beside a tool that opens its menu. */
+const caretClass = "inline-flex h-9 w-4 items-center justify-center rounded-lg transition-colors";
 
 /**
  * The pill is centered; the cluster sits 16 px from the right edge. They share a row until the gap between them would drop under
- * CLUSTER_GAP: the canvas needs pill + 2 * (cluster + inset + gap) = 415 + 2 * (172 + 16 + 8) = 807 px. Widths are the rendered ones
- * (the nine pill buttons, and the five cluster buttons), so change them together with the buttons.
+ * CLUSTER_GAP: the canvas needs pill + 2 * (cluster + inset + gap) = 429 + 2 * (172 + 16 + 8) = 821 px. Widths are the rendered ones
+ * (the ten pill buttons, and the five cluster buttons), so change them together with the buttons.
  */
-const PILL_WIDTH = 415;
+const PILL_WIDTH = 429;
 const CLUSTER_WIDTH = 172;
 const CLUSTER_INSET = 16;
 const CLUSTER_GAP = 8;
 const SIDE_BY_SIDE = PILL_WIDTH + 2 * (CLUSTER_WIDTH + CLUSTER_INSET + CLUSTER_GAP);
 
 /**
- * The tool pill: Move, Frame, Shape (with a menu), Text, Draw, Comment, then Chat and Generate. On a phone the board is view-only,
+ * The tool pill: Move, Frame and Shape (each with a menu), Text, Draw, Comment, then Chat and Generate. On a phone the board is view-only,
  * so only Move and Chat stay. H, the hand tool, has no button: the pill shows nothing pressed while it is on.
  */
 export function CanvasToolbar({ phone, onGenerate }: { phone: boolean; onGenerate: () => void }) {
   const tool = useSpace((state) => state.tool);
   const setTool = useSpace((state) => state.setTool);
   const focusAgent = useSpace((state) => state.focusAgent);
+  const pickFramePreset = useSpace((state) => state.pickFramePreset);
   const layout = useSpace(selectLayout);
   const slideLocked = useSpace((state) => {
     const openId = selectOpenSlide(state);
     return Boolean(openId && state.board && isLocked(state.board.shapes, openId));
   });
   const [shape, setShape] = useState<ShapeToolId>("rect");
-  const [menu, setMenu] = useState<{ anchor: HTMLElement } | null>(null);
+  const [menu, setMenu] = useState<{ list: "frames" | "shapes"; anchor: HTMLElement } | null>(null);
   // The Shape button shows the last shape tool picked, by key or by menu.
   if ((tool === "rect" || tool === "ellipse") && tool !== shape) setShape(tool);
   const chosen = shapeTools.find((item) => item.id === shape) ?? shapeTools[0];
@@ -64,10 +68,31 @@ export function CanvasToolbar({ phone, onGenerate }: { phone: boolean; onGenerat
       </button>
     );
   };
-  /** The shapes menu goes off with the Shape button. */
-  const shapesRefusal = toolRefusal(chosen.id, layout, slideLocked);
+  /** A caret goes off with its tool button. */
+  const caret = (list: "frames" | "shapes", label: string, tool: Tool) => {
+    const refusal = toolRefusal(tool, layout, slideLocked);
+    const open = menu?.list === list;
+    return (
+      <button
+        className={cn(caretClass, quiet, off, open && "bg-soft text-ink")}
+        type="button"
+        aria-label={label}
+        title={refusal ?? label}
+        disabled={refusal !== null}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={(event) => {
+          const anchor = event.currentTarget;
+          setMenu((current) => (current?.list === list ? null : { list, anchor }));
+        }}
+      >
+        <CaretDown size={12} weight="bold" />
+      </button>
+    );
+  };
 
-  const entries: MenuEntry[] = shapeTools.map((item) => ({ type: "item", label: item.label, shortcut: keysFor(item.shortcut), onSelect: () => setTool(item.id) }));
+  const frameEntries: MenuEntry[] = framePresets.map((item) => ({ type: "item", label: item.label, onSelect: () => pickFramePreset(item.id) }));
+  const shapeEntries: MenuEntry[] = shapeTools.map((item) => ({ type: "item", label: item.label, shortcut: keysFor(item.shortcut), onSelect: () => setTool(item.id) }));
 
   return (
     <>
@@ -76,22 +101,9 @@ export function CanvasToolbar({ phone, onGenerate }: { phone: boolean; onGenerat
         {phone ? null : (
           <>
             {toolButton(frameTool)}
+            {caret("frames", "Frame sizes", frameTool.id)}
             {toolButton(chosen)}
-            <button
-              className={cn("inline-flex h-9 w-5 items-center justify-center rounded-lg transition-colors", quiet, off, menu && "bg-soft text-ink")}
-              type="button"
-              aria-label="More shapes"
-              title={shapesRefusal ?? "More shapes"}
-              disabled={shapesRefusal !== null}
-              aria-haspopup="menu"
-              aria-expanded={menu !== null}
-              onClick={(event) => {
-                const anchor = event.currentTarget;
-                setMenu((current) => (current ? null : { anchor }));
-              }}
-            >
-              <CaretDown size={12} weight="bold" />
-            </button>
+            {caret("shapes", "More shapes", chosen.id)}
             {textTools.map(toolButton)}
           </>
         )}
@@ -111,7 +123,8 @@ export function CanvasToolbar({ phone, onGenerate }: { phone: boolean; onGenerat
           </button>
         )}
       </div>
-      <Menu label="Shape" at={menu} entries={entries} onClose={() => setMenu(null)} restoreFocus={menu?.anchor ?? null} />
+      <Menu label="Frame sizes" at={menu?.list === "frames" ? menu : null} entries={frameEntries} onClose={() => setMenu(null)} restoreFocus={menu?.anchor ?? null} />
+      <Menu label="Shape" at={menu?.list === "shapes" ? menu : null} entries={shapeEntries} onClose={() => setMenu(null)} restoreFocus={menu?.anchor ?? null} />
     </>
   );
 }

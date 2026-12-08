@@ -270,10 +270,10 @@ function isCanvasFocus(target: EventTarget | null) {
  * False when there was nothing to do (Move, Draw or Hand armed, no view yet, or focus on a control), so the key keeps its own meaning.
  */
 export function placeArmedShape(target: EventTarget | null): boolean {
-  const { board, tool, camera, viewport } = useSpace.getState();
+  const { board, tool, camera, viewport, framePreset } = useSpace.getState();
   const kind = creationKind(tool);
   if (!board || !kind || viewport.w <= 0 || !isCanvasFocus(target)) return false;
-  const made = newShape(kind, 0, 0);
+  const made = newShape(kind, 0, 0, undefined, framePreset);
   // The view's center in board coordinates, then the shape's own center on it.
   made.x = Math.round((viewport.w / 2 - camera.x) / camera.z - made.w / 2);
   made.y = Math.round((viewport.h / 2 - camera.y) / camera.z - made.h / 2);

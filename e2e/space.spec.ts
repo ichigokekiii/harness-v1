@@ -1564,7 +1564,7 @@ test.describe("Toolbar", () => {
   test("the pill lists Move, Frame, Shape, Text, Draw, Comment, Chat and Generate in order", async ({ page }) => {
     const canvas = await open(page);
     const pill = pillOf(canvas);
-    expect(await names(pill)).toEqual(["Move", "Frame", "Rectangle", "More shapes", "Text", "Draw", "Comment", "Chat", "Generate"]);
+    expect(await names(pill)).toEqual(["Move", "Frame", "Frame sizes", "Rectangle", "More shapes", "Text", "Draw", "Comment", "Chat", "Generate"]);
     // Titles come from the shortcut table.
     await expect(pill.getByRole("button", { name: "Move", exact: true })).toHaveAttribute("title", "Move (V)");
     await expect(pill.getByRole("button", { name: "Frame", exact: true })).toHaveAttribute("title", "Frame (F)");
@@ -1769,14 +1769,15 @@ test.describe("Toolbar", () => {
         expect(await names(pillOf(canvas))).toEqual(["Move", "Chat"]);
         expect(await names(cluster)).toEqual(["Zoom out", expect.stringMatching(/^Reset zoom from \d+%$/) as unknown as string, "Zoom in"]);
       } else {
-        expect(await names(pillOf(canvas))).toHaveLength(9);
+        expect(await names(pillOf(canvas))).toHaveLength(10);
         await expect(cluster.getByRole("button", { name: "Undo" })).toBeVisible();
       }
     });
   }
 
   // The canvas is the window minus 52 (rail) and 564 (panels): 1380 gives 764 and 1406 gives 790, the range where the two used to overlap.
-  for (const width of [1100, 1380, 1406, 1440]) {
+  // 1436 and 1437 give 820 and 821, either side of the width where the cluster lifts.
+  for (const width of [1100, 1380, 1406, 1436, 1437, 1440]) {
     test(`the pill and the zoom cluster stay apart at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
       const canvas = await open(page);

@@ -366,7 +366,7 @@ test.describe("Slides grid", () => {
 
   test("the tools are off in the grid, and Frame in an open slide", async ({ page }) => {
     await open(page);
-    for (const name of ["Frame", "Rectangle", "More shapes", "Text", "Draw", "Comment"]) {
+    for (const name of ["Frame", "Frame sizes", "Rectangle", "More shapes", "Text", "Draw", "Comment"]) {
       await expect(pill(page, name)).toBeDisabled();
       await expect(pill(page, name)).toHaveAttribute("title", GRID_TOOLS);
     }
@@ -1205,7 +1205,117 @@ test.describe("Present", () => {
     expect(results.violations.filter((item) => item.impact === "serious" || item.impact === "critical").map((item) => `${item.id}: ${item.nodes.map((node) => node.target.join(" ")).join(", ")}`)).toEqual([]);
   });
 });
-test.describe("Frame presets", () => {});
+test.describe("Frame presets", () => {
+  const SIZES = ["Slide 16:9", "A4 portrait", "Letter"];
+  const FRAME_TOOL = "Frames are slides. Add a slide from the grid.";
+  const canvasOf = (page: Page) => page.getByRole("region", { name: "Canvas" });
+  const pill = (page: Page, name: string) => page.getByRole("toolbar", { name: "Canvas tools" }).getByRole("button", { name, exact: true });
+  const caret = (page: Page) => pill(page, "Frame sizes");
+  const menu = (page: Page) => page.getByRole("menu", { name: "Frame sizes" });
+  const cluster = (page: Page) => canvasOf(page).getByRole("group", { name: "History and zoom" });
+  const inspector = (page: Page) => page.getByRole("complementary", { name: "Inspector" });
+  const size = async (page: Page) => [await inspector(page).getByLabel("Width").inputValue(), await inspector(page).getByLabel("Height").inputValue()];
+
+  async function open(page: Page, shapes: Partial<Shape>[] = [{ x: 0, y: 0 }]) {
+    await login(page, "faculty");
+    const boardId = await seedBoard(page, shapes);
+    await page.goto(`/space/${boardId}`);
+    await expect(canvasOf(page).locator('[data-shape-id="seed-1"]')).toBeVisible();
+  }
+
+  async function pick(page: Page, name: string) {
+    await caret(page).click();
+    await menu(page).getByRole("menuitem", { name, exact: true }).click();
+    await expect(menu(page)).toBeHidden();
+    await expect(canvasOf(page)).toHaveAttribute("data-tool", "frame");
+  }
+
+  /** A frame grows right and down from the press, so a later press goes further left to land on empty canvas. */
+  async function clickCanvas(page: Page, left = 0) {
+    const stage = await canvasOf(page).boundingBox();
+    if (!stage) throw new Error("No canvas box");
+    await page.mouse.click(stage.x + stage.width - 200 - left, stage.y + 200);
+    await expect(canvasOf(page)).toHaveAttribute("data-tool", "select");
+  }
+
+  test("the caret lists three sizes, and picking one arms Frame", async ({ page }) => {
+    await open(page);
+    await expect(caret(page)).toHaveAttribute("title", "Frame sizes");
+    await caret(page).click();
+    await expect(menu(page).getByRole("menuitem")).toHaveText(SIZES);
+    await page.keyboard.press("Escape");
+    await expect(menu(page)).toBeHidden();
+    await expect(caret(page)).toBeFocused();
+    await expect(canvasOf(page)).toHaveAttribute("data-tool", "select");
+    await pick(page, "A4 portrait");
+    await expect(pill(page, "Frame")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("a click places the picked size, and the inspector names it", async ({ page }) => {
+    await open(page);
+    for (const [name, w, h, left] of [["A4 portrait", "595", "842", 0], ["Letter", "612", "792", 150], ["Slide 16:9", "640", "360", 300]] as const) {
+      await pick(page, name);
+      await clickCanvas(page, left);
+      await expect.poll(() => size(page)).toEqual([w, h]);
+      await expect(inspector(page).getByText(name, { exact: true })).toBeVisible();
+    }
+    const width = inspector(page).getByLabel("Width");
+    await width.fill("641");
+    await expect(inspector(page).getByText("Slide 16:9", { exact: true })).toHaveCount(0);
+  });
+
+  test("F and Enter place the last picked size", async ({ page }) => {
+    await open(page);
+    await pick(page, "Letter");
+    await clickCanvas(page);
+    // A frame and its text part both carry the words.
+    const made = canvasOf(page).locator("[data-shape-id]").filter({ hasText: "New frame" });
+    await expect(made).toHaveCount(2);
+    await canvasOf(page).focus();
+    await page.keyboard.press("f");
+    await page.keyboard.press("Enter");
+    await expect(made).toHaveCount(4);
+    await expect.poll(() => size(page)).toEqual(["612", "792"]);
+  });
+
+  test("Add slide after picking A4 makes an A4 slide", async ({ page }) => {
+    await open(page);
+    await pick(page, "A4 portrait");
+    const mode = page.getByRole("group", { name: "Board mode" });
+    await mode.getByRole("button", { name: "Slides" }).click();
+    await canvasOf(page).getByRole("button", { name: "Add slide" }).click();
+    await expect(page.getByRole("listbox", { name: "Slides" }).getByRole("option")).toHaveCount(1);
+    await expect.poll(() => size(page)).toEqual(["595", "842"]);
+    await expect(inspector(page).getByText("A4 portrait", { exact: true })).toBeVisible();
+  });
+
+  test("the caret is off with Frame, in the grid and in an open slide", async ({ page }) => {
+    await login(page, "faculty");
+    const boardId = await seedBoard(page, [{ kind: "frame", w: 640, h: 360, text: "Alpha slide", slide: true }], { mode: "slides" });
+    await page.goto(`/space/${boardId}`);
+    await expect(caret(page)).toBeDisabled();
+    await expect(caret(page)).toHaveAttribute("title", "Open a slide to add to it.");
+    await page.getByRole("listbox", { name: "Slides" }).getByRole("option", { name: /Alpha/ }).dblclick();
+    await expect(caret(page)).toBeDisabled();
+    await expect(caret(page)).toHaveAttribute("title", FRAME_TOOL);
+  });
+
+  // The canvas is the window minus 616, and the cluster needs 821 to stay beside the pill.
+  for (const [width, lifted] of [[1436, true], [1437, false], [1440, false]] as const) {
+    test(`the cluster is ${lifted ? "lifted above" : "beside"} the pill at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await open(page);
+      const pillBox = await page.getByRole("toolbar", { name: "Canvas tools" }).boundingBox();
+      const box = await cluster(page).boundingBox();
+      if (!pillBox || !box) throw new Error("No boxes");
+      if (lifted) expect(pillBox.y - (box.y + box.height)).toBeGreaterThanOrEqual(8);
+      else {
+        expect(box.y + box.height).toBeGreaterThan(pillBox.y);
+        expect(box.x - (pillBox.x + pillBox.width)).toBeGreaterThanOrEqual(8);
+      }
+    });
+  }
+});
 test.describe("Space home", () => {
   const NOT_READ = "Not read. This version drafts a sample.";
   const REFUSED = "Choose a PDF or DOCX under 20 MB.";

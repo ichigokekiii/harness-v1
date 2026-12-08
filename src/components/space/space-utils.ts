@@ -1,5 +1,6 @@
 import type { ShortcutId } from "@/components/space/space-shortcuts";
 import type { Shape, Tool } from "@/lib/domain";
+import { type FramePresetId, framePresets } from "@/lib/space-templates";
 
 export { frameCopy } from "@/lib/space-parts";
 export { type Camera, clampZoom, FIT_PADDING, MAX_ZOOM, MIN_ZOOM, normalizeDeg, rotateVec, rotationOf, ZOOM_STEP, zoomAround } from "@/lib/space-math";
@@ -70,14 +71,16 @@ export const MIN_H = 32;
 /** An id for a shape made on the canvas, or copied. */
 export const newShapeId = () => `shape-${crypto.randomUUID().slice(0, 8)}`;
 
-export function newShape(kind: Shape["kind"], x: number, y: number, text = "New frame"): Shape {
+/** `preset` sizes a frame and nothing else. */
+export function newShape(kind: Shape["kind"], x: number, y: number, text = "New frame", preset: FramePresetId | null = null): Shape {
+  const size = kind === "frame" ? framePresets.find((item) => item.id === preset) : undefined;
   return {
     id: newShapeId(),
     kind,
     x,
     y,
-    w: kind === "text" || kind === "comment" ? 220 : 320,
-    h: kind === "text" || kind === "comment" ? 80 : 180,
+    w: size?.w ?? (kind === "text" || kind === "comment" ? 220 : 320),
+    h: size?.h ?? (kind === "text" || kind === "comment" ? 80 : 180),
     text: kind === "comment" ? "Note" : kind === "draw" ? "" : text,
     fill: kind === "rect" ? "#fdcc01" : kind === "draw" ? "transparent" : "#ffffff",
     color: "#1a1a18",

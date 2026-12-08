@@ -13,6 +13,7 @@ import type { Shape } from "@/lib/domain";
 import { boundsOf, placeIsFixed, worldOf } from "@/lib/space-geometry";
 import { MAX_TEXT } from "@/lib/space-limits";
 import { type Align, hiddenIds, isTopFrame, lockSource, lockedIds, selectionRoots } from "@/lib/space-ops";
+import { framePresets } from "@/lib/space-templates";
 
 const inspectorField =
   "h-8 w-full min-w-0 rounded-md border border-transparent bg-soft px-2 text-13 text-ink hover:border-line focus:border-ink/30 focus-visible:outline-none";
@@ -38,6 +39,7 @@ export function SpaceInspector({ hidden, onRevise, sync }: { hidden: boolean; on
   const edit = (partial: Partial<Shape>, key: string) => {
     if (selected && !lockedBy) commit((draft) => withShape(draft, selected.id, partial), { key: `${key}:${selected.id}` });
   };
+  const preset = selected?.kind === "frame" ? framePresets.find((item) => item.w === selected.w && item.h === selected.h) : undefined;
   const frameText = selected?.kind === "frame" ? board.shapes.find((item) => item.parentId === selected.id && item.kind === "text") ?? null : null;
 
   return (
@@ -70,6 +72,7 @@ export function SpaceInspector({ hidden, onRevise, sync }: { hidden: boolean; on
               <NumberField label="H" name="Height" value={selected.h} disabled={undrawn} readOnly={selected.kind === "group"} onValue={(h) => edit({ h: Math.max(MIN_H, h) }, "h")} />
               <NumberField label={<ArrowClockwise size={12} />} name="Rotation in degrees" value={rotationOf(selected)} step={15} disabled={fixed} onValue={(deg) => edit({ rotation: normalizeDeg(deg) }, "rotation")} />
             </div>
+            {preset ? <p className="mt-2 text-12">{preset.label}</p> : null}
             {fixed ? <p className="mt-2 text-12">{slide ? SLIDE_PLACE_NOTE : FREEFORM_ONLY_NOTE}</p> : null}
             {selected.kind === "group" ? <p className="mt-2 text-12">Group size follows its contents.</p> : null}
           </InspectorGroup>
