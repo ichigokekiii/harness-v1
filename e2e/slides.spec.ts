@@ -268,6 +268,17 @@ test.describe("Slides grid", () => {
     expect(box.width / box.height).toBeCloseTo(595 / 842, 2);
   });
 
+  test("a board left with a slide open shows that slide again on the way back", async ({ page }) => {
+    await open(page);
+    await tile(page, /A4 page/).dblclick();
+    await expectFitted(page, "seed-5");
+    // By client links, so the store still holds the open slide.
+    await page.getByRole("link", { name: "Space", exact: true }).first().click();
+    await page.getByRole("region", { name: "Recent boards" }).getByRole("link").filter({ has: page.getByText("Test board", { exact: true }) }).click();
+    await expect(back(page)).toBeVisible();
+    await expectFitted(page, "seed-5");
+  });
+
   test("Esc deselects first, then returns", async ({ page }) => {
     await open(page);
     await tile(page, /Alpha/).dblclick();

@@ -16,6 +16,7 @@ import { Button } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import type { LibraryDocument } from "@/lib/domain";
 import { marqueeHits, resolveTarget, scopeOf } from "@/lib/space-geometry";
+import type { Camera } from "@/lib/space-math";
 import { isLocked, simplifyStroke, strokeToShape } from "@/lib/space-ops";
 
 export function SpaceCanvas({ documents, phone, hidden, onGenerate, onRevise }: { documents: LibraryDocument[]; phone: boolean; hidden: boolean; onGenerate: () => void; onRevise: () => void }) {
@@ -48,6 +49,8 @@ export function SpaceCanvas({ documents, phone, hidden, onGenerate, onRevise }: 
     const stage = stageRef.current;
     if (!stage) return;
     let fitted = false;
+    /** Where the last fit of an open slide here left the camera. While it is still there, a stage that changes size fits the slide again. */
+    let follow: Camera | null = null;
     // The camera lives in the store, so a new board starts from the default again before it is fitted.
     setCamera({ x: 48, y: 48, z: 1 });
     const observer = new ResizeObserver(([entry]) => {
@@ -55,12 +58,16 @@ export function SpaceCanvas({ documents, phone, hidden, onGenerate, onRevise }: 
       if (width === 0) return;
       useSpace.getState().setViewport({ w: width, h: height });
       const openNow = selectOpenSlide(useSpace.getState());
-      if (unfitted.current && unfitted.current === openNow) useSpace.getState().fitAll();
+      // A board can be left with a slide open, and the reset above undid that slide's fit. The stage can still be sliding into place too.
+      if (openNow && (!fitted || unfitted.current === openNow || useSpace.getState().camera === follow)) {
+        useSpace.getState().fitAll();
+        follow = useSpace.getState().camera;
+      }
       unfitted.current = null;
       if (fitted) return;
       fitted = true;
       const current = useSpace.getState().board;
-      // An open slide has its own fit. This one is for the Freeform canvas, which a Slides board can switch to.
+      // An open slide is fitted above. The rest is for the Freeform canvas, which a Slides board can switch to.
       if (!current || openNow) return;
       const shapes = current.shapes;
       if (!shapes.length) return;
