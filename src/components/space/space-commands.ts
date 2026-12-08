@@ -255,6 +255,18 @@ export function addCitedDoc(doc: CitedDoc, notify: Notify, at?: { x: number; y: 
   if (layout === "grid") state.say(`Slide ${deck.length + 1} added`);
 }
 
+/** Words dropped on the slides grid become a frame, as on the canvas. A drag with no words (a file, say) adds nothing. */
+export function addDroppedText(words: string, notify: Notify): void {
+  const state = useSpace.getState();
+  if (!state.board || !words.trim()) return;
+  const shape = newShape("frame", 140, 160, words);
+  if (state.board.shapes.length + splitFrame(shape).length > MAX_SHAPES) {
+    notify(BOARD_FULL_NOTE);
+    return;
+  }
+  state.addShape(shape);
+}
+
 /** The element that gets focus back when the menu closes: what has focus now, else the primary selected shape or tile, else the canvas. */
 export function focusToReturn(): HTMLElement | null {
   const active = document.activeElement;

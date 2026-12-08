@@ -8,7 +8,7 @@ import { formatKeys, shortcutFor, shortcuts } from "../src/components/space/spac
 import { announcement } from "../src/components/space/space-announcer";
 import { BOARD_FULL_NOTE, FIT_PADDING, LOCKED_NOTE, MAX_ZOOM, MIN_ZOOM, SPACE_DOC_TYPE, citedShape, creationKind, docFromDrag, newShape, normalizeDeg } from "../src/components/space/space-utils";
 import { runShortcut } from "../src/components/space/use-space-keys";
-import { addCitedDoc, dropSlides, exitPresent, placeArmedShape, startPresent } from "../src/components/space/space-commands";
+import { addCitedDoc, addDroppedText, dropSlides, exitPresent, placeArmedShape, startPresent } from "../src/components/space/space-commands";
 import { type Board, type Shape, templateIds } from "../src/lib/domain";
 import { boundsOf, canvasLayout, firstSelectable, fitAllBounds, fitCamera, fitSelectionBounds, marqueeHits, placeIsFixed, resolveTarget, scopeOf, snapMove, snapResize, snapTargets, toLocal, toWorld, visibleShapes, worldBounds, worldDeltaToLocal, worldOf } from "../src/lib/space-geometry";
 import { alignShapes, cloneSubtrees, fitAllGroups, fitGroupBounds, groupShapes, holdsTopFrame, isHidden, isLocked, moveSelection, moveSibling, moveSiblings, simplifyStroke, strokeExtent, strokeToShape, toggleHidden, toggleLocked, ungroupShapes } from "../src/lib/space-ops";
@@ -2594,4 +2594,21 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   const full = boardOf([...shapes, ...Array.from({ length: MAX_SHAPES - shapes.length }, (_, index) => shape(`r${index}`))], "slides");
   const refused = run(full, "Water cycle", ["e"]);
   check("a full board takes no new part", [refused.shapes === full.shapes, refused.log === full.log], [true, true]);
+}
+
+// P4b.13 fix wave: words dropped on the slides grid
+{
+  const state = () => useSpace.getState();
+  const notes: string[] = [];
+  const notify = (text: string) => void notes.push(text);
+  const texts = () => state().board?.shapes.map((item) => item.text);
+  state().load(boardOf([shape("s1", { kind: "frame", w: 640, h: 360 })], "slides"));
+  addDroppedText("", notify);
+  addDroppedText("  \n ", notify);
+  check("an empty drop adds nothing", [state().board?.shapes.length, state().past.length, notes], [1, 0, []]);
+  addDroppedText("Dropped words", notify);
+  check("words become one frame with them, as one step", [texts(), state().past.length], [["", "", "Dropped words"], 1]);
+  state().load(boardOf(Array.from({ length: MAX_SHAPES - 1 }, (_, index) => shape(`f${index}`)), "slides"));
+  addDroppedText("Dropped words", notify);
+  check("a board with no room for the frame and its text says so", [state().board?.shapes.length, notes.splice(0)], [MAX_SHAPES - 1, [BOARD_FULL_NOTE]]);
 }

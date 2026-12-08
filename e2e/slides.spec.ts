@@ -457,6 +457,31 @@ test.describe("Slides grid", () => {
     await expect(grid(page).getByText("Draft-AI")).toHaveCount(0);
   });
 
+  test("the grid takes dropped words, not a file or an empty drag", async ({ page }) => {
+    await open(page, [{ kind: "frame", x: 80, y: 80, w: 640, h: 360, text: "Alpha slide", slide: true }]);
+    const drop = async (what: "file" | "nothing" | "blank" | "words") => {
+      const dataTransfer = await page.evaluateHandle((kind) => {
+        const data = new DataTransfer();
+        if (kind === "file") {
+          data.items.add(new File(["x"], "sample-lesson.pdf", { type: "application/pdf" }));
+          // Some systems add the file's path as text too.
+          data.setData("text/plain", "sample-lesson.pdf");
+        }
+        if (kind === "blank") data.setData("text/plain", "  \n ");
+        if (kind === "words") data.setData("text/plain", "Dropped words");
+        return data;
+      }, what);
+      await grid(page).dispatchEvent("drop", { dataTransfer });
+    };
+    await drop("file");
+    await drop("nothing");
+    await drop("blank");
+    await drop("words");
+    // The words land last, so by then the three before them have added nothing.
+    await expect(tiles(page)).toHaveCount(2);
+    await expect(tiles(page).nth(1)).toContainText("Dropped words");
+  });
+
   test("Generate on an empty slide writes words the open slide shows", async ({ page }) => {
     await open(page, []);
     await add(page).click();

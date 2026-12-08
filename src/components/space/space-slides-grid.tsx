@@ -4,9 +4,9 @@ import { Plus } from "@phosphor-icons/react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useToast } from "@/components/providers";
 import { useSpace } from "@/components/space-store";
-import { addCitedDoc, dropSlides, focusToReturn, reorderDrag } from "@/components/space/space-commands";
+import { addCitedDoc, addDroppedText, dropSlides, focusToReturn, reorderDrag } from "@/components/space/space-commands";
 import { SlideThumb } from "@/components/space/space-thumb";
-import { BOARD_FULL_NOTE, DRAG_SLOP, docFromDrag, newShape } from "@/components/space/space-utils";
+import { BOARD_FULL_NOTE, DRAG_SLOP, docFromDrag } from "@/components/space/space-utils";
 import { usePointerDrag } from "@/components/space/use-pointer-drag";
 import { Badge, Button } from "@/components/ui";
 import { cn } from "@/lib/cn";
@@ -83,7 +83,6 @@ export function SpaceSlidesGrid({ documents, phone }: { documents: LibraryDocume
   const toggleSelect = useSpace((state) => state.toggleSelect);
   const openSlide = useSpace((state) => state.openSlide);
   const addSlide = useSpace((state) => state.addSlide);
-  const addShape = useSpace((state) => state.addShape);
   const say = useSpace((state) => state.say);
   const toast = useToast();
   const root = useRef<HTMLDivElement>(null);
@@ -217,13 +216,13 @@ export function SpaceSlidesGrid({ documents, phone }: { documents: LibraryDocume
         openContextMenu({ x: event.clientX, y: event.clientY, from: focusToReturn(), onShape });
       }}
       onDragOver={(event) => event.preventDefault()}
-      // A document dragged from the Library becomes a slide after the last. Other dropped text becomes a frame, as on the canvas.
+      // A document dragged from the Library becomes a slide after the last. Other dropped words become a frame. A file adds nothing.
       onDrop={(event) => {
         event.preventDefault();
         if (phone) return;
         const doc = docFromDrag(event.dataTransfer, documents);
         if (doc) addCitedDoc(doc, toast.push);
-        else addShape(newShape("frame", 140, 160, event.dataTransfer.getData("text/plain") || "Source"));
+        else if (!event.dataTransfer.types.includes("Files")) addDroppedText(event.dataTransfer.getData("text/plain"), toast.push);
       }}
     >
       {/* The bottom padding keeps the last row clear of the tool pill and the history buttons. */}
