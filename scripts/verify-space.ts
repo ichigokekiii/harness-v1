@@ -12,7 +12,7 @@ import { addCitedDoc, dropSlides, exitPresent, placeArmedShape, startPresent } f
 import { type Board, type Shape, templateIds } from "../src/lib/domain";
 import { boundsOf, canvasLayout, firstSelectable, fitAllBounds, fitCamera, fitSelectionBounds, marqueeHits, placeIsFixed, resolveTarget, scopeOf, snapMove, snapResize, snapTargets, toLocal, toWorld, visibleShapes, worldBounds, worldDeltaToLocal, worldOf } from "../src/lib/space-geometry";
 import { alignShapes, cloneSubtrees, fitAllGroups, fitGroupBounds, groupShapes, holdsTopFrame, isHidden, isLocked, moveSelection, moveSibling, moveSiblings, simplifyStroke, strokeExtent, strokeToShape, toggleHidden, toggleLocked, ungroupShapes } from "../src/lib/space-ops";
-import { LOG_LIMIT, NO_FILE_NOTE, capLog, draftFrame, frameCount } from "../src/lib/space-log";
+import { LOG_LIMIT, NO_FILE_NOTE, capLog, draftFrame, frameCount, linkedLabel, linkedSources } from "../src/lib/space-log";
 import { GRID, deckSlides, moveSlides, needsReview, slideTitle, slides, viewOf } from "../src/lib/space-slides";
 import { splitFrame } from "../src/lib/space-parts";
 import { type PresentState, present, readout, shown } from "../src/lib/space-present";
@@ -2503,4 +2503,47 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   Reflect.deleteProperty(globalThis, "document");
   Object.assign(globalThis, { Element: before });
   resetSpace();
+}
+
+// P4b.12 agent log: a revision names the library documents whose chips sit on what it edits
+{
+  const cite = (docId: string, title: string) => ({ docId, title, page: 1 });
+  const alpha = cite("doc-a", "Sample Alpha");
+  const beta = cite("doc-b", "Sample Beta");
+  const words = (id: string, parentId: string | undefined, extra: Partial<Shape> = {}) => shape(id, { kind: "text", parentId, text: "Words", ...extra });
+  const shapes = [
+    shape("f1", { kind: "frame", cite: alpha }),
+    words("f1-text", "f1", { cite: alpha }),
+    shape("f2", { kind: "frame" }),
+    words("f2-text", "f2"),
+    words("f2-more", "f2", { cite: beta }),
+    shape("f3", { kind: "frame", cite: cite("doc-c", "Sample Gamma") }),
+    shape("plain", { kind: "frame", text: "No chip" }),
+    shape("g", { kind: "group" }),
+    words("g-bare", "g"),
+    words("g-cited", "g", { cite: beta }),
+  ];
+  check("each document counts once, wherever its chips sit on the frames", linkedSources(shapes, ["f1", "f2"]), [alpha, beta]);
+  check("frames that are not being revised are left out", linkedSources(shapes, ["f1"]), [alpha]);
+  check("no chip, no source", [linkedSources(shapes, ["plain"]), linkedSources(shapes, [])], [[], []]);
+  check("the step says one source or several", [linkedLabel(1), linkedLabel(2)], ["Linked 1 library source", "Linked 2 library sources"]);
+
+  let made = 0;
+  const run = (revise?: string[]) => draftFrame(boardOf(shapes), "Shorter", () => `n${++made}`, revise).log;
+  const steps = (log: Board["log"]) => log.flatMap((entry) => (entry.kind === "step" ? [entry] : []));
+  const labels = (log: Board["log"]) => log.map((entry) => (entry.kind === "step" ? entry.label : entry.text));
+  const both = run(["f1", "f2"]);
+  check("a revision of two chip frames logs one source step, and the note stays last", labels(both), ["Shorter", "Linked 2 library sources", "Draft section", "Check gaps", NO_FILE_NOTE]);
+  check("its items are the two pages, linked into the library", steps(both)[0]?.items, [
+    { text: "Sample Alpha, p. 1", href: "/library/doc-a#doc-page-1" },
+    { text: "Sample Beta, p. 1", href: "/library/doc-b#doc-page-1" },
+  ]);
+  check("a part of a slide brings the slide's chips", labels(run(["f2-text"]))[1], "Linked 1 library source");
+  check("a cited text in a group counts by itself", labels(run(["g-cited"]))[1], "Linked 1 library source");
+  check("its neighbor's chip does not", labels(run(["g-bare"])), ["Shorter", "Draft section", "Check gaps", NO_FILE_NOTE]);
+  check("a revision with no chip has no source step", labels(run(["plain"])), ["Shorter", "Draft section", "Check gaps", NO_FILE_NOTE]);
+  const plain = run();
+  check("a new draft has no source step, whatever the board cites", labels(plain), ["Shorter", "Drafted 1 frame", "Check gaps", NO_FILE_NOTE]);
+  const said = [both, plain].flat().flatMap((entry) => (entry.kind === "step" ? [entry.label, ...(entry.items ?? []).map((item) => item.text)] : [entry.text]));
+  check("no line says a file was Read", said.filter((line) => /\bRead\b/.test(line)), []);
 }

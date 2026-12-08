@@ -21,7 +21,7 @@ import { matchLine } from "@/lib/chat-history";
 import { stripMarkers } from "@/lib/markdown-citations";
 import { DEFAULT_BOARD_TITLE, LOG_LIMIT, NO_FILE_NOTE, REVIEW_NOTE, TEMPLATE_NOTE, draftedLabel, frameCount } from "@/lib/space-log";
 import { buildTemplate, slideFrame, templates } from "@/lib/space-templates";
-import { MAX_SHAPES, MAX_TEXT } from "@/lib/space-limits";
+import { MAX_ITEMS, MAX_SHAPES, MAX_TEXT } from "@/lib/space-limits";
 import { readSessionToken, tokenFromCookieHeader } from "@/lib/session";
 import { buildSchoolRows, buildSuperOverview } from "@/server/super-overview";
 import { healthNow, healthView, recordCheck, refreshSimulated } from "@/server/health";
@@ -113,7 +113,6 @@ const MAX_POINTS = 5000;
 const MAX_LOG = LOG_LIMIT;
 const finite = z.number().finite();
 
-const MAX_ITEMS = 200;
 /** A line under a log step. Its link stays inside the app: one leading slash, since `//host` and `/\host` leave it, and no whitespace or control character, since a URL parser drops a tab or newline and `/<tab>/host` becomes `//host`. */
 const stepItem = z
   .object({

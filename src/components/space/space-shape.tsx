@@ -7,6 +7,7 @@ import { trackPointer } from "@/components/space/use-pointer-drag";
 import { cn } from "@/lib/cn";
 import type { Cite, Shape } from "@/lib/domain";
 import { placeIsFixed, resolveTarget, scopeOf, snapMove, snapResize, snapTargets, worldDeltaToLocal } from "@/lib/space-geometry";
+import { citeHref } from "@/lib/space-log";
 import { isLocked, strokeExtent } from "@/lib/space-ops";
 
 const corners = ["nw", "ne", "sw", "se"] as const;
@@ -149,7 +150,7 @@ function CiteChip({ cite, live }: { cite: Cite; live: boolean }) {
       {live ? (
         <a
           className={cn(CHIP, "pointer-events-auto hover:underline")}
-          href={`/library/${encodeURIComponent(cite.docId)}#doc-page-${cite.page}`}
+          href={citeHref(cite)}
           target="_blank"
           rel="noopener"
           aria-label={label}

@@ -1,6 +1,6 @@
-import type { AgentEntry, Board, Shape } from "@/lib/domain";
-import { clipText } from "@/lib/space-limits";
-import { lockedIds, selectionRoots } from "@/lib/space-ops";
+import type { AgentEntry, Board, Cite, Shape } from "@/lib/domain";
+import { MAX_ITEMS, clipText } from "@/lib/space-limits";
+import { lockedIds, selectionRoots, subtreeIds } from "@/lib/space-ops";
 import { splitFrame } from "@/lib/space-parts";
 import { slideTitle, slides } from "@/lib/space-slides";
 import { slideFrame } from "@/lib/space-templates";
@@ -21,6 +21,20 @@ const plural = (count: number, word: string) => `${count} ${word}${count === 1 ?
 
 /** What the agent log says it drafted. N comes from the board's frames, never from a fixed number. */
 export const draftedLabel = (frames: number) => `Drafted ${plural(frames, "frame")}`;
+
+/** What the agent log says a revision's chips link to. It names a link, never a read. */
+export const linkedLabel = (sources: number) => `Linked ${plural(sources, "library source")}`;
+
+/** The library page a citation points at. */
+export const citeHref = (cite: Cite) => `/library/${encodeURIComponent(cite.docId)}#doc-page-${cite.page}`;
+
+/** One citation for each distinct document with a chip on these shapes or inside them, in board order. */
+export function linkedSources(shapes: Shape[], ids: readonly string[]): Cite[] {
+  const within = new Set(ids.flatMap((id) => [...subtreeIds(shapes, id)]));
+  const found = new Map<string, Cite>();
+  for (const shape of shapes) if (within.has(shape.id) && shape.cite && !found.has(shape.cite.docId)) found.set(shape.cite.docId, shape.cite);
+  return [...found.values()];
+}
 
 /** The title of a board made from a prompt with no usable words in it. */
 export const DEFAULT_BOARD_TITLE = "Untitled board";
@@ -77,8 +91,15 @@ export function draftFrame(board: Board, said: string, newId: () => string, revi
   const words = clipText(said);
   let shapes: Shape[];
   let drafted: Pick<Extract<AgentEntry, { kind: "step" }>, "label" | "items">;
+  let sources: Cite[] = [];
   if (revise) {
     shapes = revised(board.shapes, targets);
+    // A revised slide brings every chip on it. Anything else brings only its own, not its neighbors'.
+    const edited = targets.map((target) => {
+      const root = rootOf(board.shapes, target);
+      return root.kind === "frame" ? root.id : target.id;
+    });
+    sources = linkedSources(board.shapes, edited);
     drafted = { label: "Draft section" };
   } else {
     const frame: Shape = {
@@ -90,9 +111,17 @@ export function draftFrame(board: Board, said: string, newId: () => string, revi
     drafted = { label: draftedLabel(frameCount(shapes) - frameCount(board.shapes)), items: [{ text: slideTitle(shapes, frame), shapeId: frame.id }] };
   }
   const id = () => `log-${newId()}`;
+  const linked = (): AgentEntry => ({
+    id: id(),
+    kind: "step",
+    state: "done",
+    label: linkedLabel(sources.length),
+    items: sources.slice(0, MAX_ITEMS).map((cite) => ({ text: clipText(`${cite.title}, p. ${cite.page}`), href: citeHref(cite) })),
+  });
   const log = capLog<AgentEntry>([
     ...board.log,
     { id: id(), kind: "user", text: words || "Revise this section", at: new Date().toISOString() },
+    ...(sources.length ? [linked()] : []),
     { id: id(), kind: "step", state: "done", ...drafted },
     { id: id(), kind: "step", state: "done", label: "Check gaps" },
     { id: id(), kind: "note", text: NO_FILE_NOTE },

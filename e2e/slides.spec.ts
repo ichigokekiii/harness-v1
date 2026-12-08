@@ -1756,4 +1756,131 @@ test.describe("Library citation", () => {
     await expect(recent.locator("a")).toHaveCount(0);
   });
 });
-test.describe("Agent log steps", () => {});
+test.describe("Agent log steps", () => {
+  const ECO = "Grade 7 Ecosystems (sample)";
+  const HREF = "/library/doc-ecosystems#doc-page-1";
+  const source = { docId: "doc-ecosystems", title: ECO, page: 1 };
+  const cited: Partial<Shape> = { kind: "text", x: 40, y: 40, w: 300, h: 100, text: "Cited words", cite: source };
+  const plain: Partial<Shape> = { kind: "text", x: 400, y: 40, w: 300, h: 100, text: "Plain words" };
+  const canvasOf = (page: Page) => page.getByRole("region", { name: "Canvas" });
+  const log = (page: Page) => page.getByRole("list").filter({ hasText: "Check gaps" }).first();
+  const drafted = (page: Page) => page.getByRole("button", { name: "Drafted 1 frame", exact: true });
+  const linked = (page: Page) => page.getByRole("button", { name: "Linked 1 library source", exact: true });
+  const read = async (page: Page, id: string) => ((await (await page.request.get(`/api/harness/boards/${id}`)).json()) as { board: Board }).board;
+
+  async function open(page: Page, shapes: Partial<Shape>[], mode: "slides" | "freeform" = "freeform") {
+    await login(page, "faculty");
+    const boardId = await seedBoard(page, shapes, { mode });
+    await page.goto(`/space/${boardId}`);
+    await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
+    return boardId;
+  }
+
+  async function draft(page: Page, words: string) {
+    await page.getByLabel("Agent prompt").fill(words);
+    await page.getByRole("button", { name: "Draft section" }).click();
+  }
+
+  async function revise(page: Page, id: string) {
+    await canvasOf(page).locator(`[data-shape-id="${id}"]`).click({ position: { x: 10, y: 10 } });
+    await page.getByRole("button", { name: "Revise this section" }).click();
+  }
+
+  test("Drafted 1 frame opens, and its item selects the frame", async ({ page }) => {
+    const id = await open(page, [plain]);
+    await draft(page, "Water cycle");
+    await expect(drafted(page)).toHaveAttribute("aria-expanded", "false");
+    await expect(log(page).getByRole("button", { name: "Water cycle", exact: true })).toHaveCount(0);
+    await drafted(page).click();
+    await expect(drafted(page)).toHaveAttribute("aria-expanded", "true");
+
+    await expect.poll(async () => (await read(page, id)).shapes.some((shape) => shape.generated)).toBe(true);
+    const frame = (await read(page, id)).shapes.find((shape) => shape.generated);
+    if (!frame) throw new Error("No drafted frame");
+    await canvasOf(page).locator('[data-shape-id="seed-1"]').click({ position: { x: 10, y: 10 } });
+    const box = canvasOf(page).locator(`[data-shape-id="${frame.id}"]`);
+    await expect(box).not.toHaveAttribute("data-selected", "true");
+    await log(page).getByRole("button", { name: "Water cycle", exact: true }).click();
+    await expect(box).toHaveAttribute("data-selected", "true");
+  });
+
+  test("in Slides the item opens that slide, and a deleted one is plain words", async ({ page }) => {
+    await open(page, [{ kind: "frame", x: 80, y: 80, w: 640, h: 360, text: "Alpha slide", slide: true }], "slides");
+    await draft(page, "Water cycle");
+    await drafted(page).click();
+    const item = log(page).getByRole("button", { name: "Water cycle", exact: true });
+    await item.click();
+    await expect(page.getByRole("button", { name: "All slides" })).toBeVisible();
+    await expect(canvasOf(page).getByText("Water cycle")).toBeVisible();
+    await expect(canvasOf(page).getByText("Alpha slide")).toHaveCount(0);
+
+    await page.getByRole("button", { name: "All slides" }).click();
+    await page.getByRole("listbox", { name: "Slides" }).getByRole("option", { name: /Water cycle/ }).click();
+    await page.keyboard.press("Delete");
+    await expect(page.getByRole("listbox", { name: "Slides" }).getByRole("option")).toHaveCount(1);
+    await expect(item).toHaveCount(0);
+    await expect(log(page).getByRole("listitem").getByRole("listitem")).toHaveText(["Water cycle"]);
+  });
+
+  test("a revision of a chip shape links its library source, and the link survives a save and reload", async ({ page }) => {
+    const id = await open(page, [cited]);
+    await revise(page, "seed-1");
+    await expect(linked(page)).toBeVisible();
+    await linked(page).click();
+    const link = log(page).getByRole("link", { name: `${ECO}, p. 1`, exact: true });
+    await expect(link).toHaveAttribute("href", HREF);
+    await expect(link).toHaveAttribute("target", "_blank");
+    await expect(link).toHaveAttribute("rel", "noopener");
+    await expect.poll(async () => (await read(page, id)).log.some((entry) => entry.kind === "step" && entry.label === "Linked 1 library source")).toBe(true);
+    await page.reload();
+    await linked(page).click();
+    await expect(link).toHaveAttribute("href", HREF);
+    await expect(page.getByText(/^Read /)).toHaveCount(0);
+  });
+
+  test("a plain draft and a revision with no chip have no source step", async ({ page }) => {
+    await open(page, [cited, plain]);
+    await draft(page, "Water cycle");
+    await expect(drafted(page)).toBeVisible();
+    await revise(page, "seed-2");
+    await expect(page.getByText("Check gaps", { exact: true })).toHaveCount(2);
+    await expect(page.getByText(/^Linked /)).toHaveCount(0);
+  });
+
+  test("on a phone a long slide title is cut short and the panel stays on screen", async ({ page }) => {
+    await open(page, [plain]);
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.getByRole("button", { name: "agent", exact: true }).click();
+    await draft(page, "Water cycle with a first line far too long to fit across the panel of a small phone screen");
+    await drafted(page).click();
+    const item = log(page).getByRole("button", { name: /^Water cycle/ });
+    await expect(item).toBeVisible();
+    expect(await item.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
+    const send = await page.getByRole("button", { name: "Draft section" }).boundingBox();
+    expect(send && send.x + send.width <= 375).toBe(true);
+  });
+
+  test("the seeded Drafted 10 frames stays plain", async ({ page }) => {
+    await login(page, "faculty");
+    await page.goto("/space/board-ecosystems");
+    await expect(page.getByText("Drafted 10 frames", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Drafted 10 frames" })).toHaveCount(0);
+  });
+
+  test("Enter and Space toggle a step, with no serious a11y violation while open", async ({ page }) => {
+    await open(page, [cited]);
+    await revise(page, "seed-1");
+    await draft(page, "Water cycle");
+    for (const step of [linked(page), drafted(page)]) {
+      await step.focus();
+      await page.keyboard.press("Enter");
+      await expect(step).toHaveAttribute("aria-expanded", "true");
+      await page.keyboard.press("Space");
+      await expect(step).toHaveAttribute("aria-expanded", "false");
+      await page.keyboard.press("Space");
+      await expect(step).toHaveAttribute("aria-expanded", "true");
+    }
+    const results = await new AxeBuilder({ page }).analyze();
+    expect(results.violations.filter((item) => item.impact === "serious" || item.impact === "critical").map((item) => `${item.id}: ${item.nodes.map((node) => node.target.join(" ")).join(", ")}`)).toEqual([]);
+  });
+});

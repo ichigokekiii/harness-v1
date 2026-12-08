@@ -1,7 +1,7 @@
 "use client";
 
-import { ArrowUp, Check } from "@phosphor-icons/react";
-import { useEffect, useRef } from "react";
+import { ArrowUp, CaretRight, Check } from "@phosphor-icons/react";
+import { useEffect, useId, useRef, useState } from "react";
 import { FileCard } from "@/components/file-card";
 import { useToast } from "@/components/providers";
 import { type PanelTab, useSpace } from "@/components/space-store";
@@ -9,9 +9,73 @@ import { LayerTree } from "@/components/space/space-layers";
 import { addCitedDoc } from "@/components/space/space-commands";
 import { SPACE_DOC_TYPE, approvedDocs } from "@/components/space/space-utils";
 import { cn } from "@/lib/cn";
-import type { LibraryDocument } from "@/lib/domain";
+import type { LibraryDocument, StepItem } from "@/lib/domain";
 import { MAX_TEXT } from "@/lib/space-limits";
+import { slides } from "@/lib/space-slides";
 import { LOCAL_MODEL } from "@/lib/model";
+
+const ITEM = "block w-full truncate rounded-md px-1 py-0.5 text-left leading-5 text-secondary";
+
+/** Selects a shape the log names. In Slides a slide is also opened, so it is the thing on screen. */
+function showShape(id: string) {
+  const { board, openSlide, select } = useSpace.getState();
+  if (board?.mode === "slides" && slides(board.shapes).some((slide) => slide.id === id)) openSlide(id);
+  else select([id]);
+}
+
+/** One line under a log step: a link to a page, a way to a shape, or, once that shape is gone, only its words. */
+function LogItem({ item: { text, href, shapeId } }: { item: StepItem }) {
+  const onBoard = useSpace((state) => state.board?.shapes.some((shape) => shape.id === shapeId) ?? false);
+  const live = cn(ITEM, "hover:bg-soft hover:text-ink");
+  // A new tab, like the chip on the board: the board stays open.
+  if (href) {
+    return (
+      <a className={cn(live, "underline")} href={href} target="_blank" rel="noopener" title={text}>
+        {text}
+      </a>
+    );
+  }
+  if (shapeId && onBoard) {
+    return (
+      <button className={live} type="button" title={text} onClick={() => showShape(shapeId)}>
+        {text}
+      </button>
+    );
+  }
+  return <span className={ITEM}>{text}</span>;
+}
+
+/** One step of the agent log. A step with items opens to the frames and sources it names. */
+function LogStep({ label, items }: { label: string; items?: readonly StepItem[] }) {
+  const [open, setOpen] = useState(false);
+  const listId = useId();
+  if (!items?.length) {
+    return (
+      <li className="flex items-center gap-2 px-1 text-13 text-muted">
+        <Check size={13} />
+        {label}
+      </li>
+    );
+  }
+  return (
+    <li className="text-13 text-muted">
+      <button className="flex min-h-6 w-full items-center gap-2 rounded-md px-1 text-left hover:text-ink" type="button" aria-expanded={open} aria-controls={open ? listId : undefined} onClick={() => setOpen(!open)}>
+        <Check size={13} />
+        {label}
+        <CaretRight size={12} className={cn(open && "rotate-90")} />
+      </button>
+      {open ? (
+        <ul id={listId} className="pl-5 pt-1">
+          {items.map((item, index) => (
+            <li key={index}>
+              <LogItem item={item} />
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </li>
+  );
+}
 
 export function SpaceSidePanel({
   documents,
@@ -47,7 +111,7 @@ export function SpaceSidePanel({
     promptRef.current?.focus();
   }, [agentFocus]);
   return (
-    <section className={cn("flex min-h-0 flex-col border-r border-line bg-sidebar", hidden && "hidden")}>
+    <section className={cn("flex min-h-0 min-w-0 flex-col border-r border-line bg-sidebar", hidden && "hidden")}>
       <div className="flex gap-0.5 px-2 pt-2" role="tablist" aria-label="Side panel">
         {(
           [
@@ -77,10 +141,7 @@ export function SpaceSidePanel({
                   {entry.text}
                 </li>
               ) : entry.kind === "step" ? (
-                <li key={entry.id} className="flex items-center gap-2 px-1 text-13 text-muted">
-                  <Check size={13} />
-                  {entry.label}
-                </li>
+                <LogStep key={entry.id} label={entry.label} items={entry.items} />
               ) : (
                 <li key={entry.id} className="px-1 text-13 leading-5">
                   {entry.text}

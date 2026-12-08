@@ -328,7 +328,7 @@ function ancestorsOf(byId: Map<string, Shape>, id: string): string[] {
 }
 
 /** `id` and everything below it. */
-function subtreeIds(shapes: Shape[], id: string): Set<string> {
+export function subtreeIds(shapes: Shape[], id: string): Set<string> {
   const tree = new Set<string>([id]);
   let grew = true;
   while (grew) {
