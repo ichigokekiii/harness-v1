@@ -1408,7 +1408,13 @@ test.describe("Space home", () => {
     expect(made.ok()).toBeTruthy();
     return ((await made.json()) as { boardId: string }).boardId;
   };
-  const noOverflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth && [...document.querySelectorAll("main, main *")].every((node) => node.closest("[data-slide-thumb]") || node.getBoundingClientRect().right <= window.innerWidth + 0.5));
+  /** The page does not scroll sideways, and nothing in the content (the cards' scaled slides aside) reaches past the right edge. */
+  const noOverflow = (page: Page) =>
+    page.evaluate(() => {
+      const nodes = [...document.querySelectorAll("#content, #content *")];
+      // More than the container itself, so a renamed id cannot leave the check empty.
+      return nodes.length > 1 && document.documentElement.scrollWidth <= window.innerWidth && nodes.every((node) => node.closest("[data-slide-thumb]") || node.getBoundingClientRect().right <= window.innerWidth + 0.5);
+    });
 
   test.beforeEach(async ({ page }) => {
     await login(page, "faculty");
@@ -1541,15 +1547,21 @@ test.describe("Space home", () => {
   test("Draft-AI shows on the card, even when the board is left before the autosave lands, and clears on Save", async ({ page }) => {
     const boardId = await seedBoard(page, [{ kind: "frame", x: 80, y: 80, w: 640, h: 360, text: "Alpha slide", slide: true }], { mode: "slides", title: "Sample deck" });
     await page.goto(`/space/${boardId}`);
-    // A slow save: the home's own read of the boards answers first.
+    // The save is held until the home has read the boards, so that read cannot hold the draft.
+    let release = () => {};
+    const held = new Promise<void>((done) => {
+      release = done;
+    });
     await page.route(`**/api/harness/boards/${boardId}`, async (route) => {
-      if (route.request().method() === "PUT") await new Promise((done) => setTimeout(done, 700));
+      if (route.request().method() === "PUT") await held;
       await route.continue();
     });
     await page.getByLabel("Agent prompt").fill("Gamma slide");
     await page.getByRole("button", { name: "Draft section" }).click();
     await expect(grid(page).getByRole("option")).toHaveCount(2);
     await page.getByRole("link", { name: "Space", exact: true }).first().click();
+    await expect(card(page, "Sample deck")).toContainText("1 slide");
+    release();
     await expect(card(page, "Sample deck")).toContainText("2 slides");
     await expect(card(page, "Sample deck").getByText("Draft-AI", { exact: true })).toBeVisible();
     await card(page, "Sample deck").click();
