@@ -4,10 +4,12 @@ import type { useToast } from "@/components/providers";
 import { type ClipResult, copySelection, cutSelection, duplicateSelection, pasteClipboard } from "@/components/space-clipboard";
 import { type Draft, selectLayout, selectOpenSlide, selectionRoots, useSpace } from "@/components/space-store";
 import type { ShortcutId } from "@/components/space/space-shortcuts";
-import { BOARD_FULL_NOTE, FIRST_SLIDE_NOTE, FRAMES_TOP_NOTE, FRAME_IN_SLIDE_NOTE, FREEFORM_ONLY_NOTE, GRID_TOOLS_NOTE, LAST_SLIDE_NOTE, LOCKED_NOTE, creationKind, newShape } from "@/components/space/space-utils";
+import { BOARD_FULL_NOTE, type CitedDoc, FIRST_SLIDE_NOTE, FRAMES_TOP_NOTE, FRAME_IN_SLIDE_NOTE, FREEFORM_ONLY_NOTE, GRID_TOOLS_NOTE, LAST_SLIDE_NOTE, LOCKED_NOTE, citedShape, creationKind, newShape } from "@/components/space/space-utils";
 import type { Shape, Tool } from "@/lib/domain";
 import { type CanvasLayout, fitSelectionBounds, toLocal, toWorld } from "@/lib/space-geometry";
+import { MAX_SHAPES } from "@/lib/space-limits";
 import { isLocked } from "@/lib/space-ops";
+import { splitFrame } from "@/lib/space-parts";
 import { shown } from "@/lib/space-present";
 import { type SlideMove, slides } from "@/lib/space-slides";
 
@@ -207,14 +209,50 @@ export function placeShape(made: Shape): boolean {
   const state = useSpace.getState();
   if (!state.board || toolRefusalNow(state.tool)) return false;
   const openId = selectOpenSlide(state);
-  let shape = made;
-  if (openId) {
-    const { rotation, x, y } = toLocal(toWorld(state.board.shapes, openId), { cx: made.x + made.w / 2, cy: made.y + made.h / 2, w: made.w, h: made.h, rot: 0 }, made);
-    shape = { ...made, parentId: openId, x, y, ...(rotation ? { rotation } : {}) };
-  }
-  state.addShape(shape);
+  state.addShape(openId ? inSlide(state.board.shapes, openId, made) : made);
   state.setTool("select");
   return true;
+}
+
+/** A shape placed in board coordinates, as a part of the slide: where it looks the same, in the slide's own coordinates. */
+function inSlide(shapes: Shape[], slideId: string, made: Shape): Shape {
+  const { rotation, x, y } = toLocal(toWorld(shapes, slideId), { cx: made.x + made.w / 2, cy: made.y + made.h / 2, w: made.w, h: made.h, rot: 0 }, made);
+  return { ...made, parentId: slideId, x, y, ...(rotation ? { rotation } : {}) };
+}
+
+/**
+ * A library document put on the board, as one step. A drop gives `at`, in board coordinates. A click gives none: in Freeform the
+ * shape lands at the usual place, in an open slide in the middle of it. On the grid it is a new slide after the last one either way.
+ */
+export function addCitedDoc(doc: CitedDoc, notify: Notify, at?: { x: number; y: number }): void {
+  const state = useSpace.getState();
+  const { board } = state;
+  if (!board) return;
+  const layout = selectLayout(state);
+  const openId = selectOpenSlide(state);
+  if (openId && isLocked(board.shapes, openId)) {
+    notify(LOCKED_NOTE);
+    return;
+  }
+  const deck = slides(board.shapes);
+  const made = citedShape(doc, layout, state.framePreset);
+  let shape = at ? { ...made, ...at } : made;
+  if (layout === "grid") {
+    // Beside the last slide, as Add slide does, so Freeform does not stack them.
+    const last = deck.at(-1);
+    shape = { ...made, x: last ? last.x + last.w + 40 : 96, y: last?.y ?? 96 };
+  } else if (openId) {
+    const slide = board.shapes.find((item) => item.id === openId);
+    if (at) shape = inSlide(board.shapes, openId, shape);
+    else if (slide) shape = { ...made, parentId: openId, x: (slide.w - made.w) / 2, y: (slide.h - made.h) / 2 };
+  }
+  // A frame splits into itself and its text, and the server refuses a board over the limit.
+  if (board.shapes.length + splitFrame(shape).length > MAX_SHAPES) {
+    notify(BOARD_FULL_NOTE);
+    return;
+  }
+  state.addShape(shape);
+  if (layout === "grid") state.say(`Slide ${deck.length + 1} added`);
 }
 
 /** The element that gets focus back when the menu closes: what has focus now, else the primary selected shape or tile, else the canvas. */
@@ -261,6 +299,8 @@ export function openContextMenuAtSelection(): void {
 function isCanvasFocus(target: EventTarget | null) {
   if (typeof document === "undefined" || !(target instanceof Element)) return false;
   if (target === document.body) return true;
+  // A citation chip is a link inside a shape: Enter follows it.
+  if (target.closest("a[href]")) return false;
   if (target.matches('section[aria-label="Canvas"]')) return true;
   return target.closest("[data-shape-id]") !== null && target.closest('section[aria-label="Canvas"]') !== null;
 }

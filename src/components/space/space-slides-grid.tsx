@@ -4,9 +4,9 @@ import { Plus } from "@phosphor-icons/react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useToast } from "@/components/providers";
 import { useSpace } from "@/components/space-store";
-import { dropSlides, focusToReturn, reorderDrag } from "@/components/space/space-commands";
+import { addCitedDoc, dropSlides, focusToReturn, reorderDrag } from "@/components/space/space-commands";
 import { SlideThumb } from "@/components/space/space-thumb";
-import { BOARD_FULL_NOTE, DRAG_SLOP, newShape } from "@/components/space/space-utils";
+import { BOARD_FULL_NOTE, DRAG_SLOP, docFromDrag, newShape } from "@/components/space/space-utils";
 import { usePointerDrag } from "@/components/space/use-pointer-drag";
 import { Badge, Button } from "@/components/ui";
 import { cn } from "@/lib/cn";
@@ -216,10 +216,13 @@ export function SpaceSlidesGrid({ phone }: { phone: boolean }) {
         openContextMenu({ x: event.clientX, y: event.clientY, from: focusToReturn(), onShape });
       }}
       onDragOver={(event) => event.preventDefault()}
-      // A document dragged from the Library becomes a slide, as it does on the canvas.
+      // A document dragged from the Library becomes a slide after the last. Other dropped text becomes a frame, as on the canvas.
       onDrop={(event) => {
         event.preventDefault();
-        if (!phone) addShape(newShape("frame", 140, 160, event.dataTransfer.getData("text/plain") || "Source"));
+        if (phone) return;
+        const doc = docFromDrag(event.dataTransfer);
+        if (doc) addCitedDoc(doc, toast.push);
+        else addShape(newShape("frame", 140, 160, event.dataTransfer.getData("text/plain") || "Source"));
       }}
     >
       {/* The bottom padding keeps the last row clear of the tool pill and the history buttons. */}

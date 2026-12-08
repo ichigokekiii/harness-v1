@@ -3,9 +3,11 @@
 import { ArrowUp, Check } from "@phosphor-icons/react";
 import { useEffect, useRef } from "react";
 import { FileCard } from "@/components/file-card";
+import { useToast } from "@/components/providers";
 import { type PanelTab, useSpace } from "@/components/space-store";
 import { LayerTree } from "@/components/space/space-layers";
-import { newShape } from "@/components/space/space-utils";
+import { addCitedDoc } from "@/components/space/space-commands";
+import { SPACE_DOC_TYPE } from "@/components/space/space-utils";
 import { cn } from "@/lib/cn";
 import type { LibraryDocument } from "@/lib/domain";
 import { MAX_TEXT } from "@/lib/space-limits";
@@ -31,7 +33,8 @@ export function SpaceSidePanel({
   const select = useSpace((state) => state.select);
   const toggleSelect = useSpace((state) => state.toggleSelect);
   const toggleLayerFlag = useSpace((state) => state.toggleLayerFlag);
-  const addShape = useSpace((state) => state.addShape);
+  const toast = useToast();
+  const approved = documents.filter((doc) => doc.status === "approved");
   const tab = useSpace((state) => state.panelTab);
   const setTab = useSpace((state) => state.setPanelTab);
   const agentFocus = useSpace((state) => state.agentFocus);
@@ -126,22 +129,29 @@ export function SpaceSidePanel({
         </div>
       ) : null}
       {tab === "library" ? (
-        <ul className="space-y-3 overflow-auto p-3">
-          {documents.map((doc) => (
-            <li key={doc.id}>
-              <button
-                className="w-full cursor-grab text-left active:cursor-grabbing"
-                type="button"
-                draggable={!phone}
-                title="Drag onto the canvas or click to add"
-                onDragStart={(event) => event.dataTransfer.setData("text/plain", doc.title)}
-                onClick={() => addShape(newShape("frame", 140, 160, doc.title))}
-              >
-                <FileCard title={doc.title} preview={doc.firstPage || doc.title} paper compact />
-              </button>
-            </li>
-          ))}
-        </ul>
+        approved.length ? (
+          <ul className="space-y-3 overflow-auto p-3">
+            {approved.map((doc) => (
+              <li key={doc.id}>
+                <button
+                  className="w-full cursor-grab text-left active:cursor-grabbing"
+                  type="button"
+                  draggable={!phone}
+                  title="Drag onto the canvas or click to add"
+                  onDragStart={(event) => {
+                    event.dataTransfer.setData(SPACE_DOC_TYPE, JSON.stringify({ id: doc.id, title: doc.title }));
+                    event.dataTransfer.setData("text/plain", doc.title);
+                  }}
+                  onClick={() => addCitedDoc(doc, toast.push)}
+                >
+                  <FileCard title={doc.title} preview={doc.firstPage || doc.title} paper compact />
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="p-3 text-13 text-muted">No approved documents yet.</p>
+        )
       ) : null}
       {tab === "layers" ? <LayerTree shapes={board.shapes} selectedIds={selectedIds} onSelect={(id, additive) => (additive ? toggleSelect(id) : select([id]))} onToggle={toggleLayerFlag} /> : null}
     </section>

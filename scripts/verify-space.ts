@@ -6,9 +6,9 @@ import { type Draft, contentOf, nestParts, resetSpace, shouldLoad, snapshot, sel
 import { enqueue } from "../src/components/space/save-queue";
 import { formatKeys, shortcutFor, shortcuts } from "../src/components/space/space-shortcuts";
 import { announcement } from "../src/components/space/space-announcer";
-import { FIT_PADDING, MAX_ZOOM, MIN_ZOOM, creationKind, newShape, normalizeDeg } from "../src/components/space/space-utils";
+import { BOARD_FULL_NOTE, FIT_PADDING, LOCKED_NOTE, MAX_ZOOM, MIN_ZOOM, SPACE_DOC_TYPE, citedShape, creationKind, docFromDrag, newShape, normalizeDeg } from "../src/components/space/space-utils";
 import { runShortcut } from "../src/components/space/use-space-keys";
-import { dropSlides, exitPresent, startPresent } from "../src/components/space/space-commands";
+import { addCitedDoc, dropSlides, exitPresent, placeArmedShape, startPresent } from "../src/components/space/space-commands";
 import { type Board, type Shape, templateIds } from "../src/lib/domain";
 import { boundsOf, canvasLayout, firstSelectable, fitAllBounds, fitCamera, fitSelectionBounds, marqueeHits, placeIsFixed, resolveTarget, scopeOf, snapMove, snapResize, snapTargets, toLocal, toWorld, visibleShapes, worldBounds, worldDeltaToLocal, worldOf } from "../src/lib/space-geometry";
 import { alignShapes, cloneSubtrees, fitAllGroups, fitGroupBounds, groupShapes, holdsTopFrame, isHidden, isLocked, moveSelection, moveSibling, moveSiblings, simplifyStroke, strokeExtent, strokeToShape, toggleHidden, toggleLocked, ungroupShapes } from "../src/lib/space-ops";
@@ -2401,4 +2401,98 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   check("Add slide uses the last preset, on another board too", lastSize(), [595, 842]);
   resetSpace();
   check("sign out forgets it", store.getState().framePreset, null);
+}
+
+// P4b.11 library citations: what a document becomes in each layout, and its source staying with it
+{
+  const store = useSpace;
+  const state = () => store.getState();
+  const doc = { id: "doc-sample", title: "Sample Lab Safety" };
+  const cite = { docId: "doc-sample", title: "Sample Lab Safety", page: 1 };
+  const made = (layout: "free" | "grid" | "slide", preset: "a4" | null = null) => {
+    const { kind, w, h, text, parentId, cite: source } = citedShape(doc, layout, preset);
+    return { kind, w, h, text, parentId, cite: source };
+  };
+  check("in Freeform it is a frame with the title", made("free"), { kind: "frame", w: 320, h: 180, text: doc.title, parentId: undefined, cite });
+  check("on the grid it is a slide", made("grid"), { kind: "frame", w: 640, h: 360, text: doc.title, parentId: undefined, cite });
+  check("on the grid it takes the last frame preset", [made("grid", "a4").w, made("grid", "a4").h], [595, 842]);
+  check("in an open slide it is a text shape", made("slide"), { kind: "text", w: 220, h: 80, text: doc.title, parentId: undefined, cite });
+
+  const drag = (type: string, data: string) => docFromDrag({ getData: (asked: string) => (asked === type ? data : "") });
+  check("a library card's drag is read back", drag(SPACE_DOC_TYPE, JSON.stringify(doc)), doc);
+  check("anything else is not a document", [drag("text/plain", doc.title), drag(SPACE_DOC_TYPE, "{"), drag(SPACE_DOC_TYPE, "null"), drag(SPACE_DOC_TYPE, JSON.stringify({ id: 1, title: "x" })), drag(SPACE_DOC_TYPE, JSON.stringify({ id: "x" }))], [null, null, null, null, null]);
+
+  const notes: string[] = [];
+  const notify = (text: string) => void notes.push(text);
+  const shapesNow = () => state().board?.shapes ?? [];
+  const cited = () => shapesNow().filter((item) => item.cite);
+  const added = () => cited().at(-1);
+
+  resetSpace();
+  state().load(boardOf([]));
+  addCitedDoc(doc, notify);
+  check("a click in Freeform lands at the usual place, as one step", [added()?.kind, added()?.x, added()?.y, added()?.parentId, state().past.length], ["frame", 140, 160, undefined, 1]);
+  check("the frame carries the source and its text part does not", [cited().length, shapesNow().length], [1, 2]);
+  addCitedDoc(doc, notify, { x: 7, y: 9 });
+  check("a drop lands where it was let go", [added()?.x, added()?.y], [7, 9]);
+
+  state().load(boardOf([shape("s1", { kind: "frame", x: 300, y: 200, w: 640, h: 360 }), shape("loose")], "slides"));
+  addCitedDoc(doc, notify);
+  check("on the grid it is a new slide after the last, beside it", [slides(shapesNow()).map((slide) => slide.id === added()?.id), added()?.x, added()?.y, state().selectedIds, state().slidesView], [[false, true], 980, 200, [added()?.id], GRID]);
+
+  state().load(boardOf([shape("s1", { kind: "frame", x: 300, y: 200, w: 640, h: 360 })], "slides"));
+  state().openSlide("s1");
+  addCitedDoc(doc, notify);
+  check("a click in an open slide puts a text shape in the middle of it", [added()?.kind, added()?.parentId, added()?.x, added()?.y, state().slidesView], ["text", "s1", 210, 140, { kind: "slide", id: "s1" }]);
+  addCitedDoc(doc, notify, { x: 340, y: 260 });
+  check("a drop there is in the slide's own coordinates", [added()?.parentId, added()?.x, added()?.y], ["s1", 40, 60]);
+
+  state().load(boardOf([shape("s1", { kind: "frame", w: 640, h: 360, locked: true })], "slides"));
+  state().openSlide("s1");
+  addCitedDoc(doc, notify);
+  check("a locked slide takes nothing", [shapesNow().length, notes.splice(0)], [1, [LOCKED_NOTE]]);
+  state().load(boardOf(Array.from({ length: MAX_SHAPES - 1 }, (_, index) => shape(`f${index}`))));
+  addCitedDoc(doc, notify);
+  check("a board with no room for the frame and its text says so", [shapesNow().length, notes.splice(0)], [MAX_SHAPES - 1, [BOARD_FULL_NOTE]]);
+
+  resetSpace();
+  useSpaceClipboard.setState({ shapes: [], roots: [], parents: {}, pastes: 0 });
+  state().load(boardOf([shape("a", { kind: "text", cite }), shape("b")]));
+  state().select(["a", "b"]);
+  state().groupSelected();
+  check("a source survives group", shapesNow().find((item) => item.id === "a")?.cite, cite);
+  duplicateSelection();
+  check("and duplicate", cited().map((item) => item.cite), [cite, cite]);
+  copySelection();
+  pasteClipboard();
+  check("and paste", cited().map((item) => item.cite), [cite, cite, cite]);
+
+  state().load(boardOf([]));
+  addCitedDoc(doc, notify);
+  duplicateSelection();
+  copySelection();
+  pasteClipboard();
+  check("a cited frame keeps one source through duplicate and paste", [cited().map((item) => item.kind), cited().length], [["frame", "frame", "frame"], 3]);
+
+  // Enter on the chip follows the link, whatever tool is armed.
+  const before = globalThis.Element;
+  class Fake {
+    constructor(private readonly link: boolean) {}
+    matches() {
+      return false;
+    }
+    closest(selector: string) {
+      if (selector === "a[href]") return this.link ? this : null;
+      return this;
+    }
+  }
+  Object.assign(globalThis, { Element: Fake, document: { body: null } });
+  state().load(boardOf([]));
+  state().setViewport({ w: 800, h: 600 });
+  state().setTool("rect");
+  check("Enter on a link places nothing", [placeArmedShape(new Fake(true) as unknown as EventTarget), shapesNow().length], [false, 0]);
+  check("Enter on a shape still does", [placeArmedShape(new Fake(false) as unknown as EventTarget), shapesNow().length], [true, 1]);
+  Reflect.deleteProperty(globalThis, "document");
+  Object.assign(globalThis, { Element: before });
+  resetSpace();
 }

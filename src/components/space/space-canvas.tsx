@@ -4,13 +4,13 @@ import { ArrowLeft } from "@phosphor-icons/react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useToast } from "@/components/providers";
 import { selectLayout, selectOpenSlide, useSpace } from "@/components/space-store";
-import { focusToReturn, placeShape } from "@/components/space/space-commands";
+import { addCitedDoc, focusToReturn, placeShape } from "@/components/space/space-commands";
 import { SpaceContextMenu } from "@/components/space/space-context-menu";
 import { SpaceGuides } from "@/components/space/space-guides";
 import { ShapeView } from "@/components/space/space-shape";
 import { SpaceSlidesGrid } from "@/components/space/space-slides-grid";
 import { CanvasToolbar, ZoomControls } from "@/components/space/space-toolbar";
-import { DRAG_SLOP, DRAW_FREEFORM_NOTE, FREEFORM_ONLY_NOTE, MAX_STROKE_POINTS, STROKE_STEP, STROKE_WIDTH, creationKind, newShape } from "@/components/space/space-utils";
+import { DRAG_SLOP, DRAW_FREEFORM_NOTE, FREEFORM_ONLY_NOTE, MAX_STROKE_POINTS, STROKE_STEP, STROKE_WIDTH, creationKind, docFromDrag, newShape } from "@/components/space/space-utils";
 import { usePointerDrag } from "@/components/space/use-pointer-drag";
 import { Button } from "@/components/ui";
 import { cn } from "@/lib/cn";
@@ -259,6 +259,8 @@ export function SpaceCanvas({ phone, hidden, onGenerate, onRevise }: { phone: bo
           onPointerDownCapture={(event) => {
             if (phone) return;
             const now = useSpace.getState();
+            // A press on a citation chip is the link's, whatever tool is armed. The hand still pans from it.
+            if (event.button === 0 && now.tool !== "hand" && !now.spaceHeld && event.target instanceof Element && event.target.closest("a[data-cite-chip]")) return;
             if (event.button !== 1 && !(event.button === 0 && (now.tool === "hand" || now.spaceHeld))) {
               // In an open slide a creation tool adds wherever it is pressed, on the slide too: what it adds belongs to that slide.
               const adding = openId && event.button === 0 ? creationKind(now.tool) : null;
@@ -346,7 +348,9 @@ export function SpaceCanvas({ phone, hidden, onGenerate, onRevise }: { phone: bo
             event.preventDefault();
             if (phone) return;
             const at = toBoard(event);
-            addShape(newShape("frame", at.x, at.y, event.dataTransfer.getData("text/plain") || "Source"));
+            const doc = docFromDrag(event.dataTransfer);
+            if (doc) addCitedDoc(doc, toast.push, at);
+            else addShape(newShape("frame", at.x, at.y, event.dataTransfer.getData("text/plain") || "Source"));
           }}
         >
           <div style={{ transform: `translate(${cam.x}px, ${cam.y}px) scale(${cam.z})`, transformOrigin: "0 0" }}>

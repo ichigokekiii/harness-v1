@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import type { AgentEntry, Board, Shape } from "../src/lib/domain";
 import { login, reset } from "./helpers";
-import { seedBoard, shapeBoxById } from "./space-helpers";
+import { dragBy, seedBoard, shapeBoxById } from "./space-helpers";
 
 test.beforeEach(async ({ page }) => {
   await reset(page);
@@ -1522,5 +1522,195 @@ test.describe("Space home", () => {
     expect(results.violations.filter((item) => item.impact === "serious" || item.impact === "critical").map((item) => `${item.id}: ${item.nodes.map((node) => node.target.join(" ")).join(", ")}`)).toEqual([]);
   });
 });
-test.describe("Library citation", () => {});
+test.describe("Library citation", () => {
+  const ECO = "Grade 7 Ecosystems (sample)";
+  const CHIP = `${ECO}, p. 1`;
+  const HREF = "/library/doc-ecosystems#doc-page-1";
+  const source = { docId: "doc-ecosystems", title: ECO, page: 1 };
+  const slide: Partial<Shape> = { kind: "frame", x: 80, y: 80, w: 640, h: 360, text: "Alpha slide", slide: true };
+  const canvasOf = (page: Page) => page.getByRole("region", { name: "Canvas" });
+  const panel = (page: Page) => page.locator("section").filter({ has: page.getByRole("tablist", { name: "Side panel" }) });
+  const card = (page: Page, title = ECO) => panel(page).getByRole("button", { name: title });
+  const tiles = (page: Page) => page.getByRole("listbox", { name: "Slides" }).getByRole("option");
+  const chip = (page: Page) => canvasOf(page).getByRole("link", { name: CHIP, exact: true });
+  const inspector = (page: Page) => page.getByRole("complementary", { name: "Inspector" });
+  const undo = (page: Page) => canvasOf(page).getByRole("group", { name: "History and zoom" }).getByRole("button", { name: "Undo", exact: true });
+  const read = async (page: Page, id: string) => ((await (await page.request.get(`/api/harness/boards/${id}`)).json()) as { board: Board }).board;
+  const cited = async (page: Page, id: string) => (await read(page, id)).shapes.filter((shape) => shape.cite);
+
+  async function open(page: Page, shapes: Partial<Shape>[], mode: "slides" | "freeform" = "slides") {
+    await login(page, "faculty");
+    const boardId = await seedBoard(page, shapes, { mode });
+    await page.goto(`/space/${boardId}`);
+    await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
+    return boardId;
+  }
+
+  const library = (page: Page) => page.getByRole("tab", { name: "Library" }).click();
+
+  async function openFirstSlide(page: Page) {
+    await tiles(page).first().dblclick();
+    await expect(page.getByRole("button", { name: "All slides" })).toBeVisible();
+  }
+
+  test("only approved documents are listed", async ({ page }) => {
+    await open(page, [slide]);
+    await library(page);
+    await expect(card(page)).toBeVisible();
+    await expect(card(page, "Attendance memo 2025 (sample)")).toBeVisible();
+    await expect(panel(page).getByText("Attendance memo 2024 (sample)")).toHaveCount(0);
+    await expect(panel(page).getByText("No approved documents yet.")).toHaveCount(0);
+  });
+
+  test("with none approved the tab says so", async ({ page }) => {
+    await login(page, "faculty");
+    const boardId = await seedBoard(page, [slide], { mode: "slides" });
+    await page.route(`**/api/harness/boards/${boardId}`, async (route) => {
+      if (route.request().method() !== "GET") return route.continue();
+      const response = await route.fetch();
+      const body = (await response.json()) as { documents: { status: string }[] };
+      await route.fulfill({ response, json: { ...body, documents: body.documents.map((doc) => ({ ...doc, status: "pending" })) } });
+    });
+    await page.goto(`/space/${boardId}`);
+    await library(page);
+    await expect(panel(page).getByText("No approved documents yet.", { exact: true })).toBeVisible();
+    await expect(panel(page).getByRole("listitem")).toHaveCount(0);
+  });
+
+  test("a drop onto an open slide makes a chip whose link opens the document", async ({ page }) => {
+    const id = await open(page, [slide]);
+    await openFirstSlide(page);
+    await library(page);
+    await card(page).dragTo(canvasOf(page).locator('[data-shape-id="seed-1"]'), { targetPosition: { x: 60, y: 60 } });
+    await expect(chip(page)).toHaveAttribute("href", HREF);
+    await expect(chip(page)).toHaveAttribute("target", "_blank");
+    await expect(chip(page)).toHaveAttribute("rel", "noopener");
+    await expect.poll(async () => (await cited(page, id)).map((shape) => [shape.kind, shape.parentId, shape.cite])).toEqual([["text", "seed-1", source]]);
+
+    // The chip sits at the bottom left of its shape, 24 board pixels high.
+    const place = await chip(page).evaluate((node) => {
+      const box = node.closest<HTMLElement>("[data-shape-id]");
+      const wrap = node.parentElement;
+      if (!box || !wrap || !(node instanceof HTMLElement)) return null;
+      return { height: node.offsetHeight, left: wrap.offsetLeft + node.offsetLeft, below: box.clientHeight - wrap.offsetTop - node.offsetTop - node.offsetHeight };
+    });
+    expect(place).toEqual({ height: 24, left: 4, below: 4 });
+
+    const [opened] = await Promise.all([page.context().waitForEvent("page"), chip(page).click()]);
+    await opened.waitForLoadState();
+    expect(new URL(opened.url()).pathname + new URL(opened.url()).hash).toBe(HREF);
+    await expect(opened.getByRole("heading", { name: ECO }).first()).toBeVisible();
+    await expect(opened.locator("#doc-page-1")).toBeVisible();
+    await opened.close();
+    await expect(page.getByRole("button", { name: "All slides" })).toBeVisible();
+  });
+
+  test("a drop and a click in the grid each add a slide", async ({ page }) => {
+    const id = await open(page, [slide]);
+    await library(page);
+    await card(page).dragTo(page.getByRole("listbox", { name: "Slides" }));
+    await expect(tiles(page)).toHaveCount(2);
+    await card(page, "Sample Lab Safety").click();
+    await expect(tiles(page)).toHaveCount(3);
+    await expect(tiles(page).nth(1)).toContainText(CHIP);
+    await expect(tiles(page).nth(2)).toContainText("Sample Lab Safety, p. 1");
+    // A tile draws the chip as words, never as a link.
+    await expect(canvasOf(page).locator("a[href]")).toHaveCount(0);
+    await expect.poll(async () => (await cited(page, id)).map((shape) => [shape.kind, shape.parentId, shape.cite?.docId])).toEqual([
+      ["frame", undefined, "doc-ecosystems"],
+      ["frame", undefined, "doc-safety"],
+    ]);
+  });
+
+  test("in Freeform a drop and a click each add a frame with the title", async ({ page }) => {
+    const id = await open(page, [{ x: 0, y: 0 }], "freeform");
+    await library(page);
+    await card(page).click();
+    await expect(chip(page)).toHaveCount(1);
+    await card(page, "Sample Lab Safety").dragTo(canvasOf(page), { targetPosition: { x: 500, y: 400 } });
+    await expect(canvasOf(page).getByRole("link", { name: "Sample Lab Safety, p. 1" })).toHaveCount(1);
+    await expect.poll(async () => (await cited(page, id)).map((shape) => [shape.kind, shape.parentId, shape.cite?.docId])).toEqual([
+      ["frame", undefined, "doc-ecosystems"],
+      ["frame", undefined, "doc-safety"],
+    ]);
+  });
+
+  test("pressing the chip neither moves, selects nor adds anything", async ({ page }) => {
+    const id = await open(page, [slide, { kind: "text", parentId: "seed-1", x: 100, y: 100, w: 300, h: 100, text: "Cited words", cite: source }]);
+    await openFirstSlide(page);
+    const before = await read(page, id);
+    const box = await chip(page).boundingBox();
+    if (!box) throw new Error("No chip box");
+    const from = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    const pages: Page[] = [];
+    page.context().on("page", (opened) => pages.push(opened));
+
+    await dragBy(page, from, { x: from.x + 80, y: from.y - 60 });
+    await expect(canvasOf(page).locator('[data-shape-id="seed-2"]')).not.toHaveAttribute("data-selected", "true");
+
+    // With a tool armed a click still follows the link, and puts nothing on the slide.
+    await page.keyboard.press("r");
+    await expect(canvasOf(page)).toHaveAttribute("data-tool", "rect");
+    await chip(page).focus();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => pages.length).toBe(1);
+    await chip(page).click();
+    await expect.poll(() => pages.length).toBe(2);
+    await expect(canvasOf(page).locator("[data-shape-id]")).toHaveCount(2);
+
+    // The hand pans from the chip too, and does not follow it.
+    await page.keyboard.press("h");
+    const now = await chip(page).boundingBox();
+    if (!now) throw new Error("No chip box");
+    await dragBy(page, { x: now.x + 20, y: now.y + now.height / 2 }, { x: now.x + 120, y: now.y + now.height / 2 });
+    await expect.poll(async () => Math.round(((await chip(page).boundingBox())?.x ?? 0) - now.x)).toBe(100);
+    expect(pages).toHaveLength(2);
+    expect((await read(page, id)).shapes).toEqual(before.shapes);
+  });
+
+  test("Remove source is one step, and Undo brings the chip back", async ({ page }) => {
+    const id = await open(page, [{ kind: "text", x: 40, y: 40, w: 300, h: 100, text: "Cited words", cite: source }], "freeform");
+    await canvasOf(page).locator('[data-shape-id="seed-1"]').click({ position: { x: 10, y: 10 } });
+    await expect(inspector(page).getByRole("heading", { name: "Source" })).toBeVisible();
+    await expect(inspector(page).getByText(CHIP, { exact: true })).toBeVisible();
+    await inspector(page).getByRole("button", { name: "Remove source" }).click();
+    await expect(chip(page)).toHaveCount(0);
+    await expect(inspector(page).getByRole("heading", { name: "Source" })).toHaveCount(0);
+    await expect.poll(async () => "cite" in ((await read(page, id)).shapes[0] ?? {})).toBe(false);
+    await undo(page).click();
+    await expect(chip(page)).toBeVisible();
+    await expect(undo(page)).toBeDisabled();
+    await expect.poll(async () => (await read(page, id)).shapes[0]?.cite).toEqual(source);
+  });
+
+  test("the chip survives a reload", async ({ page }) => {
+    const id = await open(page, [{ x: 0, y: 0 }], "freeform");
+    await library(page);
+    await card(page).click();
+    await expect.poll(async () => (await cited(page, id)).length).toBe(1);
+    await page.reload();
+    await expect(chip(page)).toHaveAttribute("href", HREF);
+    await expect(chip(page)).toHaveCount(1);
+  });
+
+  test("a chip whose document is gone still renders", async ({ page }) => {
+    await open(page, [{ kind: "text", x: 40, y: 40, w: 300, h: 100, text: "Old words", cite: { docId: "doc-gone", title: "Removed memo (sample)", page: 1 } }], "freeform");
+    await expect(canvasOf(page).getByRole("link", { name: "Removed memo (sample), p. 1" })).toHaveAttribute("href", "/library/doc-gone#doc-page-1");
+  });
+
+  test("a Space home card stays one link, and the board has no serious a11y violation", async ({ page }) => {
+    await open(page, [{ ...slide, cite: source }, { kind: "text", parentId: "seed-1", x: 40, y: 40, w: 300, h: 100, text: "Cited words", cite: source }]);
+    const serious = async () => {
+      const results = await new AxeBuilder({ page }).analyze();
+      return results.violations.filter((item) => item.impact === "serious" || item.impact === "critical").map((item) => `${item.id}: ${item.nodes.map((node) => node.target.join(" ")).join(", ")}`);
+    };
+    await openFirstSlide(page);
+    await expect(chip(page)).toHaveCount(2);
+    expect(await serious()).toEqual([]);
+    await page.goto("/space");
+    const recent = page.getByRole("region", { name: "Recent boards" }).getByRole("link", { name: /Test board/ });
+    await expect(recent).toContainText(CHIP);
+    await expect(recent.locator("a")).toHaveCount(0);
+  });
+});
 test.describe("Agent log steps", () => {});

@@ -3,7 +3,7 @@
 import { AlignBottom, AlignCenterHorizontal, AlignCenterVertical, AlignLeft, AlignRight, AlignTop, ArrowClockwise } from "@phosphor-icons/react";
 import { useState } from "react";
 import { useToast } from "@/components/providers";
-import { normalizeDeg, rotationOf, selectLayout, selectPrimary, selectUnsaved, slideRefusal, useSpace, withShape } from "@/components/space-store";
+import { type Draft, normalizeDeg, rotationOf, selectLayout, selectPrimary, selectUnsaved, slideRefusal, useSpace, withShape } from "@/components/space-store";
 import { refusalNote } from "@/components/space/space-commands";
 import { FREEFORM_ONLY_NOTE, LOCKED_NOTE, MIN_H, MIN_W, SLIDE_PLACE_NOTE, kindName, layerName } from "@/components/space/space-utils";
 import type { BoardSync } from "@/components/space/use-board-sync";
@@ -140,6 +140,16 @@ export function SpaceInspector({ hidden, onRevise, sync }: { hidden: boolean; on
               <ColorField label="Stroke" value={selected.stroke.startsWith("#") ? selected.stroke : "#26251e"} onChange={(value) => edit({ stroke: value }, "stroke")} onDone={closeEdit} />
             </InspectorGroup>
           ) : null}
+          {selected.cite ? (
+            <InspectorGroup title="Source">
+              <p className="break-words text-ink">
+                {selected.cite.title}, p. {selected.cite.page}
+              </p>
+              <Button className="mt-2 max-sm:h-11" size="sm" variant="secondary" onClick={() => commit((draft) => withoutCite(draft, selected.id))}>
+                Remove source
+              </Button>
+            </InspectorGroup>
+          ) : null}
           <InspectorGroup title="Effects">
             <label className="block">
               <span className="flex justify-between">
@@ -171,6 +181,19 @@ export function SpaceInspector({ hidden, onRevise, sync }: { hidden: boolean; on
       <InspectorFooter sync={sync} />
     </aside>
   );
+}
+
+/** The shape without its source. The key is deleted: a stored `cite` is never null. */
+function withoutCite(draft: Draft, id: string): Draft {
+  return {
+    ...draft,
+    shapes: draft.shapes.map((shape) => {
+      if (shape.id !== id) return shape;
+      const next = { ...shape };
+      delete next.cite;
+      return next;
+    }),
+  };
 }
 
 const alignButtons = [

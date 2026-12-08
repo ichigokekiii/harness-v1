@@ -5,7 +5,7 @@ import { type Draft, normalizeDeg, rotationOf, selectLayout, selectionRoots, sna
 import { MIN_H, MIN_W, STROKE_WIDTH, rotateVec } from "@/components/space/space-utils";
 import { trackPointer } from "@/components/space/use-pointer-drag";
 import { cn } from "@/lib/cn";
-import type { Shape } from "@/lib/domain";
+import type { Cite, Shape } from "@/lib/domain";
 import { placeIsFixed, resolveTarget, scopeOf, snapMove, snapResize, snapTargets, worldDeltaToLocal } from "@/lib/space-geometry";
 import { isLocked, strokeExtent } from "@/lib/space-ops";
 
@@ -106,8 +106,11 @@ function faceStyle(shape: Shape) {
 const isTextLike = (shape: Shape) => shape.kind === "text" || shape.kind === "comment";
 const isPicture = (shape: Shape) => Boolean(shape.image) && !shape.text;
 
-/** What is inside a shape's box: its children found in `shapes`, then its picture, text or stroke. No state and no handlers. */
-export function ShapeFace({ shape, shapes }: { shape: Shape; shapes: readonly Shape[] }) {
+/**
+ * What is inside a shape's box: its children found in `shapes`, then its picture, text or stroke, and its source. No state.
+ * Only a `live` face, the board's, makes the source a link: a thumbnail can sit inside a link of its own.
+ */
+export function ShapeFace({ shape, shapes, live = false }: { shape: Shape; shapes: readonly Shape[]; live?: boolean }) {
   const container = shape.kind === "frame" || shape.kind === "group";
   return (
     <>
@@ -115,6 +118,7 @@ export function ShapeFace({ shape, shapes }: { shape: Shape; shapes: readonly Sh
       {isPicture(shape) ? <Picture shape={shape} /> : null}
       {isTextLike(shape) ? <div className="pointer-events-none whitespace-pre-wrap">{shape.text}</div> : null}
       {shape.kind === "draw" ? <Polyline shape={shape} /> : null}
+      {shape.cite ? <CiteChip cite={shape.cite} live={live} /> : null}
     </>
   );
 }
@@ -125,6 +129,46 @@ export function StaticShape({ shape, shapes }: { shape: Shape; shapes: readonly 
   return (
     <div className={faceClass(shape)} style={faceStyle(shape)}>
       <ShapeFace shape={shape} shapes={shapes} />
+    </div>
+  );
+}
+
+const CHIP = "flex h-6 min-w-0 max-w-full items-center rounded-md border border-(--cite-border) bg-cite px-1.5 text-12 font-medium leading-none tracking-normal text-cite-ink";
+
+/** The library page a shape's words are linked to, at the shape's bottom left. It is drawn from the shape alone, so it outlives the document. */
+function CiteChip({ cite, live }: { cite: Cite; live: boolean }) {
+  const label = `${cite.title}, p. ${cite.page}`;
+  const words = (
+    <>
+      <span className="truncate">{cite.title}</span>
+      <span className="shrink-0 whitespace-pre">, p. {cite.page}</span>
+    </>
+  );
+  return (
+    <div className="pointer-events-none absolute inset-x-1 bottom-1 z-10 flex">
+      {live ? (
+        <a
+          className={cn(CHIP, "pointer-events-auto hover:underline")}
+          href={`/library/${encodeURIComponent(cite.docId)}#doc-page-${cite.page}`}
+          target="_blank"
+          rel="noopener"
+          aria-label={label}
+          title={label}
+          data-cite-chip
+          // The browser's own link drag would drop its address on the canvas, and the shape under it must not take the press.
+          draggable={false}
+          onPointerDown={(event) => {
+            if (event.button === 0) event.stopPropagation();
+          }}
+          onDoubleClick={(event) => event.stopPropagation()}
+        >
+          {words}
+        </a>
+      ) : (
+        <span className={CHIP} data-cite-chip>
+          {words}
+        </span>
+      )}
     </div>
   );
 }
@@ -163,6 +207,8 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0, lockedAbo
   const locked = lockedAbove || shape.locked === true;
   /** Frames and groups hold other shapes, so they are groups, not buttons (axe nested-interactive). */
   const container = shape.kind === "frame" || shape.kind === "group";
+  /** A cited shape holds a link, so it is a group too. */
+  const holds = container || Boolean(shape.cite);
   /** In Slides a slide's place is its order, so it has no drag, resize or turn handles. Freeform asks nothing, which keeps a big board cheap. */
   const placeEditable = layout === "free" || !placeIsFixed(board?.shapes ?? [], layout, shape.id);
   /** A drawing is its polyline alone: no border, fill or text. */
@@ -243,11 +289,11 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0, lockedAbo
     <>
     <div
       ref={boxRef}
-      role={editing || container ? "group" : "button"}
+      role={editing || holds ? "group" : "button"}
       tabIndex={editing ? -1 : 0}
       // The name carries the full visible text so it matches what is on screen (axe label-content-name-mismatch).
       aria-label={picture ? "Picture" : drawing ? "Drawing" : (shape.text || (shape.kind === "frame" ? "Frame" : shape.kind)).replace(/\s+/g, " ").trim()}
-      aria-pressed={editing || container ? undefined : selected}
+      aria-pressed={editing || holds ? undefined : selected}
       data-shape-id={shape.id}
       data-selected={selected ? "true" : undefined}
       className={cn(
@@ -363,7 +409,7 @@ export function ShapeView({ shape, readOnly, zoom, parentRotation = 0, lockedAbo
           />
         </>
       ) : (
-        <ShapeFace shape={shape} shapes={NO_SHAPES} />
+        <ShapeFace shape={shape} shapes={NO_SHAPES} live />
       )}
       {selected && alone && !readOnly && !locked && !editing && placeEditable ? (
         <>

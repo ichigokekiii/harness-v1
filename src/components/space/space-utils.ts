@@ -1,5 +1,6 @@
 import type { ShortcutId } from "@/components/space/space-shortcuts";
 import type { Shape, Tool } from "@/lib/domain";
+import type { CanvasLayout } from "@/lib/space-geometry";
 import { type FramePresetId, framePresets } from "@/lib/space-templates";
 
 export { frameCopy } from "@/lib/space-parts";
@@ -93,6 +94,41 @@ export function newShape(kind: Shape["kind"], x: number, y: number, text = "New 
     slide: kind === "frame",
     points: kind === "draw" ? [{ x: 0, y: 0 }] : undefined,
   };
+}
+
+/** The drag type of a Library card. It carries a `CitedDoc` as JSON, beside the title as plain text. */
+export const SPACE_DOC_TYPE = "application/x-space-doc";
+
+export type CitedDoc = { id: string; title: string };
+
+/** The document a drag carries, or null for anything else that is dropped. */
+export function docFromDrag(data: Pick<DataTransfer, "getData">): CitedDoc | null {
+  try {
+    const value: unknown = JSON.parse(data.getData(SPACE_DOC_TYPE));
+    if (typeof value !== "object" || value === null || !("id" in value) || !("title" in value)) return null;
+    const { id, title } = value;
+    return typeof id === "string" && typeof title === "string" ? { id, title } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * What a library document becomes: a frame in Freeform, a slide on the grid, a text shape in an open slide, each linked to the
+ * document's first page. The caller places it. `preset` sizes the slide, as it does for Add slide.
+ */
+export function citedShape(doc: CitedDoc, layout: CanvasLayout, preset: FramePresetId | null = null): Shape {
+  const cite = { docId: doc.id, title: doc.title, page: 1 };
+  switch (layout) {
+    case "free":
+      return { ...newShape("frame", 140, 160, doc.title), cite };
+    case "grid":
+      return { ...newShape("frame", 140, 160, doc.title, preset ?? "slide"), cite };
+    case "slide":
+      return { ...newShape("text", 140, 160, doc.title), cite };
+    default:
+      return layout satisfies never;
+  }
 }
 
 /** The kind a creation tool makes, or null for a tool that does not place a shape (Move, Draw, Hand). */
