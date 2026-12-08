@@ -14,10 +14,11 @@ import { DRAG_SLOP, DRAW_FREEFORM_NOTE, FREEFORM_ONLY_NOTE, MAX_STROKE_POINTS, S
 import { usePointerDrag } from "@/components/space/use-pointer-drag";
 import { Button } from "@/components/ui";
 import { cn } from "@/lib/cn";
+import type { LibraryDocument } from "@/lib/domain";
 import { marqueeHits, resolveTarget, scopeOf } from "@/lib/space-geometry";
 import { isLocked, simplifyStroke, strokeToShape } from "@/lib/space-ops";
 
-export function SpaceCanvas({ phone, hidden, onGenerate, onRevise }: { phone: boolean; hidden: boolean; onGenerate: () => void; onRevise: () => void }) {
+export function SpaceCanvas({ documents, phone, hidden, onGenerate, onRevise }: { documents: LibraryDocument[]; phone: boolean; hidden: boolean; onGenerate: () => void; onRevise: () => void }) {
   const board = useSpace((state) => state.board)!;
   const tool = useSpace((state) => state.tool);
   const setTool = useSpace((state) => state.setTool);
@@ -251,7 +252,7 @@ export function SpaceCanvas({ phone, hidden, onGenerate, onRevise }: { phone: bo
     <section ref={stageRef} tabIndex={-1} className={cn("relative min-h-[480px] overflow-hidden bg-root focus:outline-none", hidden && "hidden")} aria-label="Canvas" data-tool={tool}>
       {layout === "grid" ? tools : null}
       {layout === "grid" ? (
-        <SpaceSlidesGrid phone={phone} />
+        <SpaceSlidesGrid documents={documents} phone={phone} />
       ) : (
         <div
           className={cn("dots absolute inset-0 select-none", panning && "cursor-grab")}
@@ -348,7 +349,7 @@ export function SpaceCanvas({ phone, hidden, onGenerate, onRevise }: { phone: bo
             event.preventDefault();
             if (phone) return;
             const at = toBoard(event);
-            const doc = docFromDrag(event.dataTransfer);
+            const doc = docFromDrag(event.dataTransfer, documents);
             if (doc) addCitedDoc(doc, toast.push, at);
             else addShape(newShape("frame", at.x, at.y, event.dataTransfer.getData("text/plain") || "Source"));
           }}

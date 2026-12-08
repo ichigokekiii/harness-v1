@@ -10,6 +10,7 @@ import { BOARD_FULL_NOTE, DRAG_SLOP, docFromDrag, newShape } from "@/components/
 import { usePointerDrag } from "@/components/space/use-pointer-drag";
 import { Badge, Button } from "@/components/ui";
 import { cn } from "@/lib/cn";
+import type { LibraryDocument } from "@/lib/domain";
 import { isLocked } from "@/lib/space-ops";
 import { needsReview, slideTitle, slides } from "@/lib/space-slides";
 
@@ -74,7 +75,7 @@ function dropFor(root: HTMLElement, content: HTMLElement, x: number, y: number):
  * Esc, or letting go outside the grid, changes nothing.
  * On a phone the board is view-only, so a tap opens and there is nothing to add.
  */
-export function SpaceSlidesGrid({ phone }: { phone: boolean }) {
+export function SpaceSlidesGrid({ documents, phone }: { documents: LibraryDocument[]; phone: boolean }) {
   const board = useSpace((state) => state.board);
   const saved = useSpace((state) => state.saved);
   const selectedIds = useSpace((state) => state.selectedIds);
@@ -220,7 +221,7 @@ export function SpaceSlidesGrid({ phone }: { phone: boolean }) {
       onDrop={(event) => {
         event.preventDefault();
         if (phone) return;
-        const doc = docFromDrag(event.dataTransfer);
+        const doc = docFromDrag(event.dataTransfer, documents);
         if (doc) addCitedDoc(doc, toast.push);
         else addShape(newShape("frame", 140, 160, event.dataTransfer.getData("text/plain") || "Source"));
       }}

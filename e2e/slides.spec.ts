@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { AgentEntry, Board, Shape } from "../src/lib/domain";
 import { login, reset } from "./helpers";
 import { dragBy, seedBoard, shapeBoxById } from "./space-helpers";
@@ -1634,6 +1634,49 @@ test.describe("Library citation", () => {
       ["frame", undefined, "doc-safety"],
     ]);
   });
+
+  /** A drag that no Library card made: any id and title in the document type, beside its plain text. */
+  async function dropForeign(page: Page, target: Locator, id: string, words: string) {
+    const dataTransfer = await page.evaluateHandle(
+      ([raw, text]) => {
+        const data = new DataTransfer();
+        data.setData("application/x-space-doc", raw);
+        data.setData("text/plain", text);
+        return data;
+      },
+      // The id is escaped in the JSON, so a lone surrogate reaches the page as one.
+      [JSON.stringify({ id, title: "Forged title" }), words] as const,
+    );
+    await target.dispatchEvent("drop", { dataTransfer, clientX: 600, clientY: 300 });
+  }
+
+  const foreign = [
+    ["doc-nope", "Unknown words"],
+    ["doc-attendance-old", "Superseded words"],
+    ["\ud800", "Surrogate words"],
+  ] as const;
+
+  for (const [where, mode] of [["canvas", "freeform"], ["grid", "slides"]] as const) {
+    test(`a foreign drag onto the ${where} makes no chip, only its plain text`, async ({ page }) => {
+      const errors: string[] = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      const id = await open(page, [slide], mode);
+      const target = where === "grid" ? page.getByRole("listbox", { name: "Slides" }) : canvasOf(page).locator(".dots");
+      for (const [docId, words] of foreign) await dropForeign(page, target, docId, words);
+      await expect.poll(async () => (await read(page, id)).shapes.map((shape) => shape.text).filter((text) => text.endsWith("words"))).toEqual(foreign.map(([, words]) => words));
+      expect(await cited(page, id)).toEqual([]);
+      await expect(canvasOf(page).locator("[data-cite-chip]")).toHaveCount(0);
+      expect(errors).toEqual([]);
+    });
+
+    test(`a drop onto the ${where} takes the title from the library, not from the drag`, async ({ page }) => {
+      const id = await open(page, [slide], mode);
+      await dropForeign(page, where === "grid" ? page.getByRole("listbox", { name: "Slides" }) : canvasOf(page).locator(".dots"), "doc-ecosystems", "Forged words");
+      await expect.poll(async () => (await cited(page, id)).map((shape) => shape.cite)).toEqual([source]);
+      await expect(canvasOf(page).locator("[data-cite-chip]")).toHaveText(CHIP);
+      await expect(canvasOf(page).getByText("Forged")).toHaveCount(0);
+    });
+  }
 
   test("pressing the chip neither moves, selects nor adds anything", async ({ page }) => {
     const id = await open(page, [slide, { kind: "text", parentId: "seed-1", x: 100, y: 100, w: 300, h: 100, text: "Cited words", cite: source }]);

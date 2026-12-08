@@ -7,7 +7,7 @@ import { useToast } from "@/components/providers";
 import { type PanelTab, useSpace } from "@/components/space-store";
 import { LayerTree } from "@/components/space/space-layers";
 import { addCitedDoc } from "@/components/space/space-commands";
-import { SPACE_DOC_TYPE } from "@/components/space/space-utils";
+import { SPACE_DOC_TYPE, approvedDocs } from "@/components/space/space-utils";
 import { cn } from "@/lib/cn";
 import type { LibraryDocument } from "@/lib/domain";
 import { MAX_TEXT } from "@/lib/space-limits";
@@ -34,7 +34,7 @@ export function SpaceSidePanel({
   const toggleSelect = useSpace((state) => state.toggleSelect);
   const toggleLayerFlag = useSpace((state) => state.toggleLayerFlag);
   const toast = useToast();
-  const approved = documents.filter((doc) => doc.status === "approved");
+  const approved = approvedDocs(documents);
   const tab = useSpace((state) => state.panelTab);
   const setTab = useSpace((state) => state.setPanelTab);
   const agentFocus = useSpace((state) => state.agentFocus);

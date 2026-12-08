@@ -1,5 +1,5 @@
 import type { ShortcutId } from "@/components/space/space-shortcuts";
-import type { Shape, Tool } from "@/lib/domain";
+import type { LibraryDocument, Shape, Tool } from "@/lib/domain";
 import type { CanvasLayout } from "@/lib/space-geometry";
 import { type FramePresetId, framePresets } from "@/lib/space-templates";
 
@@ -101,13 +101,19 @@ export const SPACE_DOC_TYPE = "application/x-space-doc";
 
 export type CitedDoc = { id: string; title: string };
 
-/** The document a drag carries, or null for anything else that is dropped. */
-export function docFromDrag(data: Pick<DataTransfer, "getData">): CitedDoc | null {
+/** The documents the Library tab lists, and the only ones that can be cited. */
+export const approvedDocs = (documents: readonly LibraryDocument[]) => documents.filter((doc) => doc.status === "approved");
+
+/**
+ * The listed document a drag names, or null for anything else that is dropped. Any page can start a drag of this type, so only the id
+ * is read from it, and the title is the document's own.
+ */
+export function docFromDrag(data: Pick<DataTransfer, "getData">, documents: readonly LibraryDocument[]): CitedDoc | null {
   try {
     const value: unknown = JSON.parse(data.getData(SPACE_DOC_TYPE));
-    if (typeof value !== "object" || value === null || !("id" in value) || !("title" in value)) return null;
-    const { id, title } = value;
-    return typeof id === "string" && typeof title === "string" ? { id, title } : null;
+    if (typeof value !== "object" || value === null || !("id" in value)) return null;
+    const found = approvedDocs(documents).find((doc) => doc.id === value.id);
+    return found ? { id: found.id, title: found.title } : null;
   } catch {
     return null;
   }

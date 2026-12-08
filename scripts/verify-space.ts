@@ -2418,9 +2418,17 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   check("on the grid it takes the last frame preset", [made("grid", "a4").w, made("grid", "a4").h], [595, 842]);
   check("in an open slide it is a text shape", made("slide"), { kind: "text", w: 220, h: 80, text: doc.title, parentId: undefined, cite });
 
-  const drag = (type: string, data: string) => docFromDrag({ getData: (asked: string) => (asked === type ? data : "") });
-  check("a library card's drag is read back", drag(SPACE_DOC_TYPE, JSON.stringify(doc)), doc);
-  check("anything else is not a document", [drag("text/plain", doc.title), drag(SPACE_DOC_TYPE, "{"), drag(SPACE_DOC_TYPE, "null"), drag(SPACE_DOC_TYPE, JSON.stringify({ id: 1, title: "x" })), drag(SPACE_DOC_TYPE, JSON.stringify({ id: "x" }))], [null, null, null, null, null]);
+  const listed = freshDb().documents;
+  const real = { id: "doc-safety", title: "Sample Lab Safety" };
+  const drag = (type: string, data: string) => docFromDrag({ getData: (asked: string) => (asked === type ? data : "") }, listed);
+  check("a library card's drag is read back", drag(SPACE_DOC_TYPE, JSON.stringify(real)), real);
+  check("the title is the document's, not the drag's", drag(SPACE_DOC_TYPE, JSON.stringify({ id: "doc-safety", title: "Forged" })), real);
+  check(
+    "an unknown, unapproved or badly formed id is not a document",
+    ["doc-nope", "doc-attendance-old", "\ud800", 1].map((id) => drag(SPACE_DOC_TYPE, JSON.stringify({ id, title: "x" }))),
+    [null, null, null, null],
+  );
+  check("anything else is not a document", [drag("text/plain", real.title), drag(SPACE_DOC_TYPE, "{"), drag(SPACE_DOC_TYPE, "null"), drag(SPACE_DOC_TYPE, JSON.stringify({ title: "x" }))], [null, null, null, null]);
 
   const notes: string[] = [];
   const notify = (text: string) => void notes.push(text);

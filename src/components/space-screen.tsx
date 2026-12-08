@@ -107,7 +107,7 @@ function Workspace({ documents, sync }: { documents: LibraryDocument[]; sync: Bo
           onPromptChange={agent.setPrompt}
           onDraft={() => agent.generate(false)}
         />
-        <SpaceCanvas phone={phone} hidden={compact && mobilePane !== "canvas"} onGenerate={agent.generateFromToolbar} onRevise={() => agent.generate(true)} />
+        <SpaceCanvas documents={documents} phone={phone} hidden={compact && mobilePane !== "canvas"} onGenerate={agent.generateFromToolbar} onRevise={() => agent.generate(true)} />
         <SpaceInspector hidden={compact && mobilePane !== "inspector"} sync={sync} onRevise={() => agent.generate(true)} />
       </div>
       <PrintDeck />
