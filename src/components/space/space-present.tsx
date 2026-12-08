@@ -76,8 +76,9 @@ function Overlay({ fromRef }: { fromRef: RefObject<HTMLElement | null> }) {
       if (!document.fullscreenElement) exitPresent();
     };
     const onKey = (event: KeyboardEvent) => {
-      // No key reaches the page behind: the shell's own chords would open the palette or start a chat.
-      event.stopPropagation();
+      // No key reaches the page behind: the shell's own chords would open the palette or start a chat. "Immediate", because the
+      // editor adds its window listener again when the width crosses the phone size, and then it would run after this one.
+      event.stopImmediatePropagation();
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.key === "Escape") {
         event.preventDefault();

@@ -1062,6 +1062,20 @@ test.describe("Present", () => {
     await expect(picked(page)).toHaveText([/Hook/]);
   });
 
+  test("Esc keeps the shown slide after the window crosses 767 px", async ({ page }) => {
+    await page.setViewportSize({ width: 700, height: 900 });
+    await open(page);
+    await button(page).click();
+    await at(page, 1);
+    await page.keyboard.press("ArrowRight");
+    await page.setViewportSize({ width: 1280, height: 900 });
+    // The editor behind has taken its keys back once it offers Generate again.
+    await expect(page.locator('button[title^="Generate."]')).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expect(dialog(page)).toHaveCount(0);
+    await expect(picked(page)).toHaveText([/Beta/]);
+  });
+
   test("from an open slide and from Freeform it returns to the shown slide", async ({ page }) => {
     await open(page);
     await tile(page, "Delta").dblclick();
