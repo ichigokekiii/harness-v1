@@ -1,13 +1,15 @@
 "use client";
 
-import { Export, FilePdf, FloppyDisk } from "@phosphor-icons/react";
+import { Export, FilePdf, FloppyDisk, Play } from "@phosphor-icons/react";
 import { useState } from "react";
 import { selectUnsaved, selectUnsynced, useSpace } from "@/components/space-store";
+import { startPresent } from "@/components/space/space-commands";
+import { hintFor } from "@/components/space/space-shortcuts";
 import type { BoardSync } from "@/components/space/use-board-sync";
 import { Badge } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import { MAX_TEXT } from "@/lib/space-limits";
-import { deckSlides } from "@/lib/space-slides";
+import { deckSlides, slides } from "@/lib/space-slides";
 
 /** Exports carry a sample label: Space does not read the teacher's file yet (FR-19, gap F8). */
 const SAMPLE_NOTE = "Sample deck from Space. No source file was read. Check every slide before class.";
@@ -18,6 +20,7 @@ export function SpaceHeader({ sync }: { sync: BoardSync }) {
   const closeEdit = useSpace((state) => state.closeEdit);
   const unsaved = useSpace(selectUnsaved);
   const unsynced = useSpace(selectUnsynced);
+  const empty = slides(board.shapes).length === 0;
   // A board always has a title, so a blank field is only what the teacher is typing. It never reaches the store, and leaving the field puts the last title back.
   // `base` is the stored title when the teacher last typed: once the store holds another one (Undo, Redo, Discard), the field shows the store.
   const [typing, setTyping] = useState<{ text: string; base: string } | null>(null);
@@ -85,6 +88,17 @@ export function SpaceHeader({ sync }: { sync: BoardSync }) {
           onClick={sync.save}
         >
           <FloppyDisk size={16} /> <span className="hidden sm:inline">Save</span>
+        </button>
+        {/* A disabled button keeps the pointer, so its title can say why. */}
+        <button
+          className="inline-flex h-11 items-center gap-1.5 rounded-lg px-2.5 text-13 text-secondary enabled:hover:bg-soft enabled:hover:text-ink disabled:cursor-not-allowed disabled:opacity-50 sm:h-8"
+          type="button"
+          aria-label="Present"
+          title={empty ? "No slides to present" : hintFor("Present", "present")}
+          disabled={empty}
+          onClick={startPresent}
+        >
+          <Play size={16} /> <span className="hidden sm:inline">Present</span>
         </button>
         <button className="inline-flex h-11 items-center gap-1.5 rounded-lg px-2.5 text-13 text-secondary hover:bg-soft hover:text-ink sm:h-8" type="button" aria-label="Print sample deck as PDF" title={SAMPLE_NOTE} onClick={() => window.print()}>
           <FilePdf size={16} /> <span className="hidden sm:inline">PDF</span>

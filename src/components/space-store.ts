@@ -8,6 +8,7 @@ import { type Align, type Arrange, alignShapes, fitAllGroups, groupShapes, hidde
 import { newShapeId } from "@/components/space/space-utils";
 import { MAX_SHAPES } from "@/lib/space-limits";
 import { nestParts, sortKeys, splitFrame } from "@/lib/space-parts";
+import { type PresentEvent, type PresentState, present } from "@/lib/space-present";
 import { GRID, type SlideMove, type SlidesView, moveSlides, slides, viewOf } from "@/lib/space-slides";
 import { slideFrame } from "@/lib/space-templates";
 
@@ -168,6 +169,10 @@ type SpaceState = {
   contextMenu: ContextMenuState | null;
   /** The open shortcut sheet and what had focus (it gets it back), or null. Not content. */
   shortcutSheet: { from: HTMLElement | null } | null;
+  /** Present mode: the slide on screen, or idle. Not content. */
+  presentation: PresentState;
+  /** Moves Present. Starting it puts away the menu, the shortcut sheet and a held Space. */
+  dispatchPresent: (event: PresentEvent) => void;
   /** Which side panel tab is open. Not content. */
   panelTab: PanelTab;
   /** Bumped by every `focusAgent()`. The side panel focuses the prompt when it changes, and a compact screen shows the Agent pane. */
@@ -301,6 +306,7 @@ export const useSpace = create<SpaceState>((set, get) => ({
   tool: "select",
   contextMenu: null,
   shortcutSheet: null,
+  presentation: { kind: "idle" },
   panelTab: "agent",
   agentFocus: 0,
   spaceHeld: false,
@@ -327,11 +333,18 @@ export const useSpace = create<SpaceState>((set, get) => ({
       shortcutSheet: null,
       slidesView: GRID,
       message: null,
+      presentation: { kind: "idle" },
       // A board opens with a shape the canvas draws and shows, so Delete and the arrows never act on something unseen.
       selectedIds: first ? [first] : [],
     }));
   },
   setTool: (tool) => set({ tool }),
+  dispatchPresent: (event) =>
+    set((state) => {
+      const presentation = present(state.presentation, event);
+      if (presentation === state.presentation) return state;
+      return event.type === "start" ? { presentation, contextMenu: null, shortcutSheet: null, spaceHeld: false } : { presentation };
+    }),
   say: (message) => set((state) => ({ message, said: state.said + 1 })),
   setGuides: (guides) => set((state) => (state.guides.length === 0 && guides.length === 0 ? state : { guides })),
   openContextMenu: (contextMenu) => set({ contextMenu }),
@@ -618,6 +631,7 @@ export function resetSpace(): void {
     tool: "select",
     contextMenu: null,
     shortcutSheet: null,
+    presentation: { kind: "idle" },
     panelTab: "agent",
     spaceHeld: false,
   }));

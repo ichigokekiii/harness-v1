@@ -10,6 +10,7 @@ import { SpaceAnnouncer } from "@/components/space/space-announcer";
 import { SpaceCanvas } from "@/components/space/space-canvas";
 import { PrintDeck, SpaceHeader } from "@/components/space/space-header";
 import { SpaceInspector } from "@/components/space/space-inspector";
+import { SpacePresent } from "@/components/space/space-present";
 import { SpaceShortcutSheet } from "@/components/space/space-shortcut-sheet";
 import { SpaceSidePanel } from "@/components/space/space-side-panel";
 import { useAgentDraft } from "@/components/space/use-agent-draft";
@@ -112,6 +113,8 @@ function Workspace({ documents, sync }: { documents: LibraryDocument[]; sync: Bo
       <PrintDeck />
       <SpaceShortcutSheet />
       <SpaceAnnouncer />
+      {/* After the canvas, so the focus it puts back on exit is the last word. */}
+      <SpacePresent />
     </div>
   );
 }

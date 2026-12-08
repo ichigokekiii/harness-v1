@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 import type { ClipResult } from "@/components/space-clipboard";
 import { selectLayout, useSpace } from "@/components/space-store";
-import { DONE_NOTE, type Notify, closeShortcutSheet, deleteSelection, moveSlidesByKey, openContextMenuAtSelection, openShortcutSheet, placeArmedShape, refusalNote, reorderDrag, runCommand, toolRefusalNow } from "@/components/space/space-commands";
+import { DONE_NOTE, type Notify, closeShortcutSheet, deleteSelection, moveSlidesByKey, openContextMenuAtSelection, openShortcutSheet, placeArmedShape, refusalNote, reorderDrag, runCommand, startPresent, toolRefusalNow } from "@/components/space/space-commands";
 import { type ShortcutId, shortcutFor } from "@/components/space/space-shortcuts";
 import { FREEFORM_ONLY_NOTE, SLIDE_PLACE_NOTE } from "@/components/space/space-utils";
 import type { Tool } from "@/lib/domain";
@@ -16,7 +16,7 @@ const NUDGE_KEY = "nudge";
 
 /** Keys that change the board or save it. While a pointer drag is changing the board live they do nothing, or the drag would record a second step. */
 const EDIT_IDS: readonly ShortcutId[] = [
-  "save", "undo", "redo", "redo-alt", "cut", "paste", "duplicate", "group", "ungroup", "bring-forward", "send-backward", "bring-to-front", "send-to-back", "lock", "hide", "delete", "nudge", "nudge-large", "place-armed", "select-all", "slide-earlier", "slide-later",
+  "save", "undo", "redo", "redo-alt", "cut", "paste", "duplicate", "group", "ungroup", "bring-forward", "send-backward", "bring-to-front", "send-to-back", "lock", "hide", "delete", "nudge", "nudge-large", "place-armed", "select-all", "slide-earlier", "slide-later", "present",
 ];
 
 /** Keys that act once per press: a held key repeats, and a repeat of these would pile up copies or flicker a toggle. */
@@ -60,6 +60,11 @@ function arm(tool: Tool) {
 /** Runs one shortcut. Every id in the table has a case here; an id with none does not compile. */
 export function runShortcut(id: ShortcutId, event: KeyboardEvent, ctx: { onSave: () => void; notify: Notify }): void {
   const state = useSpace.getState();
+  // Present owns the keyboard. A chord is still taken from the browser (Cmd+[ would leave the board, Cmd+S would save the page).
+  if (state.presentation.kind === "presenting") {
+    if (event.ctrlKey || event.metaKey) event.preventDefault();
+    return;
+  }
   // A held key repeats. Paste, Duplicate and the toggles must act once per press (the server refuses a board of more than 2000 shapes).
   if (event.repeat === true && ONCE_IDS.includes(id)) {
     event.preventDefault();
@@ -254,6 +259,10 @@ export function runShortcut(id: ShortcutId, event: KeyboardEvent, ctx: { onSave:
         event.preventDefault();
         event.stopPropagation();
       }
+      return;
+    case "present":
+      event.preventDefault();
+      startPresent();
       return;
     case "shortcuts":
       event.preventDefault();

@@ -51,6 +51,7 @@ export const shortcuts = [
   { id: "slide-earlier", label: "Move slide earlier", keys: "Alt+ArrowUp", group: "View" },
   { id: "slide-later", label: "Move slide later", keys: "Alt+ArrowDown", group: "View" },
   { id: "pan-hold", label: "Pan while held", keys: "Space+Drag", group: "View" },
+  { id: "present", label: "Present", keys: "Mod+Alt+Enter", group: "View" },
   { id: "shortcuts", label: "Show or hide this list", keys: "?", group: "View" },
 ] as const satisfies readonly Row[];
 

@@ -8,13 +8,14 @@ import { formatKeys, shortcutFor, shortcuts } from "../src/components/space/spac
 import { announcement } from "../src/components/space/space-announcer";
 import { FIT_PADDING, MAX_ZOOM, MIN_ZOOM, creationKind, normalizeDeg } from "../src/components/space/space-utils";
 import { runShortcut } from "../src/components/space/use-space-keys";
-import { dropSlides } from "../src/components/space/space-commands";
+import { dropSlides, exitPresent, startPresent } from "../src/components/space/space-commands";
 import { type Board, type Shape, templateIds } from "../src/lib/domain";
 import { boundsOf, canvasLayout, firstSelectable, fitAllBounds, fitCamera, fitSelectionBounds, marqueeHits, placeIsFixed, resolveTarget, scopeOf, snapMove, snapResize, snapTargets, toLocal, toWorld, visibleShapes, worldBounds, worldDeltaToLocal, worldOf } from "../src/lib/space-geometry";
 import { alignShapes, cloneSubtrees, fitAllGroups, fitGroupBounds, groupShapes, holdsTopFrame, isHidden, isLocked, moveSelection, moveSibling, moveSiblings, simplifyStroke, strokeExtent, strokeToShape, toggleHidden, toggleLocked, ungroupShapes } from "../src/lib/space-ops";
 import { LOG_LIMIT, NO_FILE_NOTE, capLog, draftFrame, frameCount } from "../src/lib/space-log";
 import { GRID, deckSlides, moveSlides, needsReview, slideTitle, slides, viewOf } from "../src/lib/space-slides";
 import { splitFrame } from "../src/lib/space-parts";
+import { type PresentState, present, readout, shown } from "../src/lib/space-present";
 import { buildTemplate, framePresets, templates } from "../src/lib/space-templates";
 import { freshDb } from "../src/server/db";
 import { MAX_SHAPES, MAX_TEXT, clipText } from "../src/lib/space-limits";
@@ -2290,4 +2291,92 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   store.getState().select(["s1"]);
   store.getState().arrange("forward");
   check("in Freeform, Bring forward on a frame moves it one slide later", order(), ["s2", "s1", "s3"]);
+}
+
+// P4b.8 present
+{
+  const idle: PresentState = { kind: "idle" };
+  const ids = ["a", "b", "c", "d", "e", "f"];
+  const at = (state: PresentState) => (state.kind === "presenting" ? state.index : null);
+  const start = (from: string | null, list: readonly string[] = ids) => present(idle, { type: "start", ids: list, at: from });
+  check("start opens at a known id", start("c"), { kind: "presenting", ids, index: 2 });
+  check("start at an unknown id, or at none, opens at the first", [at(start("nope")), at(start(null))], [0, 0]);
+  check("an empty deck stays idle, as the same object", [present(idle, { type: "start", ids: [], at: null }) === idle, shown(idle)], [true, null]);
+
+  const first = start("a");
+  const last = start("f");
+  check("next and prev stop at both ends, as the same object", [present(first, { type: "prev" }) === first, present(last, { type: "next" }) === last], [true, true]);
+  check("next and prev step", [at(present(first, { type: "next" })), at(present(last, { type: "prev" }))], [1, 4]);
+  check("first and last jump", [at(present(last, { type: "first" })), at(present(first, { type: "last" }))], [0, 5]);
+  check("first at the first and last at the last are no-ops", [present(first, { type: "first" }) === first, present(last, { type: "last" }) === last], [true, true]);
+  check("idle ignores every move and exit", (["next", "prev", "first", "last", "exit"] as const).map((type) => present(idle, { type }) === idle), [true, true, true, true, true]);
+  check("exit ends", present(first, { type: "exit" }), idle);
+
+  const title = (id: string) => (id === "c" ? "Hook" : id);
+  check("shown is the slide on screen", [shown(start("c")), shown(idle)], ["c", null]);
+  check("readout", readout(start("c"), title), { label: "3 / 6", percent: 50, announcement: "Slide 3 of 6, Hook" });
+  check("readout of one slide is full", readout(start(null, ["a"]), title), { label: "1 / 1", percent: 100, announcement: "Slide 1 of 1, a" });
+  check("readout rounds the percent", readout(start("a", ["a", "b", "c"]), title)?.percent, 33);
+  check("idle has no readout", readout(idle, title), null);
+
+  const row = shortcuts.find((item) => item.id === "present");
+  check("the present row", row, { id: "present", label: "Present", keys: "Mod+Alt+Enter", group: "View" });
+  const press = (init: Partial<KeyboardEvent>) => shortcutFor({ key: "", code: "", shiftKey: false, ctrlKey: false, metaKey: false, altKey: false, ...init } as KeyboardEvent);
+  check("Mod+Alt+Enter presents, a plain Enter does not", [press({ key: "Enter", metaKey: true, altKey: true }), press({ key: "Enter", ctrlKey: true, altKey: true }), press({ key: "Enter" })], ["present", "present", "place-armed"]);
+
+  const store = useSpace;
+  const frameOf = (id: string, extra: Partial<Shape> = {}) => shape(id, { kind: "frame", w: 640, h: 360, slide: true, text: `${id} words`, ...extra });
+  const deck = [frameOf("s1"), frameOf("s2"), shape("kid", { parentId: "s2" }), shape("loose"), frameOf("hid", { hidden: true }), frameOf("s3")];
+  let prevented = 0;
+  let saves = 0;
+  const fake = (init: Partial<KeyboardEvent> = {}) => ({ preventDefault: () => void (prevented += 1), shiftKey: false, ctrlKey: false, metaKey: false, key: "", code: "", repeat: false, target: null, ...init }) as unknown as KeyboardEvent;
+  const run = (id: Parameters<typeof runShortcut>[0], init: Partial<KeyboardEvent> = {}) => runShortcut(id, fake(init), { onSave: () => void (saves += 1), notify: () => {} });
+  const state = () => store.getState();
+  const current = () => shown(state().presentation);
+
+  // The row survives with no board, and with a board that has no slides.
+  resetSpace();
+  run("present");
+  check("with no board nothing is presented", state().presentation, idle);
+  state().load(boardOf([shape("a")], "slides"));
+  run("present");
+  check("with no slides nothing is presented, and the chord is taken", [state().presentation, prevented > 0], [idle, true]);
+
+  state().load(boardOf(deck, "slides"));
+  state().select([]);
+  startPresent();
+  check("with nothing selected it starts at the first, hidden slides left out", state().presentation, { kind: "presenting", ids: ["s1", "s2", "s3"], index: 0 });
+  exitPresent();
+  state().select(["kid"]);
+  startPresent();
+  check("a selected part starts at its slide", current(), "s2");
+  exitPresent();
+  state().openSlide("s3");
+  state().select([]);
+  startPresent();
+  check("an open slide starts there", current(), "s3");
+  state().dispatchPresent({ type: "first" });
+  exitPresent();
+  check("exit selects the shown slide, and another slide than the open one shows the grid", [state().presentation, state().selectedIds, state().slidesView === GRID], [idle, ["s1"], true]);
+
+  state().load(boardOf(deck));
+  state().select(["s2"]);
+  state().setTool("rect");
+  state().openShortcutSheet(null);
+  run("present");
+  check("the key starts in Freeform too, and closes the sheet", [current(), state().shortcutSheet], ["s2", null]);
+  const before = [state().board?.shapes, state().past.length, state().tool, state().selectedIds];
+  prevented = 0;
+  saves = 0;
+  for (const item of shortcuts) run(item.id);
+  check("editor keys do nothing while presenting", [state().board?.shapes === before[0], state().past.length, state().tool, state().selectedIds, saves, state().shortcutSheet, current()], [true, before[1], before[2], before[3], 0, null, "s2"]);
+  check("a plain key is left to the overlay and the browser", prevented, 0);
+  run("save", { metaKey: true });
+  run("send-backward", { ctrlKey: true });
+  check("a chord is still taken from the browser", [prevented, saves], [2, 0]);
+  state().load(boardOf(deck));
+  check("a new board is not presented", state().presentation, idle);
+  startPresent();
+  resetSpace();
+  check("sign out ends it", state().presentation, idle);
 }

@@ -913,7 +913,298 @@ test.describe("Reorder", () => {
     await reads(page, names);
   });
 });
-test.describe("Present", () => {});
+test.describe("Present", () => {
+  const names = ["Alpha", "Beta", "Hook", "Delta", "Epsilon", "Zeta"];
+  const deck: Partial<Shape>[] = names.map((name, index) => ({ kind: "frame", x: 80 + index * 700, y: 80, w: 640, h: 360, text: name, slide: true }));
+  const NO_SLIDES = "No slides to present";
+  const REVIEW = "Draft-AI, teacher review required.";
+
+  const button = (page: Page) => page.getByRole("button", { name: "Present", exact: true });
+  const dialog = (page: Page) => page.getByRole("dialog", { name: "Present" });
+  const counter = (page: Page) => dialog(page).locator("[data-present-counter]");
+  const onScreen = (page: Page) => dialog(page).locator("[data-slide-face]");
+  const exit = (page: Page) => dialog(page).getByRole("button", { name: "Exit" });
+  const previous = (page: Page) => dialog(page).getByRole("button", { name: "Previous slide" });
+  const next = (page: Page) => dialog(page).getByRole("button", { name: "Next slide" });
+  const grid = (page: Page) => page.getByRole("listbox", { name: "Slides" });
+  const tile = (page: Page, name: string) => grid(page).getByRole("option", { name: new RegExp(name) });
+  const picked = (page: Page) => grid(page).locator('[aria-selected="true"]');
+  const fullscreen = (page: Page) => page.evaluate(() => (window as unknown as { fs: { asked: number; left: number; on: boolean } }).fs);
+
+  // The real full screen API is never called: the stub records the request and fires the same event.
+  test.beforeEach(async ({ page }) => {
+    await page.addInitScript(() => {
+      const fs = { asked: 0, left: 0, on: false };
+      Object.assign(window, { fs });
+      let element: Element | null = null;
+      const change = (to: Element | null) => {
+        element = to;
+        fs.on = to !== null;
+        document.dispatchEvent(new Event("fullscreenchange"));
+        return Promise.resolve();
+      };
+      Object.defineProperty(document, "fullscreenElement", { configurable: true, get: () => element });
+      Element.prototype.requestFullscreen = function () {
+        fs.asked += 1;
+        return change(this);
+      };
+      document.exitFullscreen = () => {
+        fs.left += 1;
+        return change(null);
+      };
+    });
+  });
+
+  async function open(page: Page, shapes: Partial<Shape>[] = deck, mode: "slides" | "freeform" = "slides") {
+    await login(page, "faculty");
+    const boardId = await seedBoard(page, shapes, { mode });
+    await page.goto(`/space/${boardId}`);
+    await expect(page.getByRole("textbox", { name: "Board title" })).toBeVisible();
+    return boardId;
+  }
+
+  async function at(page: Page, number: number, of = names.length) {
+    await expect(counter(page)).toHaveText(`${number} / ${of}`);
+  }
+
+  test("Present walks every slide in order with the arrow keys and Esc returns to the same slide", async ({ page }) => {
+    await open(page);
+    await button(page).click();
+    await expect(dialog(page)).toHaveAttribute("aria-modal", "true");
+    expect(await dialog(page).evaluate((node) => node.contains(document.activeElement))).toBe(true);
+    expect((await fullscreen(page)).on).toBe(true);
+    for (const [index, name] of names.entries()) {
+      await at(page, index + 1);
+      await expect(onScreen(page)).toHaveText(name);
+      await page.keyboard.press("ArrowRight");
+    }
+    // No wrap at the end.
+    await at(page, 6);
+    for (let step = 0; step < 3; step += 1) await page.keyboard.press("ArrowLeft");
+    await at(page, 3);
+    await page.keyboard.press("Escape");
+    await expect(dialog(page)).toHaveCount(0);
+    expect((await fullscreen(page)).on).toBe(false);
+    await expect(picked(page)).toHaveText([/Hook/]);
+    await expect(button(page)).toBeFocused();
+
+    // It starts at the selected slide, and the Exit button returns the same way.
+    await button(page).click();
+    await at(page, 3);
+    await next(page).click();
+    await at(page, 4);
+    await exit(page).click();
+    await expect(dialog(page)).toHaveCount(0);
+    await expect(picked(page)).toHaveText([/Delta/]);
+
+    // From a tile by its key, focus comes back to the tile of the slide that was on screen.
+    await tile(page, "Beta").click();
+    await page.keyboard.press("ControlOrMeta+Alt+Enter");
+    await at(page, 2);
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Escape");
+    await expect(tile(page, "Hook")).toBeFocused();
+    await expect(picked(page)).toHaveText([/Hook/]);
+  });
+
+  test("from an open slide and from Freeform it returns to the shown slide", async ({ page }) => {
+    await open(page);
+    await tile(page, "Delta").dblclick();
+    await button(page).click();
+    await at(page, 4);
+    await page.keyboard.press("Escape");
+    // The same slide stays open.
+    await expect(page.getByRole("button", { name: "All slides" })).toBeVisible();
+    await button(page).click();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Escape");
+    await expect(picked(page)).toHaveText([/Epsilon/]);
+
+    await page.getByRole("group", { name: "Board mode" }).getByRole("button", { name: "freeform" }).click();
+    await button(page).click();
+    await at(page, 5);
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("region", { name: "Canvas" }).locator('[data-selected="true"]')).toHaveAttribute("data-shape-id", "seed-4");
+  });
+
+  test("Space, Home and End", async ({ page }) => {
+    await open(page);
+    await button(page).click();
+    await page.keyboard.press("Space");
+    await at(page, 2);
+    await page.keyboard.press("End");
+    await at(page, 6);
+    await page.keyboard.press("Space");
+    await at(page, 6);
+    await expect(next(page)).toHaveAttribute("aria-disabled", "true");
+    await page.keyboard.press("Home");
+    await at(page, 1);
+    await page.keyboard.press("ArrowLeft");
+    await at(page, 1);
+    await expect(previous(page)).toHaveAttribute("aria-disabled", "true");
+    // Space on a focused button is that button's own key.
+    await page.keyboard.press("End");
+    await previous(page).focus();
+    await page.keyboard.press("Space");
+    await at(page, 5);
+    await exit(page).focus();
+    await page.keyboard.press("Space");
+    await expect(dialog(page)).toHaveCount(0);
+  });
+
+  test("3 / 6 and 50%", async ({ page }) => {
+    await open(page);
+    await button(page).click();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowRight");
+    await expect(counter(page)).toHaveText("3 / 6");
+    const bar = dialog(page).locator("[data-present-progress]");
+    await expect.poll(() => bar.evaluate((node) => node.getBoundingClientRect().width / (node.parentElement?.getBoundingClientRect().width ?? 1))).toBeCloseTo(0.5, 2);
+  });
+
+  test("a screen reader hears Slide 3 of 6, Hook", async ({ page }) => {
+    await open(page);
+    await button(page).click();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowRight");
+    await expect(dialog(page).locator('[aria-live="polite"]')).toHaveText("Slide 3 of 6, Hook");
+  });
+
+  test("leaving full screen exits like Esc", async ({ page }) => {
+    await open(page);
+    await button(page).click();
+    await page.keyboard.press("ArrowRight");
+    await at(page, 2);
+    await page.evaluate(() => document.exitFullscreen());
+    await expect(dialog(page)).toHaveCount(0);
+    await expect(picked(page)).toHaveText([/Beta/]);
+    await expect(button(page)).toBeFocused();
+  });
+
+  test("editor keys do nothing while presenting", async ({ page }) => {
+    const boardId = await open(page);
+    const title = page.getByRole("textbox", { name: "Board title" });
+    await title.fill("Unsaved name");
+    await title.blur();
+    const stored = async () => ((await (await page.request.get(`/api/harness/boards/${boardId}`)).json()) as { board: Board }).board;
+    await expect.poll(async () => (await stored()).title).toBe("Unsaved name");
+    const before = (await stored()).shapes;
+    await tile(page, "Beta").click();
+    await button(page).click();
+    for (const key of ["Delete", "Backspace", "ControlOrMeta+d", "ControlOrMeta+z", "ControlOrMeta+a", "ControlOrMeta+s", "ControlOrMeta+k", "ControlOrMeta+Shift+o", "Alt+ArrowDown", "Shift+F10", "?", "t", "Enter"]) {
+      await page.keyboard.press(key);
+    }
+    await at(page, 2);
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect(page.getByRole("dialog")).toHaveCount(1);
+    expect(page.url()).toContain(`/space/${boardId}`);
+    await page.keyboard.press("Escape");
+    await expect(grid(page).getByRole("option")).toHaveCount(6);
+    await expect(picked(page)).toHaveText([/Beta/]);
+    await expect(title).toHaveValue("Unsaved name");
+    await expect(page.getByText("Edits since last save")).toBeVisible();
+    await expect(page.getByRole("toolbar", { name: "Canvas tools" }).getByRole("button", { name: "Move", exact: true })).toHaveAttribute("aria-pressed", "true");
+    expect((await stored()).shapes).toEqual(before);
+  });
+
+  test("a hidden slide is skipped", async ({ page }) => {
+    await open(page, deck.map((shape, index) => (index === 1 ? { ...shape, hidden: true } : shape)));
+    await button(page).click();
+    await at(page, 1, 5);
+    await page.keyboard.press("ArrowRight");
+    await expect(onScreen(page)).toHaveText("Hook");
+    await expect(dialog(page).getByText("Beta")).toHaveCount(0);
+  });
+
+  test("one slide", async ({ page }) => {
+    await open(page, deck.slice(0, 1));
+    await button(page).click();
+    await at(page, 1, 1);
+    for (const key of ["ArrowRight", "ArrowLeft", "Space", "End", "Home"]) await page.keyboard.press(key);
+    await at(page, 1, 1);
+    await expect(previous(page)).toHaveAttribute("aria-disabled", "true");
+    await expect(next(page)).toHaveAttribute("aria-disabled", "true");
+    await page.keyboard.press("Escape");
+    await expect(dialog(page)).toHaveCount(0);
+    await expect(picked(page)).toHaveText([/Alpha/]);
+  });
+
+  test("an A4 slide is letterboxed", async ({ page }) => {
+    await open(page, [{ kind: "frame", x: 80, y: 80, w: 595, h: 842, text: "A4 page", slide: true }]);
+    await button(page).click();
+    const stage = dialog(page).locator("[data-present-slide]");
+    const face = stage.locator("[data-slide-face] > div");
+    await expect
+      .poll(async () => {
+        const outer = await stage.boundingBox();
+        const inner = await face.boundingBox();
+        if (!outer || !inner) return null;
+        return {
+          page: Math.abs(inner.width / inner.height - 595 / 842) < 0.01,
+          tall: Math.abs(inner.height - outer.height) < 1,
+          centered: Math.abs(inner.x + inner.width / 2 - (outer.x + outer.width / 2)) < 1,
+          bars: inner.x - outer.x > 100,
+        };
+      })
+      .toEqual({ page: true, tall: true, centered: true, bars: true });
+  });
+
+  test("a drafted unsaved slide wears the watermark and Save removes it", async ({ page }) => {
+    await open(page, deck.slice(0, 2));
+    await page.getByLabel("Agent prompt").fill("Gamma slide");
+    await page.getByRole("button", { name: "Draft section" }).click();
+    await expect(tile(page, "Gamma slide")).toBeVisible();
+    await button(page).click();
+    await page.keyboard.press("Home");
+    await expect(dialog(page).getByText(REVIEW)).toHaveCount(0);
+    await page.keyboard.press("End");
+    await expect(dialog(page).getByText(REVIEW)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(grid(page).getByText("Draft-AI")).toHaveCount(0);
+    await button(page).click();
+    await expect(onScreen(page)).toHaveText("Gamma slide");
+    await expect(dialog(page).getByText(REVIEW)).toHaveCount(0);
+  });
+
+  test("no slides: Present is disabled", async ({ page }) => {
+    await open(page, [{ x: 10, y: 20 }]);
+    await expect(button(page)).toBeDisabled();
+    await expect(button(page)).toHaveAttribute("title", NO_SLIDES);
+    await page.keyboard.press("ControlOrMeta+Alt+Enter");
+    await expect(dialog(page)).toHaveCount(0);
+  });
+
+  test.describe("375", () => {
+    test.use({ viewport: { width: 375, height: 812 }, hasTouch: true });
+
+    test("375: 44 px controls", async ({ page }) => {
+      await open(page);
+      await button(page).tap();
+      await at(page, 1);
+      for (const control of [previous(page), next(page), exit(page)]) {
+        const box = await control.boundingBox();
+        expect(box && box.width >= 44 && box.height >= 44 && box.x >= 0 && box.x + box.width <= 375).toBeTruthy();
+      }
+      await next(page).tap();
+      await at(page, 2);
+      await expect.poll(async () => (await dialog(page).locator("[data-slide-face]").boundingBox())?.width ?? 0).toBeCloseTo(375, 0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      await exit(page).tap();
+      await expect(picked(page)).toHaveText([/Beta/]);
+    });
+  });
+
+  test("Present has no serious axe violation", async ({ page }) => {
+    await open(page);
+    await button(page).click();
+    await page.keyboard.press("ArrowRight");
+    await at(page, 2);
+    const results = await new AxeBuilder({ page }).analyze();
+    expect(results.violations.filter((item) => item.impact === "serious" || item.impact === "critical").map((item) => `${item.id}: ${item.nodes.map((node) => node.target.join(" ")).join(", ")}`)).toEqual([]);
+  });
+});
 test.describe("Frame presets", () => {});
 test.describe("Space home", () => {});
 test.describe("Library citation", () => {});

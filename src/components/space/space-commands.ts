@@ -8,6 +8,7 @@ import { BOARD_FULL_NOTE, FIRST_SLIDE_NOTE, FRAMES_TOP_NOTE, FRAME_IN_SLIDE_NOTE
 import type { Shape, Tool } from "@/lib/domain";
 import { type CanvasLayout, fitSelectionBounds, toLocal, toWorld } from "@/lib/space-geometry";
 import { isLocked } from "@/lib/space-ops";
+import { shown } from "@/lib/space-present";
 import { type SlideMove, slides } from "@/lib/space-slides";
 
 /**
@@ -297,4 +298,34 @@ export function closeShortcutSheet(): void {
   }
   state.closeShortcutSheet();
   if (holdsFocus && from?.isConnected) from.focus({ preventScroll: true });
+}
+
+/** The slide that holds a shape (a slide holds itself), or null for a loose shape. */
+function slideOf(shapes: Shape[], id: string): string | null {
+  const byId = new Map(shapes.map((shape) => [shape.id, shape]));
+  const seen = new Set<string>();
+  let shape = byId.get(id);
+  while (shape?.parentId && !seen.has(shape.id)) {
+    seen.add(shape.id);
+    shape = byId.get(shape.parentId);
+  }
+  return shape?.kind === "frame" && !shape.hidden ? shape.id : null;
+}
+
+/** Present, for the button and the key: from the open slide, else the slide of the first selected shape on one, else the first. */
+export function startPresent(): void {
+  const state = useSpace.getState();
+  if (!state.board) return;
+  const { shapes } = state.board;
+  const selected = state.selectedIds.map((id) => slideOf(shapes, id)).find((id) => id !== null);
+  state.dispatchPresent({ type: "start", ids: slides(shapes).map((slide) => slide.id), at: selectOpenSlide(state) ?? selected ?? null });
+}
+
+/** Esc, the Exit button and leaving full screen: ends Present with the slide that was on screen selected. */
+export function exitPresent(): void {
+  const state = useSpace.getState();
+  const id = shown(state.presentation);
+  if (id === null) return;
+  state.dispatchPresent({ type: "exit" });
+  state.select([id]);
 }
