@@ -14,11 +14,11 @@ test.beforeEach(async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
 });
 
-/** Loads a row and waits until it has drawn: the right URL, its heading (a board has a title box, a thread on a phone only its messages), no skeleton. */
+/** Loads a row and waits until it has drawn: the right URL, the row's loaded content, no skeleton left. */
 async function visit(page: Page, row: PageDef) {
   await page.goto(row.path);
   await expect(page).toHaveURL((url) => url.pathname === row.path);
-  await expect(page.locator("#content, main").getByRole("heading").or(page.getByRole("textbox", { name: "Board title" })).or(page.getByRole("article")).first()).toBeVisible();
+  for (const text of row.ready) await expect(page.locator("#content, main").getByText(text).first(), `${row.name} has loaded "${text}"`).toBeAttached();
   await expect(page.locator(".animate-pulse")).toHaveCount(0);
   // The server sends the sign-in card faded out; hydration shows it. Read before that, its contrast is meaningless.
   if (row.name === "login") await expect(page.locator('[data-mp-id="login-form"]')).toHaveCSS("opacity", "1");
@@ -52,6 +52,13 @@ test("every known finding names a page that is audited", () => {
   // "kit" is audited by kit.spec.ts, "all" by the title test below.
   const names = new Set<string>([...pages.map((row) => row.name), "kit", "all"]);
   expect(Object.keys(known).filter((key) => !names.has(key.slice(key.indexOf("@") + 1).split("/")[0] ?? ""))).toEqual([]);
+});
+
+test("a row whose data does not arrive fails instead of matching", async ({ page }) => {
+  const row = pages.find((item) => item.name === "library")!;
+  await login(page, "faculty");
+  await page.route("**/api/harness/library?*", (route) => route.abort());
+  await expect(visit(page, row)).rejects.toThrow("library has loaded");
 });
 
 test("no two route patterns share a title", async ({ page }) => {

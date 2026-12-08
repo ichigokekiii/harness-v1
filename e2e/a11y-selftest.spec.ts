@@ -15,6 +15,14 @@ test("a clean page has no finding", async ({ page }) => {
   expect(await rules(page, doc("<main><h1>Sample</h1><button style='width:48px;height:48px'>Go</button></main>"))).toEqual([]);
 });
 
+test("pale grey text reports color-contrast", async ({ page }) => {
+  expect(await rules(page, doc("<main><h1>Sample</h1><p style='color:#999'>Sample text</p></main>"))).toEqual(["color-contrast"]);
+});
+
+test("a positive tabindex reports tabindex, a best-practice rule", async ({ page }) => {
+  expect(await rules(page, doc("<main><h1>Sample</h1><button tabindex='2' style='width:48px;height:48px'>Go</button></main>"))).toEqual(["tabindex"]);
+});
+
 test("two 16 px buttons side by side report target-size", async ({ page }) => {
   const small = "width:16px;height:16px;padding:0;border:0;font-size:10px";
   await page.setContent(doc(`<main><h1>Sample</h1><button style="${small}">a</button><button style="${small}">b</button></main>`));

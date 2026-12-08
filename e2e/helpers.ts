@@ -22,7 +22,7 @@ export async function login(page: Page, username: string) {
 export type Finding = { rule: string; nodes: number; targets: string[] };
 export type Theme = "light" | "dark";
 
-const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
+const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"];
 /** The title in src/app/layout.tsx. A page that still shows it has not named itself. */
 const DEFAULT_TITLE = "It's Tabi";
 /** A colour or opacity caught mid-transition gives a contrast result that changes from run to run. */
