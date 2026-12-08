@@ -58,7 +58,8 @@ export function SourceRail({ citation, onClose }: { citation: Citation; onClose:
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") onClose();
+      // Esc in a dialog above the rail (the palette, the help sheet) is that dialog's own.
+      if (event.key === "Escape" && !document.querySelector("dialog[open]")) onClose();
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

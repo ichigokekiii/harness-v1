@@ -8,6 +8,7 @@ import {
   Gear,
   Heartbeat,
   House,
+  Keyboard,
   List,
   MagnifyingGlass,
   Moon,
@@ -26,16 +27,18 @@ import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-quer
 import { useTheme } from "next-themes";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { call } from "@/api/client";
+import { HelpSheet } from "@/components/help-sheet";
 import { Mark } from "@/components/mark";
 import { flushPendingSaves } from "@/components/space/save-queue";
-import { useToast } from "@/components/providers";
+import { useToast, useToastHost } from "@/components/providers";
 import { cn } from "@/lib/cn";
 import type { Role } from "@/lib/domain";
 import { Badge } from "@/components/ui/badge";
 import { compactInputClass } from "@/components/ui/field";
 import { RowMenu } from "@/components/ui/row-menu";
+import { useModalDialog } from "@/components/ui/use-modal-dialog";
 import { groupThreads } from "@/lib/chat-history";
 import { navigation, type NavBadge } from "@/lib/rbac";
 import { applySchoolColors, readSchoolColors, subscribeSchoolColors } from "@/lib/school-colors";
@@ -127,6 +130,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const [palette, setPalette] = useState(false);
+  const [help, setHelp] = useState(false);
   const collapsed = useSyncExternalStore(
     (onStoreChange) => {
       window.addEventListener("harness-sidebar", onStoreChange);
@@ -174,6 +178,17 @@ export function Shell({ children }: { children: React.ReactNode }) {
     }, 200);
   }
 
+  // The drawer is the phone layout's. Left open on a wider window it would hold the page inert.
+  useEffect(() => {
+    if (!open) return;
+    const wide = window.matchMedia("(min-width: 768px)");
+    const shut = () => {
+      if (wide.matches) setOpen(false);
+    };
+    wide.addEventListener("change", shut);
+    return () => wide.removeEventListener("change", shut);
+  }, [open]);
+
   useEffect(() => {
     if (pathname === "/space") setCollapsed(false);
     else if (pathname.startsWith("/space/")) setCollapsed(true);
@@ -215,7 +230,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           data-mp-def="sidebar"
           data-mp-id="sidebar"
         >
-          <SidebarBody me={me.data} collapsed={collapsed} onSearch={() => setPalette(true)} onMode={goMode} onSignedOut={() => router.push("/login")} />
+          <SidebarBody me={me.data} collapsed={collapsed} onSearch={() => setPalette(true)} onMode={goMode} onHelp={() => setHelp(true)} onSignedOut={() => router.push("/login")} />
         </aside>
         <div className="flex min-w-0 flex-1 flex-col">
           <header className="sticky top-0 z-20 grid h-12 grid-cols-[2.5rem_1fr_2.5rem] items-center gap-1 bg-root/90 px-2 backdrop-blur md:hidden">
@@ -237,32 +252,49 @@ export function Shell({ children }: { children: React.ReactNode }) {
         </div>
       </div>
       {open ? (
-        <div className="fixed inset-0 z-40 bg-black/40 md:hidden" onClick={() => setOpen(false)}>
-          <div
-            className="h-full w-[280px] bg-sidebar shadow-popover"
-            onClick={(event) => {
-              event.stopPropagation();
-              if ((event.target as HTMLElement).closest("a")) setOpen(false);
+        <NavDrawer onClose={() => setOpen(false)}>
+          <SidebarBody
+            me={me.data}
+            collapsed={false}
+            onMode={goMode}
+            onSearch={() => {
+              setOpen(false);
+              setPalette(true);
             }}
-            role="dialog"
-            aria-label="Menu"
-          >
-            <SidebarBody
-              me={me.data}
-              collapsed={false}
-              onMode={goMode}
-              onSearch={() => {
-                setOpen(false);
-                setPalette(true);
-              }}
-              onClose={() => setOpen(false)}
-              onSignedOut={() => router.push("/login")}
-            />
-          </div>
-        </div>
+            onClose={() => setOpen(false)}
+            onHelp={() => setHelp(true)}
+            onSignedOut={() => router.push("/login")}
+          />
+        </NavDrawer>
       ) : null}
       {palette ? <Palette role={me.data.role} onClose={() => setPalette(false)} /> : null}
+      {help ? <HelpSheet role={me.data.role} onClose={() => setHelp(false)} /> : null}
     </div>
+  );
+}
+
+/** The phone layout's menu: a native modal dialog on the left, mounted only while open. A link or the scrim closes it. */
+function NavDrawer({ onClose, children }: { onClose: () => void; children: React.ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const toastHost = useToastHost();
+  useModalDialog(ref, true);
+  return (
+    <dialog
+      ref={ref}
+      aria-label="Menu"
+      className="m-0 h-dvh max-h-none w-[280px] max-w-none bg-sidebar p-0 text-ink shadow-popover backdrop:bg-black/40"
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      onClick={(event) => {
+        const target = event.target;
+        if (target === event.currentTarget || (target instanceof Element && target.closest("a"))) onClose();
+      }}
+    >
+      {children}
+      <div ref={toastHost} />
+    </dialog>
   );
 }
 
@@ -272,6 +304,7 @@ function SidebarBody({
   onSearch,
   onMode,
   onClose,
+  onHelp,
   onSignedOut,
 }: {
   me: Me;
@@ -279,6 +312,7 @@ function SidebarBody({
   onSearch: () => void;
   onMode: (href: string) => void;
   onClose?: () => void;
+  onHelp: () => void;
   onSignedOut: () => void;
 }) {
   const pathname = usePathname();
@@ -374,7 +408,7 @@ function SidebarBody({
         ) : null}
       </div>
 
-      <AccountRow me={me} collapsed={collapsed} onSignedOut={onSignedOut} />
+      <AccountRow me={me} collapsed={collapsed} onHelp={onHelp} onSignedOut={onSignedOut} />
     </div>
   );
 }
@@ -672,7 +706,7 @@ function RenameRow({ title, onSave, onCancel }: { title: string; onSave: (title:
   );
 }
 
-function AccountRow({ me, collapsed, onSignedOut }: { me: Me; collapsed: boolean; onSignedOut: () => void }) {
+function AccountRow({ me, collapsed, onHelp, onSignedOut }: { me: Me; collapsed: boolean; onHelp: () => void; onSignedOut: () => void }) {
   const { resolvedTheme, setTheme } = useTheme();
   const ready = useSyncExternalStore(
     () => () => undefined,
@@ -683,6 +717,7 @@ function AccountRow({ me, collapsed, onSignedOut }: { me: Me; collapsed: boolean
   const [menu, setMenu] = useState(false);
   const [themeSpin, setThemeSpin] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const account = useRef<HTMLButtonElement>(null);
   const initials = me.name
     .split(" ")
     .map((part) => part[0])
@@ -695,7 +730,11 @@ function AccountRow({ me, collapsed, onSignedOut }: { me: Me; collapsed: boolean
       if (!ref.current?.contains(event.target as Node)) setMenu(false);
     }
     function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") setMenu(false);
+      if (event.key !== "Escape") return;
+      // Only the menu closes: in the phone drawer, an Esc left alone would close the drawer too.
+      event.preventDefault();
+      if (ref.current?.contains(document.activeElement)) account.current?.focus();
+      setMenu(false);
     }
     window.addEventListener("mousedown", onDown);
     window.addEventListener("keydown", onKey);
@@ -737,6 +776,20 @@ function AccountRow({ me, collapsed, onSignedOut }: { me: Me; collapsed: boolean
             <Gear size={18} />
             Settings
           </Link>
+          <button
+            className="flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-14 hover:bg-soft"
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              // This item is about to go, so the sheet must find focus on the button to give it back to.
+              account.current?.focus();
+              setMenu(false);
+              onHelp();
+            }}
+          >
+            <Keyboard size={18} />
+            Keyboard shortcuts
+          </button>
           <button className="flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-14 hover:bg-soft" type="button" role="menuitem" onClick={() => void signOut()}>
             <SignOut size={18} />
             Log out
@@ -744,6 +797,7 @@ function AccountRow({ me, collapsed, onSignedOut }: { me: Me; collapsed: boolean
         </div>
       ) : null}
       <button
+        ref={account}
         className={cn("flex min-w-0 items-center gap-2.5 rounded-lg text-left hover:bg-soft/70", collapsed ? "size-9 justify-center" : "h-11 flex-1 px-1.5")}
         type="button"
         aria-haspopup="menu"
@@ -815,65 +869,101 @@ function Palette({ role, onClose }: { role: Role; onClose: () => void }) {
     return [...pages, ...chats];
   }, [query, role, threads.data?.threads, found.data?.threads]);
   const selected = Math.min(cursor, Math.max(items.length - 1, 0));
+  const ref = useRef<HTMLDialogElement>(null);
+  const id = useId();
+  const listId = `${id}-list`;
+  const optionId = (index: number) => `${id}-option-${index}`;
+  const groups = [...new Set(items.map((item) => item.group))];
+  useModalDialog(ref, true);
+
+  function move(to: number) {
+    const next = Math.max(0, Math.min(to, items.length - 1));
+    setCursor(next);
+    document.getElementById(optionId(next))?.scrollIntoView({ block: "nearest" });
+  }
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-center bg-black/25 px-4 pt-[14vh] dark:bg-black/50" onClick={onClose}>
-      <div
-        className="h-fit w-full max-w-[560px] overflow-hidden rounded-2xl bg-elevated shadow-popover"
-        onClick={(event) => event.stopPropagation()}
-        role="dialog"
-        aria-label="Command palette"
-      >
-        <div className="flex items-center gap-2.5 px-4">
-          <MagnifyingGlass size={18} className="text-muted" />
-          <input
-            autoFocus
-            className="h-[52px] w-full bg-transparent text-15 focus-visible:outline-none"
-            placeholder="Search pages and chats"
-            aria-label="Search pages and chats"
-            value={query}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              setCursor(0);
-            }}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") onClose();
-              if (event.key === "ArrowDown") {
-                event.preventDefault();
-                setCursor((value) => Math.min(value + 1, items.length - 1));
-              }
-              if (event.key === "ArrowUp") {
-                event.preventDefault();
-                setCursor((value) => Math.max(value - 1, 0));
-              }
-              if (event.key === "Enter" && items[selected]) {
-                router.push(items[selected].href);
-                onClose();
-              }
-            }}
-          />
-        </div>
-        <ul className="max-h-[360px] overflow-auto border-t border-line p-1.5">
-          {items.map((item, index) => (
-            <li key={item.href}>
-              {index === 0 || items[index - 1].group !== item.group ? (
-                <p className="px-2.5 pb-1 pt-2 text-12 font-medium text-muted">{item.group}</p>
-              ) : null}
-              <Link
-                className={cn("flex min-h-9 flex-col justify-center rounded-lg px-2.5 py-1 text-14", index === selected ? "bg-soft" : "hover:bg-soft/70")}
-                href={item.href}
-                onMouseEnter={() => setCursor(index)}
-                onClick={onClose}
-              >
-                <span className="truncate">{item.label}</span>
-                {item.match ? <span className="truncate text-12 text-muted">{item.match}</span> : null}
-              </Link>
-            </li>
-          ))}
-          {items.length === 0 ? <li className="px-2.5 py-6 text-center text-14 text-muted">Nothing matches that.</li> : null}
-        </ul>
+    <dialog
+      ref={ref}
+      aria-label="Command palette"
+      className="mx-auto mb-auto mt-[14vh] max-h-none w-[min(560px,calc(100vw-32px))] max-w-none overflow-hidden rounded-2xl bg-elevated p-0 text-ink shadow-popover backdrop:bg-black/25 dark:backdrop:bg-black/50"
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div className="flex items-center gap-2.5 px-4">
+        <MagnifyingGlass size={18} className="text-muted" />
+        <input
+          className="h-[52px] w-full bg-transparent text-15 focus-visible:outline-none"
+          placeholder="Search pages and chats"
+          aria-label="Search pages and chats"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={items.length > 0}
+          aria-controls={listId}
+          aria-activedescendant={items.length > 0 ? optionId(selected) : undefined}
+          value={query}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setCursor(0);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "ArrowDown") {
+              event.preventDefault();
+              move(selected + 1);
+            }
+            if (event.key === "ArrowUp") {
+              event.preventDefault();
+              move(selected - 1);
+            }
+            if (event.key === "Enter" && items[selected]) {
+              event.preventDefault();
+              router.push(items[selected].href);
+              onClose();
+            }
+          }}
+        />
       </div>
-    </div>
+      {/* Focus stays in the box; the options are reached with the arrows. */}
+      <div id={listId} role="listbox" aria-label="Pages and chats" tabIndex={-1} hidden={items.length === 0} className="max-h-[360px] overflow-auto border-t border-line p-1.5">
+        {groups.map((group) => (
+          <div key={group} role="group" aria-label={group}>
+            <p role="presentation" className="px-2.5 pb-1 pt-2 text-12 font-medium text-muted">
+              {group}
+            </p>
+            {items.map((item, index) =>
+              item.group === group ? (
+                <Link
+                  key={item.href}
+                  id={optionId(index)}
+                  role="option"
+                  aria-selected={index === selected}
+                  tabIndex={-1}
+                  className={cn("flex min-h-9 flex-col justify-center rounded-lg px-2.5 py-1 text-14", index === selected ? "bg-soft" : "hover:bg-soft/70")}
+                  href={item.href}
+                  onMouseEnter={() => setCursor(index)}
+                  onClick={onClose}
+                >
+                  <span className="truncate">{item.label}</span>
+                  {item.match ? <span className="truncate text-12 text-muted">{item.match}</span> : null}
+                </Link>
+              ) : null,
+            )}
+          </div>
+        ))}
+      </div>
+      {items.length === 0 ? (
+        <div className="border-t border-line p-1.5">
+          <p role="status" className="px-2.5 py-6 text-center text-14 text-muted">
+            Nothing matches that.
+          </p>
+        </div>
+      ) : null}
+    </dialog>
   );
 }
 

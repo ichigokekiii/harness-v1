@@ -1,9 +1,6 @@
 // Findings the audit still reports, as `rule@page/theme` or `rule@page/theme/state` with the number of nodes.
 // It only shrinks: a fix lowers or deletes its entries in the same commit. A new or a vanished finding fails.
 export const known: Record<string, number> = {
-  "focus-return@chat/light/palette-keys": 1,
-  "focus-trap@chat/light/nav-drawer-keys": 2,
-  "focus-trap@chat/light/palette-keys": 1,
   "focus-visible@admin-audit/light/walk": 4,
   "focus-visible@admin-documents/light/walk": 1,
   "focus-visible@admin-people/light/walk": 1,

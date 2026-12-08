@@ -63,6 +63,9 @@ const firstSlide = (page: Page) => page.getByRole("listbox", { name: "Slides" })
 const searchRow = (page: Page) => page.locator('[data-mp-id="sidebar"]').getByRole("button", { name: /^Search/ });
 const rowActions = button("More actions for Sample Lab Safety");
 const rejectButton = button(/^Reject\s*R$/);
+/** The account button at the foot of the sidebar or the menu drawer. Collapsed, it is named "DT, account for Demo Teacher". */
+export const accountButton = (scope: Locator) => scope.getByRole("button", { name: /Demo (Teacher|Registrar|Operator)/ });
+const sidebarAccount = (page: Page) => accountButton(page.locator('[data-mp-id="sidebar"]'));
 
 async function openSpaceSheet(page: Page) {
   await firstSlide(page).click();
@@ -81,7 +84,7 @@ export const states: readonly StateDef[] = [
         await menu.click();
         await named("Menu")(page).getByRole("button", { name: /^Search/ }).click();
       } else await searchRow(page).click();
-      await named("Command palette")(page).getByRole("link", { name: /Grade 7 ecosystems/ }).waitFor();
+      await named("Command palette")(page).getByRole("option", { name: /Grade 7 ecosystems/ }).waitFor();
     },
     shows: named("Command palette"),
     dialog: { modal: true, opener: searchRow },
@@ -184,6 +187,18 @@ export const states: readonly StateDef[] = [
     },
     shows: named("Present"),
     dialog: { modal: true, opener: (page) => page.getByRole("button", { name: "Present", exact: true }) },
+  },
+  {
+    // The account menu's help, on the screen with the longest list.
+    name: "help",
+    on: "space-board",
+    open: async (page) => {
+      await sidebarAccount(page).click();
+      await page.getByRole("menuitem", { name: "Keyboard shortcuts" }).click();
+      await named("Keyboard shortcuts")(page).waitFor();
+    },
+    shows: named("Keyboard shortcuts"),
+    dialog: { modal: true, opener: sidebarAccount },
   },
   {
     name: "library-personal",

@@ -298,6 +298,8 @@ export function useSpaceKeys({ phone, onSave, onNotify }: { phone: boolean; onSa
       const id = shortcutFor(event);
       if (!id) return;
       if (id !== "save" && isTyping(event.target)) return;
+      // The help sheet is modal, but this listener is on the window: the board must not act, or take its Esc, behind it.
+      if (id !== "save" && document.querySelector("[data-help-sheet]")) return;
       // On a slide tile the arrows move focus through the grid, so they are not a nudge.
       if ((id === "nudge" || id === "nudge-large") && event.target instanceof Element && event.target.closest("[data-slide-id]")) return;
       runShortcut(id, event, { onSave: () => save.current(), notify: (text, action) => notify.current(text, action) });

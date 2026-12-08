@@ -995,18 +995,18 @@ test.describe("chat", () => {
       await expect(sidebar(page).getByRole("link", { name: "New chat" })).toBeVisible();
       await page.keyboard.press("ControlOrMeta+K");
       const palette = page.getByRole("dialog", { name: "Command palette" });
-      await palette.getByRole("textbox").fill("energy moves");
-      const row = palette.getByRole("link", { name: /Grade 7 ecosystems/ });
+      await palette.getByRole("combobox").fill("energy moves");
+      const row = palette.getByRole("option", { name: /Grade 7 ecosystems/ });
       await expect(row).toBeVisible();
       await expect(row).toContainText("a food web shows how energy moves");
       expect(((await row.textContent()) ?? "").length).toBeLessThanOrEqual("Grade 7 ecosystems".length + 120);
-      await expect(palette.getByRole("link", { name: /Lab hours disagree/ })).toHaveCount(0);
+      await expect(palette.getByRole("option", { name: /Lab hours disagree/ })).toHaveCount(0);
       await row.click();
       await expect(page).toHaveURL(/\/chat\/thread-ecosystems$/);
       // A title still finds its chat without a line.
       await page.keyboard.press("ControlOrMeta+K");
-      await page.getByRole("dialog", { name: "Command palette" }).getByRole("textbox").fill("attendance pol");
-      await expect(page.getByRole("dialog", { name: "Command palette" }).getByRole("link", { name: "Attendance policy" })).toBeVisible();
+      await page.getByRole("dialog", { name: "Command palette" }).getByRole("combobox").fill("attendance pol");
+      await expect(page.getByRole("dialog", { name: "Command palette" }).getByRole("option", { name: "Attendance policy" })).toBeVisible();
     });
 
     test("Command-Shift-O opens a new chat and Command-N still does", async ({ page }) => {

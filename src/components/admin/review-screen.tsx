@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { call } from "@/api/client";
 import { Frame, samplePages } from "@/components/admin/frame";
 import { queueKey } from "@/components/admin/queue-screen";
+import { reviewShortcuts } from "@/components/admin/review-shortcuts";
 import { useToast } from "@/components/providers";
 import { Panel } from "@/components/shell";
 import { Badge, Button, ConfirmDialog, ErrorState, Field, inputClass, Skeleton } from "@/components/ui";
@@ -23,15 +24,6 @@ type Action = "approve" | "reject" | "needs_transcription";
 type Values = { ocrText: string; subject: string; grade: string; type: string; department: string; visibility: "department" | "institution"; inputType: InputType | "" };
 
 const verbs: Record<Action, string> = { approve: "Approved", reject: "Rejected", needs_transcription: "Sent back for transcription:" };
-
-const shortcuts: [string, string][] = [
-  ["A", "Approve and open the next page"],
-  ["R", "Reject, then choose a reason"],
-  ["N", "Needs transcription"],
-  ["J", "Next page"],
-  ["K", "Previous page"],
-  ["?", "Show or hide this list"],
-];
 
 function Kbd({ children, inverse = false }: { children: React.ReactNode; inverse?: boolean }) {
   return (
@@ -125,6 +117,19 @@ function Review({
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState<RejectReason | null>(null);
   const [sheet, setSheet] = useState(false);
+  const sheetRef = useRef<HTMLDivElement>(null);
+  // What had focus when the list opened. Closing gives it back if focus is in the list or nowhere (a click on its text).
+  const sheetFrom = useRef<HTMLElement | null>(null);
+  const toggleSheet = () => {
+    const at = document.activeElement;
+    if (!sheet) {
+      sheetFrom.current = at instanceof HTMLElement ? at : null;
+      setSheet(true);
+      return;
+    }
+    setSheet(false);
+    if (!at || at === document.body || sheetRef.current?.contains(at)) sheetFrom.current?.focus({ preventScroll: true });
+  };
   const [zoom, setZoom] = useState(100);
   const flag = item.flags[0];
   const open = item.status === "needs_review" || item.status === "needs_transcription";
@@ -186,7 +191,7 @@ function Review({
       const target = order[((position < 0 ? 0 : position) + by + order.length) % order.length];
       if (target && target.id !== item.id) router.push(`/admin/queue/${target.id}`);
     };
-    if (key === "?") setSheet((value) => !value);
+    if (key === "?" || (key === "escape" && sheet)) toggleSheet();
     if (key === "j") step(1);
     if (key === "k") step(-1);
     if (!open) return;
@@ -208,9 +213,8 @@ function Review({
       const target = event.target as HTMLElement;
       const typing = target.isContentEditable || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || (target.tagName === "INPUT" && !["checkbox", "radio"].includes((target as HTMLInputElement).type));
       if (typing || document.querySelector("dialog[open]")) return;
-      if (event.key === "Escape") setSheet(false);
       const key = event.key === "?" ? "?" : event.key.toLowerCase();
-      if (["a", "r", "n", "j", "k", "?"].includes(key)) {
+      if (["a", "r", "n", "j", "k", "?", "escape"].includes(key)) {
         event.preventDefault();
         keyHandler.current(key);
       }
@@ -237,7 +241,7 @@ function Review({
           <Button variant="secondary" size="sm" aria-label="Next page (J)" title="Next page (J)" disabled={order.length < 2} onClick={() => act("j")}>
             <ArrowRight size={14} />
           </Button>
-          <Button variant="ghost" size="sm" aria-label="Keyboard shortcuts" aria-expanded={sheet} onClick={() => setSheet((value) => !value)}>
+          <Button variant="ghost" size="sm" aria-label="Keyboard shortcuts" aria-expanded={sheet} onClick={toggleSheet}>
             <Keyboard size={16} />
           </Button>
         </div>
@@ -389,13 +393,13 @@ function Review({
       </div>
 
       {sheet ? (
-        <div role="dialog" aria-label="Keyboard shortcuts" className="fixed bottom-24 right-6 z-30 w-72 rounded-panel bg-elevated p-4 shadow-popover">
+        <div ref={sheetRef} role="dialog" aria-label="Keyboard shortcuts" className="fixed bottom-24 right-6 z-30 w-72 rounded-panel bg-elevated p-4 shadow-popover">
           <div className="mb-2 flex items-center justify-between">
             <h2 className="text-14 font-semibold">Keyboard shortcuts</h2>
             <Badge>Esc</Badge>
           </div>
           <dl className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2 text-13">
-            {shortcuts.map(([key, text]) => (
+            {reviewShortcuts.map(([key, text]) => (
               <div key={key} className="contents">
                 <dt>
                   <Kbd>{key}</Kbd>

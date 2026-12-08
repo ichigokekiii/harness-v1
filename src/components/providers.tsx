@@ -3,6 +3,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "next-themes";
 import { createContext, useContext, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 
 type ToastAction = { label: string; onClick: () => void };
 type Toast = { id: number; text: string; action?: ToastAction };
@@ -15,9 +16,17 @@ export function useToast() {
   return useContext(ToastContext);
 }
 
+const ToastHostContext = createContext<(host: HTMLElement | null) => void>(() => undefined);
+
+/** A modal dialog makes the rest of the page inert, toasts included. Put this ref inside it and the toasts show there while it is open. */
+export function useToastHost() {
+  return useContext(ToastHostContext);
+}
+
 export function Providers({ children }: { children: React.ReactNode }) {
   const [client] = useState(() => new QueryClient());
   const [toast, setToast] = useState<Toast | null>(null);
+  const [host, setHost] = useState<HTMLElement | null>(null);
   const value = useMemo<ToastValue>(
     () => ({
       text: toast?.text ?? null,
@@ -29,30 +38,33 @@ export function Providers({ children }: { children: React.ReactNode }) {
     }),
     [toast],
   );
+  const region = (
+    <div role="status" aria-live="polite" className="pointer-events-none fixed bottom-4 left-1/2 z-50 -translate-x-1/2">
+      {toast ? (
+        <div className="pointer-events-auto flex items-center gap-3 rounded-panel bg-primary px-4 py-2.5 text-13 text-primary-ink shadow-popover">
+          <span>{toast.text}</span>
+          {toast.action ? (
+            <button
+              className="font-semibold underline underline-offset-2"
+              type="button"
+              onClick={() => {
+                toast.action?.onClick();
+                setToast(null);
+              }}
+            >
+              {toast.action.label}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
   return (
     <ThemeProvider attribute="class" defaultTheme="light" enableSystem={false}>
       <QueryClientProvider client={client}>
         <ToastContext.Provider value={value}>
-          {children}
-          <div role="status" aria-live="polite" className="pointer-events-none fixed bottom-4 left-1/2 z-50 -translate-x-1/2">
-            {toast ? (
-              <div className="pointer-events-auto flex items-center gap-3 rounded-panel bg-primary px-4 py-2.5 text-13 text-primary-ink shadow-popover">
-                <span>{toast.text}</span>
-                {toast.action ? (
-                  <button
-                    className="font-semibold underline underline-offset-2"
-                    type="button"
-                    onClick={() => {
-                      toast.action?.onClick();
-                      setToast(null);
-                    }}
-                  >
-                    {toast.action.label}
-                  </button>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
+          <ToastHostContext.Provider value={setHost}>{children}</ToastHostContext.Provider>
+          {host ? createPortal(region, host) : region}
         </ToastContext.Provider>
       </QueryClientProvider>
     </ThemeProvider>
