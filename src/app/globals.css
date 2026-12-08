@@ -236,6 +236,13 @@ html.dark[data-school="inst-north"] {
   border: 0;
 }
 
+/* The phone header is stuck over the top of the page: a control scrolled into view stops below it (WCAG 2.4.11). */
+@media (width < 48rem) {
+  html:has([data-mobile-header]) {
+    scroll-padding-top: 56px;
+  }
+}
+
 .skip-link:focus {
   position: fixed;
   top: 12px;

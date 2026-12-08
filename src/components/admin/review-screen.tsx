@@ -20,6 +20,20 @@ import { bandLabels, bandOf, nextToReview, rejectReasons, reviewOrder } from "@/
  * and offer Undo. A, R, N, J, K and ? work from the keyboard unless focus is in a text field.
  */
 
+/** Keeps a focused control clear of the sticky action bar (WCAG 2.4.11). The bar wraps, so its height is read, not assumed. */
+function keepClearOfBar(bar: HTMLDivElement | null) {
+  if (!bar) return;
+  const page = document.documentElement;
+  const sizes = new ResizeObserver(() => {
+    page.style.scrollPaddingBottom = `${Math.ceil(bar.getBoundingClientRect().height) + 8}px`;
+  });
+  sizes.observe(bar);
+  return () => {
+    sizes.disconnect();
+    page.style.scrollPaddingBottom = "";
+  };
+}
+
 type Action = "approve" | "reject" | "needs_transcription";
 type Values = { ocrText: string; subject: string; grade: string; type: string; department: string; visibility: "department" | "institution"; inputType: InputType | "" };
 
@@ -247,8 +261,6 @@ function Review({
         </div>
       }
     >
-      {/* Keep a focused field clear of the sticky action bar (WCAG 2.4.11). */}
-      <style>{`html { scroll-padding-bottom: 96px; }`}</style>
       {!open ? (
         <p className="mb-4 rounded-panel bg-soft px-4 py-3 text-14" role="note">
           This page was {item.status === "auto_indexed" ? "indexed on upload" : item.status.replaceAll("_", " ")}. It is no longer in the queue.
@@ -373,7 +385,7 @@ function Review({
         </form>
       </div>
 
-      <div className="sticky bottom-0 z-10 -mx-5 mt-6 flex flex-wrap items-center gap-2 border-t border-line bg-root/95 px-5 py-3 backdrop-blur md:-mx-10 md:px-10">
+      <div ref={keepClearOfBar} data-keep-clear className="sticky bottom-0 z-10 -mx-5 mt-6 flex flex-wrap items-center gap-2 border-t border-line bg-root/95 px-5 py-3 backdrop-blur md:-mx-10 md:px-10">
         <Button variant="secondary" disabled={!open || review.isPending} onClick={() => act("n")}>
           <TextT size={16} />
           Needs transcription

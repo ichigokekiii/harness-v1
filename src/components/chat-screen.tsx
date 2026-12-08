@@ -214,6 +214,7 @@ function ChatColumn({ threadId }: { threadId?: string }) {
                   className="absolute bottom-3 left-1/2 inline-flex size-9 -translate-x-1/2 items-center justify-center rounded-full bg-panel text-ink shadow-pop hover:bg-soft"
                   type="button"
                   aria-label="Scroll to the latest message"
+                  data-keep-clear
                   onClick={jump}
                 >
                   <ArrowDown size={16} weight="bold" />

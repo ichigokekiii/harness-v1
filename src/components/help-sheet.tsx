@@ -15,6 +15,7 @@ function groupsFor(pathname: string, role: Role, mac: boolean): Group[] {
   const anywhere = [
     { label: "Search", keys: formatKeys("Mod+K", mac) },
     { label: "Show or hide the sidebar", keys: formatKeys("Mod+B", mac) },
+    { label: "Move to Undo", keys: formatKeys("Alt+T", mac) },
     ...(role === "faculty" ? [{ label: "New chat", keys: formatKeys("Mod+Shift+O", mac) }] : []),
   ];
   const groups: Group[] = [{ title: "Anywhere", rows: anywhere }];

@@ -32,7 +32,7 @@ import { call } from "@/api/client";
 import { HelpSheet } from "@/components/help-sheet";
 import { Mark } from "@/components/mark";
 import { flushPendingSaves } from "@/components/space/save-queue";
-import { useToast, useToastHost } from "@/components/providers";
+import { useToast } from "@/components/providers";
 import { cn } from "@/lib/cn";
 import type { Role } from "@/lib/domain";
 import { Badge } from "@/components/ui/badge";
@@ -233,7 +233,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           <SidebarBody me={me.data} collapsed={collapsed} onSearch={() => setPalette(true)} onMode={goMode} onHelp={() => setHelp(true)} onSignedOut={() => router.push("/login")} />
         </aside>
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-20 grid h-12 grid-cols-[2.5rem_1fr_2.5rem] items-center gap-1 bg-root/90 px-2 backdrop-blur md:hidden">
+          <header data-mobile-header className="sticky top-0 z-20 grid h-12 grid-cols-[2.5rem_1fr_2.5rem] items-center gap-1 bg-root/90 px-2 backdrop-blur md:hidden">
             <button className="inline-flex size-10 items-center justify-center rounded-lg hover:bg-soft" type="button" aria-label="Open menu" onClick={() => setOpen(true)}>
               <List size={20} />
             </button>
@@ -276,7 +276,6 @@ export function Shell({ children }: { children: React.ReactNode }) {
 /** The phone layout's menu: a native modal dialog on the left, mounted only while open. A link or the scrim closes it. */
 function NavDrawer({ onClose, children }: { onClose: () => void; children: React.ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const toastHost = useToastHost();
   useModalDialog(ref, true);
   return (
     <dialog
@@ -293,7 +292,6 @@ function NavDrawer({ onClose, children }: { onClose: () => void; children: React
       }}
     >
       {children}
-      <div ref={toastHost} />
     </dialog>
   );
 }

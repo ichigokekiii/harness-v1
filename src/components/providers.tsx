@@ -2,11 +2,10 @@
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "next-themes";
-import { createContext, useContext, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { ToastCard, type Toast, type ToastAction } from "@/components/toast-card";
 
-type ToastAction = { label: string; onClick: () => void };
-type Toast = { id: number; text: string; action?: ToastAction };
 type ToastValue = { text: string | null; push: (text: string, action?: ToastAction) => void };
 
 const ToastContext = createContext<ToastValue>({ text: null, push: () => undefined });
@@ -16,9 +15,14 @@ export function useToast() {
   return useContext(ToastContext);
 }
 
-const ToastHostContext = createContext<(host: HTMLElement | null) => void>(() => undefined);
+type AddToastHost = (host: HTMLElement) => () => void;
 
-/** A modal dialog makes the rest of the page inert, toasts included. Put this ref inside it and the toasts show there while it is open. */
+const ToastHostContext = createContext<AddToastHost>(() => () => undefined);
+
+/**
+ * A modal dialog makes the rest of the page inert, toasts included. `useModalDialog` hands a node inside the dialog to this,
+ * and the toasts show there until the returned function is called.
+ */
 export function useToastHost() {
   return useContext(ToastHostContext);
 }
@@ -26,45 +30,37 @@ export function useToastHost() {
 export function Providers({ children }: { children: React.ReactNode }) {
   const [client] = useState(() => new QueryClient());
   const [toast, setToast] = useState<Toast | null>(null);
-  const [host, setHost] = useState<HTMLElement | null>(null);
+  const [hosts, setHosts] = useState<HTMLElement[]>([]);
+  const lastId = useRef(0);
+  const addHost = useCallback<AddToastHost>((host) => {
+    setHosts((current) => [...current, host]);
+    return () => setHosts((current) => current.filter((item) => item !== host));
+  }, []);
+  const dismiss = useCallback((id: number) => setToast((current) => (current?.id === id ? null : current)), []);
   const value = useMemo<ToastValue>(
     () => ({
       text: toast?.text ?? null,
       push(text, action) {
-        const id = Date.now();
-        setToast({ id, text, action });
-        window.setTimeout(() => setToast((current) => (current?.id === id ? null : current)), action ? 5000 : 2800);
+        lastId.current += 1;
+        setToast({ id: lastId.current, text, action });
       },
     }),
     [toast],
   );
-  const region = (
+  const top = hosts.at(-1);
+  // Every region stays in the page, empty or not, so a screen reader hears words that arrive in it.
+  const region = (shown: boolean) => (
     <div role="status" aria-live="polite" className="pointer-events-none fixed bottom-4 left-1/2 z-50 -translate-x-1/2">
-      {toast ? (
-        <div className="pointer-events-auto flex items-center gap-3 rounded-panel bg-primary px-4 py-2.5 text-13 text-primary-ink shadow-popover">
-          <span>{toast.text}</span>
-          {toast.action ? (
-            <button
-              className="font-semibold underline underline-offset-2"
-              type="button"
-              onClick={() => {
-                toast.action?.onClick();
-                setToast(null);
-              }}
-            >
-              {toast.action.label}
-            </button>
-          ) : null}
-        </div>
-      ) : null}
+      {shown && toast ? <ToastCard key={toast.id} toast={toast} onDone={dismiss} /> : null}
     </div>
   );
   return (
     <ThemeProvider attribute="class" defaultTheme="light" enableSystem={false}>
       <QueryClientProvider client={client}>
         <ToastContext.Provider value={value}>
-          <ToastHostContext.Provider value={setHost}>{children}</ToastHostContext.Provider>
-          {host ? createPortal(region, host) : region}
+          <ToastHostContext.Provider value={addHost}>{children}</ToastHostContext.Provider>
+          {region(!top)}
+          {hosts.map((host, index) => createPortal(region(host === top), host, String(index)))}
         </ToastContext.Provider>
       </QueryClientProvider>
     </ThemeProvider>

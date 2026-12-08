@@ -99,6 +99,7 @@ export function Composer({
         className="field-ring rounded-composer bg-panel px-2.5 pb-2 pt-3 shadow-composer"
         data-mp-def="composer"
         data-mp-id="composer"
+        data-keep-clear
         onSubmit={(event) => {
           event.preventDefault();
           const value = text.trim();

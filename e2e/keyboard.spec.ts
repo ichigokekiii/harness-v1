@@ -210,7 +210,7 @@ test.describe("Help", () => {
     await login(page, "faculty");
     await page.goto("/library");
     await openHelp(page, sidebar(page));
-    await expect(keys(page, "Anywhere")).toHaveText(["Search", "Show or hide the sidebar", "New chat"]);
+    await expect(keys(page, "Anywhere")).toHaveText(["Search", "Show or hide the sidebar", "Move to Undo", "New chat"]);
     await expect(help(page).getByRole("region")).toHaveCount(1);
     await help(page).getByRole("button", { name: "Close" }).click();
     await expect(help(page)).toHaveCount(0);
@@ -218,7 +218,7 @@ test.describe("Help", () => {
     await login(page, "admin");
     await page.goto("/admin/documents");
     await openHelp(page, sidebar(page));
-    await expect(keys(page, "Anywhere")).toHaveText(["Search", "Show or hide the sidebar"]);
+    await expect(keys(page, "Anywhere")).toHaveText(["Search", "Show or hide the sidebar", "Move to Undo"]);
   });
 
   test("adds the review keys on a review page, and they pause behind it", async ({ page }) => {

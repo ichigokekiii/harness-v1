@@ -98,7 +98,7 @@ export function CanvasToolbar({ phone, onGenerate }: { phone: boolean; onGenerat
 
   return (
     <>
-      <div className="absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-0.5 rounded-xl bg-elevated p-1 shadow-pop" role="toolbar" aria-label="Canvas tools">
+      <div className="absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-0.5 rounded-xl bg-elevated p-1 shadow-pop" role="toolbar" aria-label="Canvas tools" data-keep-clear>
         {toolButton(moveTool)}
         {phone ? null : (
           <>
@@ -147,7 +147,7 @@ export function ZoomControls({ phone }: { phone: boolean }) {
   // Too narrow for the pill and the cluster side by side: the cluster lifts above the pill.
   const lifted = !phone && width > 0 && width < SIDE_BY_SIDE;
   return (
-    <div className={cn("absolute right-4 flex items-center gap-0.5 rounded-lg bg-elevated p-0.5 shadow-pop", lifted ? "bottom-18" : "bottom-5")} role="group" aria-label="History and zoom">
+    <div className={cn("absolute right-4 flex items-center gap-0.5 rounded-lg bg-elevated p-0.5 shadow-pop", lifted ? "bottom-18" : "bottom-5")} role="group" aria-label="History and zoom" data-keep-clear>
       {phone ? null : (
         <>
           <button className={button} type="button" aria-label="Undo" title={hintFor("Undo", "undo")} disabled={!canUndo} onClick={undo}>

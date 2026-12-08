@@ -19,7 +19,9 @@ const CitationsContext = createContext<CitationContext>({ citations: [], onOpen:
 /**
  * The numbered marker. Hover or keyboard focus shows a preview of the source (title, page, a two-line quote) from the
  * citation itself, so there is no request. It uses the native popover like the kit's RowMenu, so no overflow clips it.
- * Esc or leaving closes it, and a click opens the rail instead.
+ * The pointer can move onto the preview and it stays (WCAG 1.4.13): it shares the wrapper that hears the pointer leave,
+ * and the marker's hit area and the preview's own edges bridge the 6 px between them. Esc or leaving closes it, keyboard
+ * focus keeps it, and a click opens the rail instead.
  */
 function CitationMarker({ cite, citation, onOpen }: { cite: number; citation: Citation; onOpen: (index: number) => void }) {
   const [open, setOpen] = useState(false);
@@ -56,7 +58,10 @@ function CitationMarker({ cite, citation, onOpen }: { cite: number; citation: Ci
   }
 
   return (
-    <>
+    <span
+      onPointerEnter={() => setOpen(true)}
+      onPointerLeave={() => setOpen((shown) => shown && Boolean(anchor.current?.matches(":focus-visible")))}
+    >
       <button
         ref={anchor}
         className="relative mx-0.5 inline-flex h-[20px] min-w-[20px] -translate-y-px items-center justify-center rounded-full bg-primary px-1.5 align-middle text-11 font-semibold text-primary-ink after:absolute after:-inset-3 hover:bg-primary-hover"
@@ -68,8 +73,6 @@ function CitationMarker({ cite, citation, onOpen }: { cite: number; citation: Ci
           setOpen(false);
           onOpen(cite);
         }}
-        onPointerEnter={() => setOpen(true)}
-        onPointerLeave={() => setOpen(false)}
         // Focus from a click or a tap shows nothing (the click opens the rail); keyboard focus shows the preview.
         onFocus={(event) => setOpen(!openedByPointer.current && event.currentTarget.matches(":focus-visible"))}
         // Any key on the marker is a keyboard visit again.
@@ -86,14 +89,14 @@ function CitationMarker({ cite, citation, onOpen }: { cite: number; citation: Ci
           id={tipId}
           role="tooltip"
           popover="manual"
-          className="fixed m-0 block w-64 max-w-[calc(100vw-16px)] rounded-xl bg-elevated p-3 text-left text-ink shadow-popover"
+          className="fixed m-0 block w-64 max-w-[calc(100vw-16px)] overflow-visible rounded-xl bg-elevated p-3 text-left text-ink shadow-popover before:absolute before:inset-x-0 before:bottom-full before:h-1.5 after:absolute after:inset-x-0 after:top-full after:h-1.5"
         >
           <span className="block text-13 font-medium">{citation.title}</span>
           <span className="block text-12 text-muted">Page {citation.page}</span>
           <span className="mt-1.5 line-clamp-2 block text-13 leading-5 text-secondary">{citation.snippet}</span>
         </span>
       ) : null}
-    </>
+    </span>
   );
 }
 
