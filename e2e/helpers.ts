@@ -31,7 +31,8 @@ const STILL = "*, *::before, *::after { transition: none !important; animation: 
 
 /**
  * What reaches past the right edge of the window inside `root` (else #content, else main, else body), outermost nodes only.
- * A box clipped by its parent counts. The scaled slides inside a thumbnail and screen-reader-only text do not.
+ * A box clipped by its parent counts. These do not: the scaled slides inside a thumbnail, screen-reader-only text, a canvas
+ * that is panned (`data-camera`), and what a slide draws past its own edge while the slide itself fits (`data-slide-face`).
  */
 export async function noOverflow(page: Page, root?: string): Promise<string[]> {
   return page.evaluate((selector) => {
@@ -40,7 +41,12 @@ export async function noOverflow(page: Page, root?: string): Promise<string[]> {
     // More than the container itself, so a renamed id cannot leave the check empty.
     if (nodes.length <= 1) return ["nothing to check"];
     const width = window.innerWidth;
-    const past = new Set(nodes.filter((node) => !node.closest("[data-slide-thumb], .sr-only") && node.getBoundingClientRect().right > width + 0.5));
+    const wide = (node: Element) => node.getBoundingClientRect().right > width + 0.5;
+    const meant = (node: Element) => {
+      const face = node.parentElement?.closest("[data-slide-face]");
+      return node.closest("[data-slide-thumb], .sr-only, [data-camera]") !== null || (face != null && !wide(face));
+    };
+    const past = new Set(nodes.filter((node) => wide(node) && !meant(node)));
     const found = [...past]
       .filter((node) => !node.parentElement || !past.has(node.parentElement))
       .map((node) => {

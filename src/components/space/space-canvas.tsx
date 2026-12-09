@@ -8,7 +8,7 @@ import { addCitedDoc, focusToReturn, placeShape } from "@/components/space/space
 import { SpaceContextMenu } from "@/components/space/space-context-menu";
 import { SpaceGuides } from "@/components/space/space-guides";
 import { ShapeView } from "@/components/space/space-shape";
-import { SpaceSlidesGrid } from "@/components/space/space-slides-grid";
+import { SpaceSlidesGrid, reach } from "@/components/space/space-slides-grid";
 import { CanvasToolbar, ZoomControls } from "@/components/space/space-toolbar";
 import { DRAG_SLOP, DRAW_FREEFORM_NOTE, FREEFORM_ONLY_NOTE, MAX_STROKE_POINTS, STROKE_STEP, STROKE_WIDTH, creationKind, docFromDrag, newShape } from "@/components/space/space-utils";
 import { usePointerDrag } from "@/components/space/use-pointer-drag";
@@ -18,6 +18,7 @@ import type { LibraryDocument } from "@/lib/domain";
 import { marqueeHits, resolveTarget, scopeOf } from "@/lib/space-geometry";
 import type { Camera } from "@/lib/space-math";
 import { isLocked, simplifyStroke, strokeToShape } from "@/lib/space-ops";
+import { slides } from "@/lib/space-slides";
 
 export function SpaceCanvas({ documents, phone, hidden, onGenerate, onRevise }: { documents: LibraryDocument[]; phone: boolean; hidden: boolean; onGenerate: () => void; onRevise: () => void }) {
   const board = useSpace((state) => state.board)!;
@@ -96,6 +97,9 @@ export function SpaceCanvas({ documents, phone, hidden, onGenerate, onRevise }: 
   }, [openId]);
 
   // Opening a slide, or leaving it, takes away what had focus. The stage, or the tile of that slide, takes it over.
+  // A slide deleted while open has no tile, so the one now in its place does, else the one before it, else Add slide.
+  const openAt = openId ? slides(board.shapes).findIndex((slide) => slide.id === openId) : -1;
+  const lastAt = useRef(openAt);
   const wasOpen = useRef(openId);
   useEffect(() => {
     const before = wasOpen.current;
@@ -105,9 +109,18 @@ export function SpaceCanvas({ documents, phone, hidden, onGenerate, onRevise }: 
     const active = document.activeElement;
     // A control elsewhere (Layers, the agent prompt) keeps its focus.
     if (active && active !== document.body && !stage.contains(active)) return;
-    if (openId) stage.focus({ preventScroll: true });
-    else Array.from(stage.querySelectorAll<HTMLElement>("[data-slide-id]")).find((tile) => tile.dataset.slideId === before)?.focus();
+    if (openId) {
+      stage.focus({ preventScroll: true });
+      return;
+    }
+    const tiles = Array.from(stage.querySelectorAll<HTMLElement>("[data-slide-id]"));
+    const next = tiles.find((tile) => tile.dataset.slideId === before) ?? tiles[Math.min(lastAt.current, tiles.length - 1)] ?? stage.querySelector<HTMLElement>("[data-add-slide]");
+    if (next) reach(next);
   }, [openId]);
+  // After the effect above, which needs the place the open slide had before this change.
+  useEffect(() => {
+    if (openAt >= 0) lastAt.current = openAt;
+  }, [openAt]);
 
   // Wheel pans; ctrl+wheel (and trackpad pinch) zooms about the pointer.
   useEffect(() => {
@@ -256,7 +269,11 @@ export function SpaceCanvas({ documents, phone, hidden, onGenerate, onRevise }: 
   const tools = <CanvasToolbar key="tools" phone={phone} onGenerate={onGenerate} />;
 
   return (
-    <section ref={stageRef} tabIndex={-1} className={cn("relative min-h-[480px] overflow-hidden bg-root focus:outline-none", hidden && "hidden")} aria-label="Canvas" data-tool={tool}>
+    <section
+      ref={stageRef}
+      tabIndex={-1}
+      // The ring is on ::after, over the grid and the shapes, which would cover one drawn on the section itself.
+      className={cn("relative min-h-[480px] overflow-hidden bg-root focus:outline-none after:pointer-events-none after:absolute after:inset-0 after:z-30 focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-focus", hidden && "hidden")} aria-label="Canvas" data-tool={tool}>
       {layout === "grid" ? tools : null}
       {layout === "grid" ? (
         <SpaceSlidesGrid documents={documents} phone={phone} />
@@ -363,7 +380,8 @@ export function SpaceCanvas({ documents, phone, hidden, onGenerate, onRevise }: 
             else addShape(newShape("frame", at.x, at.y, event.dataTransfer.getData("text/plain") || "Source"));
           }}
         >
-          <div style={{ transform: `translate(${cam.x}px, ${cam.y}px) scale(${cam.z})`, transformOrigin: "0 0" }}>
+          {/* `data-camera`: what lies past the window here is reached by panning, so the overflow check leaves it out. */}
+          <div data-camera style={{ transform: `translate(${cam.x}px, ${cam.y}px) scale(${cam.z})`, transformOrigin: "0 0" }}>
             {visible.map((shape) => (
               <ShapeView key={shape.id} zoom={cam.z} shape={shape} readOnly={phone} />
             ))}

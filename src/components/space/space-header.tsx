@@ -41,7 +41,7 @@ export function SpaceHeader({ sync }: { sync: BoardSync }) {
     <>
       <header className="flex min-h-[52px] shrink-0 flex-wrap items-center gap-1.5 border-b border-line px-3 py-1.5">
         <input
-          className="h-8 min-w-0 flex-1 rounded-md bg-transparent px-2 text-14 font-medium hover:bg-soft/70 focus:bg-soft/70"
+          className="h-8 min-w-0 flex-1 rounded-md bg-transparent px-2 text-14 font-medium hover:bg-soft/70 focus:bg-soft/70 md:min-w-48"
           aria-label="Board title"
           maxLength={MAX_TEXT}
           value={typing && typing.base === board.title ? typing.text : board.title}
@@ -81,31 +81,34 @@ export function SpaceHeader({ sync }: { sync: BoardSync }) {
             <Badge>Edits since last save</Badge>
           </span>
         ) : null}
-        <button
-          className="inline-flex h-11 items-center gap-1.5 rounded-lg px-2.5 text-13 text-secondary hover:bg-soft hover:text-ink disabled:pointer-events-none disabled:opacity-50 sm:h-8"
-          type="button"
-          disabled={!unsaved || sync.saving}
-          onClick={sync.save}
-        >
-          <FloppyDisk size={16} /> <span className="hidden sm:inline">Save</span>
-        </button>
-        {/* A disabled button keeps the pointer, so its title can say why. */}
-        <button
-          className="inline-flex h-11 items-center gap-1.5 rounded-lg px-2.5 text-13 text-secondary enabled:hover:bg-soft enabled:hover:text-ink disabled:cursor-not-allowed disabled:opacity-50 sm:h-8"
-          type="button"
-          aria-label="Present"
-          title={empty ? "No slides to present" : hintFor("Present", "present")}
-          disabled={empty}
-          onClick={startPresent}
-        >
-          <Play size={16} /> <span className="hidden sm:inline">Present</span>
-        </button>
-        <button className="inline-flex h-11 items-center gap-1.5 rounded-lg px-2.5 text-13 text-secondary hover:bg-soft hover:text-ink sm:h-8" type="button" aria-label="Print sample deck as PDF" title={SAMPLE_NOTE} onClick={() => window.print()}>
-          <FilePdf size={16} /> <span className="hidden sm:inline">PDF</span>
-        </button>
-        <button className="inline-flex h-11 items-center gap-1.5 rounded-lg bg-primary px-3 text-13 font-medium text-primary-ink hover:bg-primary-hover sm:h-8" type="button" aria-label="Export sample deck as PPTX" title={SAMPLE_NOTE} onClick={() => void exportPptx()}>
-          <Export size={16} /> <span className="hidden sm:inline">PPTX</span>
-        </button>
+        {/* From 768 to 1023 the actions take a row of their own, so the title is not cut and an edit's badge does not move the canvas. */}
+        <div className="flex items-center gap-1.5 md:max-lg:w-full md:max-lg:justify-end">
+          <button
+            className="inline-flex h-11 items-center gap-1.5 rounded-lg px-2.5 text-13 text-secondary hover:bg-soft hover:text-ink disabled:pointer-events-none disabled:opacity-50 sm:h-8"
+            type="button"
+            disabled={!unsaved || sync.saving}
+            onClick={sync.save}
+          >
+            <FloppyDisk size={16} /> <span className="hidden sm:inline">Save</span>
+          </button>
+          {/* A disabled button keeps the pointer, so its title can say why. */}
+          <button
+            className="inline-flex h-11 items-center gap-1.5 rounded-lg px-2.5 text-13 text-secondary enabled:hover:bg-soft enabled:hover:text-ink disabled:cursor-not-allowed disabled:opacity-50 sm:h-8"
+            type="button"
+            aria-label="Present"
+            title={empty ? "No slides to present" : hintFor("Present", "present")}
+            disabled={empty}
+            onClick={startPresent}
+          >
+            <Play size={16} /> <span className="hidden sm:inline">Present</span>
+          </button>
+          <button className="inline-flex h-11 items-center gap-1.5 rounded-lg px-2.5 text-13 text-secondary hover:bg-soft hover:text-ink sm:h-8" type="button" aria-label="Print sample deck as PDF" title={SAMPLE_NOTE} onClick={() => window.print()}>
+            <FilePdf size={16} /> <span className="hidden sm:inline">PDF</span>
+          </button>
+          <button className="inline-flex h-11 items-center gap-1.5 rounded-lg bg-primary px-3 text-13 font-medium text-primary-ink hover:bg-primary-hover sm:h-8" type="button" aria-label="Export sample deck as PPTX" title={SAMPLE_NOTE} onClick={() => void exportPptx()}>
+            <Export size={16} /> <span className="hidden sm:inline">PPTX</span>
+          </button>
+        </div>
       </header>
     </>
   );

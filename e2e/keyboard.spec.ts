@@ -250,6 +250,14 @@ test.describe("Help", () => {
     await expect(slides.first()).toHaveAttribute("aria-selected", "true");
   });
 
+  test("on a phone board it lists no board key and no sidebar key", async ({ page }) => {
+    await openDrawer(page, "/space/board-ecosystems");
+    await openHelp(page, drawer(page));
+    // A phone board takes no key of its own, and there is no sidebar to show.
+    await expect(help(page).getByRole("region")).toHaveCount(1);
+    await expect(keys(page, "Anywhere")).toHaveText(["Search", "Move to Undo", "New chat"]);
+  });
+
   test("opens over the phone drawer and gives focus back inside it", async ({ page }) => {
     await openDrawer(page, "/chat");
     await openHelp(page, drawer(page));

@@ -89,6 +89,25 @@ test("a wide table that only a screen reader gets is not overflow", async ({ pag
   expect(await noOverflow(page)).toEqual([]);
 });
 
+test("a canvas that pans is not overflow, a box clipped beside it is", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const canvas = (extra: string) => `<main><h1>Sample</h1><section style="position:relative;overflow:hidden;height:200px">
+    <div data-camera style="transform:translate(200px,0)"><div style="width:600px;height:20px"></div></div>${extra}</section></main>`;
+  await page.setContent(doc(canvas("")));
+  expect(await noOverflow(page)).toEqual([]);
+  await page.setContent(doc(canvas("<div id='bar' style='width:600px;height:20px'></div>")));
+  expect(await noOverflow(page)).toEqual(["div#bar"]);
+});
+
+test("what a slide draws past itself is not overflow while the slide fits, and is when it does not", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const slide = (width: number) => `<main><div style="overflow:hidden"><div id="face" data-slide-face style="width:${width}px;height:100px"><div style="width:${width + 2}px;height:20px"></div></div></div></main>`;
+  await page.setContent(doc(slide(375)));
+  expect(await noOverflow(page)).toEqual([]);
+  await page.setContent(doc(slide(600)));
+  expect(await noOverflow(page)).toEqual(["div#face"]);
+});
+
 test("no main and two mains report main-count", async ({ page }) => {
   expect(await rules(page, doc("<div><h1>Sample</h1></div>"))).toEqual(["main-count"]);
   expect(await rules(page, doc("<main><h1>Sample</h1></main><main><p>Sample</p></main>"))).toEqual(["main-count"]);

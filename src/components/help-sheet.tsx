@@ -10,17 +10,17 @@ import type { Role } from "@/lib/domain";
 
 type Group = { title: string; rows: { label: string; keys: string }[] };
 
-/** The keys that work on this page: the shell's, then the screen's own. */
-function groupsFor(pathname: string, role: Role, mac: boolean): Group[] {
+/** The keys that work on this page: the shell's, then the screen's own. A phone has no sidebar, and its board takes no keys. */
+function groupsFor(pathname: string, role: Role, mac: boolean, phone: boolean): Group[] {
   const anywhere = [
     { label: "Search", keys: formatKeys("Mod+K", mac) },
-    { label: "Show or hide the sidebar", keys: formatKeys("Mod+B", mac) },
+    ...(phone ? [] : [{ label: "Show or hide the sidebar", keys: formatKeys("Mod+B", mac) }]),
     { label: "Move to Undo", keys: formatKeys("Alt+T", mac) },
     ...(role === "faculty" ? [{ label: "New chat", keys: formatKeys("Mod+Shift+O", mac) }] : []),
   ];
   const groups: Group[] = [{ title: "Anywhere", rows: anywhere }];
   if (pathname.startsWith("/admin/queue/")) groups.push({ title: "Review", rows: reviewShortcuts.map(([keys, label]) => ({ keys, label })) });
-  if (pathname.startsWith("/space/")) {
+  if (pathname.startsWith("/space/") && !phone) {
     for (const title of new Set(shortcuts.map((row) => row.group))) {
       groups.push({ title, rows: shortcuts.filter((row) => row.group === title).map((row) => ({ label: row.label, keys: formatKeys(row.keys, mac) })) });
     }
@@ -57,7 +57,7 @@ export function HelpSheet({ role, onClose }: { role: Role; onClose: () => void }
             <X size={14} aria-hidden />
           </button>
         </div>
-        {groupsFor(pathname, role, isMacPlatform()).map((group) => (
+        {groupsFor(pathname, role, isMacPlatform(), window.matchMedia("(max-width: 767px)").matches).map((group) => (
           <section key={group.title} className="mt-3" aria-labelledby={`${id}-${group.title}`}>
             <h3 id={`${id}-${group.title}`} className="mb-1 text-12 font-medium text-muted">
               {group.title}

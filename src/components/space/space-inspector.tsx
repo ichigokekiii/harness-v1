@@ -171,7 +171,9 @@ export function SpaceInspector({ hidden, onRevise, sync }: { hidden: boolean; on
         <div className="px-4 pt-2 text-13 text-muted">
           <p>Select an object on the canvas to edit it.</p>
           <p className="mt-3 text-12">
-            {board.shapes.filter((shape) => !shape.parentId).length} objects, <span className="capitalize">{board.mode}</span>. Arrow keys nudge, Shift+arrow nudges 10px, Delete removes, Escape deselects.
+            {board.shapes.filter((shape) => !shape.parentId).length} objects, <span className="capitalize">{board.mode}</span>.
+            {/* No key works on a phone, and on the grid an arrow moves between slides instead of nudging one. */}
+            <span className="max-md:hidden">{layout === "grid" ? null : " Arrow keys nudge, Shift+arrow nudges 10px,"} Delete removes, Escape deselects.</span>
           </p>
           {/* The ? key does nothing on a phone, so the hint is not shown there. */}
           <p className="mt-2 text-12 max-md:hidden">Press ? for all shortcuts.</p>

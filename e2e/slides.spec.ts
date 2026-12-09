@@ -1967,3 +1967,125 @@ test.describe("Exports", () => {
     await expect.poll(() => heading.innerText()).toBe("Practice\nA short task for pairs.\nAdded box");
   });
 });
+
+test.describe("Space accessibility (Phase 5)", () => {
+  const names = ["Alpha", "Beta", "Gamma"];
+  const deck: Partial<Shape>[] = names.map((name, index) => ({ kind: "frame", x: 80 + index * 700, y: 80, w: 640, h: 360, text: `${name} slide`, slide: true }));
+  const grid = (page: Page) => page.getByRole("listbox", { name: "Slides" });
+  const tile = (page: Page, name: string) => grid(page).getByRole("option", { name: new RegExp(name) });
+  const canvas = (page: Page) => page.getByRole("region", { name: "Canvas" });
+  const back = (page: Page) => page.getByRole("button", { name: "All slides" });
+  const inspector = (page: Page) => page.getByRole("complementary", { name: "Inspector" });
+  /** The ring is drawn over the canvas's own content, on its ::after. */
+  const ring = (page: Page) => canvas(page).evaluate((node) => getComputedStyle(node, "::after").boxShadow);
+
+  async function open(page: Page, shapes: Partial<Shape>[] = deck, opts: { title?: string } = {}) {
+    await login(page, "faculty");
+    const boardId = await seedBoard(page, shapes, { mode: "slides", ...opts });
+    await page.goto(`/space/${boardId}`);
+    await expect(grid(page)).toBeVisible();
+    return boardId;
+  }
+
+  test("deleting the open slide moves focus to the slide that took its place", async ({ page }) => {
+    await open(page);
+    await tile(page, "Beta").click();
+    await page.keyboard.press("Enter");
+    await expect(back(page)).toBeVisible();
+    await page.keyboard.press("Delete");
+    await expect(grid(page).getByRole("option")).toHaveCount(2);
+    await expect(tile(page, "Gamma")).toBeFocused();
+    // The last slide: the one before it.
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Delete");
+    await expect(tile(page, "Alpha")).toBeFocused();
+    // The only slide: Add slide. Deleted from the canvas menu this time.
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Shift+F10");
+    await page.getByRole("menuitem", { name: /^Delete/ }).click();
+    await expect(page.getByRole("button", { name: "Add slide" })).toBeFocused();
+  });
+
+  test("the canvas shows a ring for the keyboard and none for a click", async ({ page }) => {
+    await open(page);
+    await tile(page, "Alpha").dblclick();
+    await expect(back(page)).toBeVisible();
+    await canvas(page).click({ position: { x: 8, y: 200 } });
+    await expect(canvas(page)).toBeFocused();
+    expect(await ring(page)).toBe("none");
+    await back(page).click();
+    await tile(page, "Beta").focus();
+    await page.keyboard.press("Enter");
+    await expect(canvas(page)).toBeFocused();
+    await expect.poll(() => ring(page)).toContain("inset");
+  });
+
+  test("a selection that moves from one slide to another is said again", async ({ page }) => {
+    await open(page);
+    const region = page.locator("[data-space-announcer]");
+    await tile(page, "Beta").click();
+    await expect(region).toHaveText("1 object selected");
+    // Every line the live region puts in the page: a screen reader speaks what is added.
+    await region.evaluate((node) => {
+      const heard: string[] = [];
+      Object.assign(window, { heard });
+      new MutationObserver((records) => {
+        for (const record of records) for (const added of record.addedNodes) if (added.textContent) heard.push(added.textContent);
+      }).observe(node, { childList: true, subtree: true });
+    });
+    await tile(page, "Gamma").click();
+    await tile(page, "Alpha").click();
+    await expect.poll(() => page.evaluate(() => (window as unknown as { heard: string[] }).heard)).toEqual(["1 object selected", "1 object selected"]);
+  });
+
+  test("the grid's inspector does not offer a nudge, an open slide does", async ({ page }) => {
+    await open(page);
+    await tile(page, "Alpha").focus();
+    await page.keyboard.press("Escape");
+    await expect(inspector(page)).toContainText("Delete removes, Escape deselects.");
+    await expect(inspector(page)).not.toContainText("nudge");
+    await page.keyboard.press("Enter");
+    await expect(back(page)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(inspector(page)).toContainText("Arrow keys nudge");
+  });
+
+  test("below 768 a note says to use a larger screen, and the inspector lists no keys", async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    // One slide, so the grid has empty space under it.
+    await open(page, deck.slice(0, 1));
+    await expect(page.getByText("Use a larger screen to edit.")).toBeVisible();
+    // A tap on the grid's empty space clears the selection, so the inspector shows its empty state.
+    const box = (await canvas(page).boundingBox())!;
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height - 160);
+    await page.getByRole("button", { name: "inspector", exact: true }).click();
+    await expect(inspector(page).getByText("Select an object on the canvas to edit it.")).toBeVisible();
+    await expect(inspector(page).getByText(/Delete removes/)).toBeHidden();
+    await page.setViewportSize({ width: 768, height: 1024 });
+    await expect(page.getByText("Use a larger screen to edit.")).toBeHidden();
+  });
+
+  test("at 768 the board title is whole, before and after an edit", async ({ page }) => {
+    await page.setViewportSize({ width: 768, height: 1024 });
+    await open(page, deck, { title: "Grade 7 ecosystems" });
+    const title = page.getByRole("textbox", { name: "Board title" });
+    /** Pixels of the title that the field cannot show. An input's own scrollWidth does not report it. */
+    const cut = () =>
+      title.evaluate((node: HTMLInputElement) => {
+        const style = getComputedStyle(node);
+        const pen = document.createElement("canvas").getContext("2d")!;
+        pen.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+        return Math.max(0, Math.ceil(pen.measureText(node.value).width - (node.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight))));
+      });
+    expect(await cut()).toBe(0);
+    const header = page.locator("header").filter({ has: title });
+    const height = (await header.boundingBox())?.height;
+    await tile(page, "Beta").click();
+    await page.keyboard.press("Alt+ArrowUp");
+    await expect(page.getByText("Edits since last save")).toBeVisible();
+    expect(await cut()).toBe(0);
+    // The first edit does not move the canvas down.
+    expect((await header.boundingBox())?.height).toBe(height);
+    for (const name of ["Present", "Export sample deck as PPTX"]) await expect(page.getByRole("button", { name, exact: true })).toBeInViewport();
+  });
+});

@@ -83,6 +83,7 @@ function Workspace({ documents, sync }: { documents: LibraryDocument[]; sync: Bo
   return (
     <div className="flex h-[calc(100dvh-48px)] min-h-0 flex-col md:h-dvh md:min-h-[600px]">
       <SpaceHeader sync={sync} />
+      <p className="shrink-0 border-b border-line px-3 py-1.5 text-12 text-muted md:hidden">Use a larger screen to edit.</p>
       {compact ? (
         <div className="flex gap-0.5 border-b border-line p-1.5">
           {(["agent", "canvas", "inspector"] as const).map((pane) => (

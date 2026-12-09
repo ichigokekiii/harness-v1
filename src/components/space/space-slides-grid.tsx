@@ -25,7 +25,7 @@ function tilesIn(grid: HTMLElement | null) {
 }
 
 /** Focuses a tile or the Add slide button and scrolls it clear of the tool pill, which covers the bottom of the grid. */
-function reach(element: HTMLElement) {
+export function reach(element: HTMLElement) {
   element.focus({ preventScroll: true });
   element.scrollIntoView({ block: "nearest" });
 }
