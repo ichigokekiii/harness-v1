@@ -2034,6 +2034,16 @@ const ids = () => useSpace.getState().board?.shapes.map((item) => item.id);
   check("a revision adds no shape and logs its steps with the note last", [revised.shapes.length, revised.log.map((entry) => (entry.kind === "step" ? entry.label : entry.text))], [revisable.length, ["Shorter", "Draft section", "Check gaps", NO_FILE_NOTE]]);
   const nothing = draftFrame(source, "Shorter", counter(), ["shut"]);
   check("a revision with nothing it may edit changes nothing", [nothing.shapes === source.shapes, nothing.log === source.log, draftFrame(source, "", counter(), []).log === source.log], [true, true, true]);
+  // A new "Draft section" box would lie on top of words the slide already has.
+  const covered = (items: Shape[]) => {
+    const before: Board = boardOf(items);
+    const after = draftFrame(before, "Shorter", counter(), ["f"]);
+    return [after.shapes.map((item) => item.id), after.shapes.find((item) => item.id === "t")?.text, after.log === before.log];
+  };
+  const words = (parentId: string, extra: Partial<Shape> = {}) => shape("t", { kind: "text", parentId, text: "Hook", ...extra });
+  check("a slide whose words are locked gets no box over them", covered([frameOf("f"), words("f", { locked: true })]), [["f", "t"], "Hook", true]);
+  check("words grouped in a slide are revised where they are", covered([frameOf("f"), shape("g", { kind: "group", parentId: "f" }), words("g")]), [["f", "g", "t"], `Hook${SUFFIX}`, false]);
+  check("words in a locked group are left alone, with no box over them", covered([frameOf("f"), shape("g", { kind: "group", parentId: "f", locked: true }), words("g")]), [["f", "g", "t"], "Hook", true]);
   check("draftFrame leaves the board as it was", [JSON.stringify(board), source.shapes === revisable && revisable[1]?.text], [untouched, "Hook"]);
 
   // A draft stays Draft-AI until it is saved as it is.

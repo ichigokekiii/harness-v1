@@ -2089,3 +2089,107 @@ test.describe("Space accessibility (Phase 5)", () => {
     for (const name of ["Present", "Export sample deck as PPTX"]) await expect(page.getByRole("button", { name, exact: true })).toBeInViewport();
   });
 });
+
+test.describe("Space behaviour (Phase 5)", () => {
+  const names = ["Alpha", "Beta", "Gamma"];
+  // Beta is locked: lock holds its content, not its place in the deck.
+  const deck: Partial<Shape>[] = names.map((name, index) => ({ kind: "frame", x: 80 + index * 700, y: 80, w: 640, h: 360, text: `${name} slide`, slide: true, ...(name === "Beta" ? { locked: true } : {}) }));
+  const grid = (page: Page) => page.getByRole("listbox", { name: "Slides" });
+  const tile = (page: Page, name: string) => grid(page).getByRole("option", { name: new RegExp(name) });
+  const reads = (page: Page, order: string[]) => expect(grid(page).getByRole("option")).toHaveText(order.map((name) => new RegExp(name)));
+  const said = (page: Page) => page.locator("[data-space-announcer]");
+  const earlier = (page: Page) => page.getByRole("button", { name: "Move earlier" });
+  const later = (page: Page) => page.getByRole("button", { name: "Move later" });
+
+  async function open(page: Page, shapes: Partial<Shape>[] = deck) {
+    await login(page, "faculty");
+    const boardId = await seedBoard(page, shapes, { mode: "slides" });
+    await page.goto(`/space/${boardId}`);
+    await expect(grid(page)).toBeVisible();
+    return boardId;
+  }
+
+  /** The move button is inside the tile's box, big enough for a finger, and on top where it is. */
+  async function sits(page: Page, button: Locator, name: string) {
+    await expect
+      .poll(async () => {
+        const [at, box] = [await button.boundingBox(), await tile(page, name).boundingBox()];
+        return Boolean(at && box && at.width >= 44 && at.height >= 44 && at.x >= box.x && at.y >= box.y && at.x + at.width <= box.x + box.width && at.y + at.height <= box.y + box.height);
+      })
+      .toBe(true);
+    expect(await button.evaluate((node) => node.contains(document.elementFromPoint(node.getBoundingClientRect().x + 22, node.getBoundingClientRect().y + 22)))).toBe(true);
+  }
+
+  test.describe("a touch pointer", () => {
+    test.use({ hasTouch: true, viewport: { width: 1024, height: 768 } });
+
+    test("moves the selected slide with buttons on its tile, locked or not", async ({ page }) => {
+      await open(page);
+      expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
+      await tile(page, "Beta").tap();
+      await sits(page, later(page), "Beta");
+      await sits(page, earlier(page), "Beta");
+      expectKnown(await audit(page), { page: "space-board", theme: "light", state: "touch-reorder" });
+
+      await later(page).tap();
+      await reads(page, ["Alpha", "Gamma", "Beta"]);
+      await expect(said(page)).toHaveText("Slide moved to position 3 of 3");
+      await expect(later(page)).toBeFocused();
+      await sits(page, later(page), "Beta");
+      await later(page).tap();
+      await expect(said(page)).toHaveText("This is the last slide.");
+      await earlier(page).tap();
+      await earlier(page).tap();
+      await reads(page, ["Beta", "Alpha", "Gamma"]);
+      await expect(said(page)).toHaveText("Slide moved to position 1 of 3");
+      await earlier(page).tap();
+      await expect(said(page)).toHaveText("This is the first slide.");
+      // The buttons go with the selection.
+      await tile(page, "Gamma").tap();
+      await sits(page, earlier(page), "Gamma");
+      await expect(earlier(page)).toHaveCount(1);
+    });
+
+    test("shows no buttons on a phone, which only looks", async ({ page }) => {
+      await page.setViewportSize({ width: 375, height: 812 });
+      await open(page);
+      await expect(tile(page, "Alpha")).toHaveAttribute("aria-selected", "true");
+      await expect(earlier(page)).toHaveCount(0);
+    });
+  });
+
+  test("a mouse gets no move buttons, and Alt+Down still moves a locked slide", async ({ page }) => {
+    await open(page);
+    await tile(page, "Beta").click();
+    await expect(tile(page, "Beta")).toHaveAttribute("aria-selected", "true");
+    await expect(earlier(page)).toHaveCount(0);
+    await page.keyboard.press("Alt+ArrowDown");
+    await reads(page, ["Alpha", "Gamma", "Beta"]);
+  });
+
+  test("PageDown and PageUp move through Present, as a clicker sends them", async ({ page }) => {
+    await open(page);
+    await page.getByRole("button", { name: "Present", exact: true }).click();
+    const counter = page.getByRole("dialog", { name: "Present" }).locator("[data-present-counter]");
+    await expect(counter).toHaveText("1 / 3");
+    await page.keyboard.press("PageDown");
+    await expect(counter).toHaveText("2 / 3");
+    await page.keyboard.press("PageDown");
+    await expect(counter).toHaveText("3 / 3");
+    await page.keyboard.press("PageUp");
+    await expect(counter).toHaveText("2 / 3");
+  });
+
+  test("Revise this section on a slide with locked words says so and adds nothing", async ({ page }) => {
+    const boardId = await open(page, [
+      { kind: "frame", x: 80, y: 80, w: 640, h: 360, slide: true },
+      { kind: "text", parentId: "seed-1", x: 24, y: 28, w: 300, h: 60, text: "Alpha slide", locked: true },
+    ]);
+    await tile(page, "Alpha").click();
+    await page.getByRole("button", { name: "Revise this section" }).click();
+    await expect(page.getByText("Locked. Unlock to edit.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeDisabled();
+    const { board } = (await (await page.request.get(`/api/harness/boards/${boardId}`)).json()) as { board: Board };
+    expect(board.shapes).toHaveLength(2);
+  });
+});

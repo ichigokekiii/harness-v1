@@ -1,10 +1,10 @@
 "use client";
 
-import { Plus } from "@phosphor-icons/react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { CaretLeft, CaretRight, Plus } from "@phosphor-icons/react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useToast } from "@/components/providers";
 import { useSpace } from "@/components/space-store";
-import { addCitedDoc, addDroppedText, dropSlides, focusToReturn, reorderDrag } from "@/components/space/space-commands";
+import { addCitedDoc, addDroppedText, dropSlides, focusToReturn, moveSelectedSlides, reorderDrag } from "@/components/space/space-commands";
 import { SlideThumb } from "@/components/space/space-thumb";
 import { BOARD_FULL_NOTE, DRAG_SLOP, docFromDrag } from "@/components/space/space-utils";
 import { usePointerDrag } from "@/components/space/use-pointer-drag";
@@ -28,6 +28,51 @@ function tilesIn(grid: HTMLElement | null) {
 export function reach(element: HTMLElement) {
   element.focus({ preventScroll: true });
   element.scrollIntoView({ block: "nearest" });
+}
+
+const COARSE = "(pointer: coarse)";
+
+function onPointerKind(change: () => void) {
+  const media = window.matchMedia(COARSE);
+  media.addEventListener("change", change);
+  return () => media.removeEventListener("change", change);
+}
+
+const MOVER = "pointer-events-auto inline-flex size-11 items-center justify-center rounded-lg border border-line bg-panel text-ink shadow-pop";
+
+/**
+ * Move earlier and Move later for a finger, which cannot drag a tile (that scrolls the grid) and has no Alt key. They lie on the
+ * tile's picture but outside the listbox, which may hold only options, so their place is read from the tile.
+ */
+function TileMovers({ id, orderKey }: { id: string; orderKey: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const box = ref.current;
+    const sheet = box?.offsetParent;
+    if (!box || !(sheet instanceof HTMLElement)) return;
+    const tile = () => tilesIn(sheet).find((item) => item.dataset.slideId === id);
+    const place = () => {
+      const picture = tile()?.firstElementChild;
+      if (!(picture instanceof HTMLElement)) return;
+      Object.assign(box.style, { left: `${picture.offsetLeft}px`, top: `${picture.offsetTop}px`, width: `${picture.offsetWidth}px`, height: `${picture.offsetHeight}px` });
+    };
+    place();
+    // The slide that was just moved by one of these buttons can have left the view.
+    if (box.contains(document.activeElement)) tile()?.scrollIntoView({ block: "nearest" });
+    const observer = new ResizeObserver(place);
+    observer.observe(sheet);
+    return () => observer.disconnect();
+  }, [id, orderKey]);
+  return (
+    <div ref={ref} className="pointer-events-none absolute flex items-end justify-between p-1">
+      <button className={MOVER} type="button" aria-label="Move earlier" title="Move earlier" onClick={() => moveSelectedSlides("earlier")}>
+        <CaretLeft size={18} aria-hidden />
+      </button>
+      <button className={MOVER} type="button" aria-label="Move later" title="Move later" onClick={() => moveSelectedSlides("later")}>
+        <CaretRight size={18} aria-hidden />
+      </button>
+    </div>
+  );
 }
 
 /** Where a dragged slide would land: before the slide at `at` in the deck, shown by a bar in the grid's own pixels. */
@@ -72,7 +117,7 @@ function dropFor(root: HTMLElement, content: HTMLElement, x: number, y: number):
  * Slides as a grid: one numbered tile per slide, in deck order, then Add slide. A click selects, Enter or a double-click opens.
  * The tiles are one tab stop: the arrows, Home and End move focus between them, and the selection stays until Space or a click.
  * A tile dragged past the slop lifts and follows the pointer, a bar shows where it will land, and letting go reorders in one step.
- * Esc, or letting go outside the grid, changes nothing.
+ * Esc, or letting go outside the grid, changes nothing. With a touch pointer the selected tile carries move buttons instead.
  * On a phone the board is view-only, so a tap opens and there is nothing to add.
  */
 export function SpaceSlidesGrid({ documents, phone }: { documents: LibraryDocument[]; phone: boolean }) {
@@ -99,6 +144,9 @@ export function SpaceSlidesGrid({ documents, phone }: { documents: LibraryDocume
   const stop = focused && order.includes(focused) ? focused : (order.find((id) => selectedIds.includes(id)) ?? order[0]);
 
   const orderKey = order.join("|");
+  const coarse = useSyncExternalStore(onPointerKind, () => window.matchMedia(COARSE).matches, () => false);
+  /** The tile with the move buttons: one of the selected, the one in hand when it is. A phone only looks. */
+  const movable = coarse && !phone ? (stop && selectedIds.includes(stop) ? stop : order.find((id) => selectedIds.includes(id))) : undefined;
 
   // React keeps focus on a tile that a reorder moves, and keeps the scroll where it was: follow the tile.
   useLayoutEffect(() => {
@@ -294,6 +342,7 @@ export function SpaceSlidesGrid({ documents, phone }: { documents: LibraryDocume
                 );
               })}
             </div>
+            {movable ? <TileMovers id={movable} orderKey={orderKey} /> : null}
             {phone ? null : (
               <button
                 data-add-slide

@@ -9,11 +9,13 @@ import { REVIEW_NOTE } from "@/lib/space-log";
 import { type PresentEvent, readout, shown } from "@/lib/space-present";
 import { needsReview, slideTitle } from "@/lib/space-slides";
 
-/** The keys that move through the deck. */
+/** The keys that move through the deck. A presenter's clicker sends PageDown and PageUp. */
 const MOVES: Partial<Record<string, PresentEvent>> = {
   ArrowRight: { type: "next" },
   " ": { type: "next" },
   ArrowLeft: { type: "prev" },
+  PageDown: { type: "next" },
+  PageUp: { type: "prev" },
   Home: { type: "first" },
   End: { type: "last" },
 };

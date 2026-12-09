@@ -110,7 +110,7 @@ function bringBack(before: Shape[], left: Shape[], step: Draft | undefined, epoc
 export const reorderDrag: { cancel: (() => void) | null } = { cancel: null };
 
 /** Moves the selected slides in the deck as one step, and says where they went or why they could not. */
-function moveSelectedSlides(to: SlideMove): void {
+export function moveSelectedSlides(to: SlideMove): void {
   const { board, moveSlides, say } = useSpace.getState();
   if (!board) return;
   const before = slides(board.shapes);

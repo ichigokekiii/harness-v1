@@ -46,8 +46,19 @@ export const LOG_LIMIT = 5000;
 export const capLog = <T>(log: T[]): T[] => (log.length > LOG_LIMIT ? log.slice(log.length - LOG_LIMIT) : log);
 
 /**
- * What a revision edits: for each selected top-level frame, its text part (or the frame itself when it has none), and each selected
- * text shape. Locked shapes and every other kind are left out. Each shape appears once.
+ * The words a revision of a slide edits: its own text part, else words grouped inside it, else the frame itself when it holds none.
+ * Null when every word it has is locked: a new box would lie on top of them.
+ */
+function slideWords(shapes: Shape[], frame: Shape, locked: Set<string>): Shape | null {
+  const within = subtreeIds(shapes, frame.id);
+  const texts = shapes.filter((item) => item.id !== frame.id && item.kind === "text" && within.has(item.id));
+  if (!texts.length) return frame;
+  return texts.find((item) => item.parentId === frame.id && !locked.has(item.id)) ?? texts.find((item) => !locked.has(item.id)) ?? null;
+}
+
+/**
+ * What a revision edits: for each selected top-level frame, its words (see `slideWords`), and each selected text shape.
+ * Locked shapes and every other kind are left out. Each shape appears once.
  */
 export function reviseTargets(shapes: Shape[], ids: readonly string[]): Shape[] {
   const locked = lockedIds(shapes);
@@ -55,8 +66,8 @@ export function reviseTargets(shapes: Shape[], ids: readonly string[]): Shape[] 
   for (const id of selectionRoots(shapes, [...ids])) {
     const shape = shapes.find((item) => item.id === id);
     if (!shape || locked.has(id) || (shape.kind !== "frame" && shape.kind !== "text")) continue;
-    const target = shape.kind === "frame" ? shapes.find((item) => item.parentId === shape.id && item.kind === "text" && !locked.has(item.id)) ?? shape : shape;
-    targets.set(target.id, target);
+    const target = shape.kind === "frame" ? slideWords(shapes, shape, locked) : shape;
+    if (target) targets.set(target.id, target);
   }
   return [...targets.values()];
 }
