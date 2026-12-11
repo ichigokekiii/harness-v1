@@ -26,7 +26,8 @@ import { readSessionToken, tokenFromCookieHeader } from "@/lib/session";
 import { buildSchoolRows, buildSuperOverview } from "@/server/super-overview";
 import { healthNow, healthView, recordCheck, refreshSimulated } from "@/server/health";
 import { decideSignup, schoolForEmail, unassignedCount } from "@/server/signups";
-import { addAudit, loadDb, nid, resetDb, saveDb, updateDb, visibleDocs } from "@/server/db";
+import { addAudit, loadDb, nid, resetDb, saveDb, schoolOf, updateDb, visibleDocs } from "@/server/db";
+import { searchAll } from "@/server/search";
 import { answererFor } from "@/server/answerer";
 import { buildChatHome } from "@/server/chat-home";
 import { beginTurn, drain, ndjsonStream, purgeDeletedThreads, rateAnswer, streamingThreads, ticketTopic, wipeCitingAnswers } from "@/server/turns";
@@ -206,11 +207,6 @@ const withoutPages = (doc: LibraryDocument): LibraryDocument => {
   const firstPage = first && first.length > PREVIEW_LENGTH ? `${first.slice(0, PREVIEW_LENGTH).trimEnd()}…` : first;
   return { ...doc, pages: undefined, firstPage };
 };
-
-/** The school the signed-in person belongs to, or null when there is none. Every school-scoped route starts here. */
-export function schoolOf(db: DB, session: Session): string | null {
-  return userOf(db, session)?.institutionId ?? null;
-}
 
 function classify(name: string, mime: string) {
   const lower = name.toLowerCase();
@@ -438,6 +434,13 @@ export async function handle(method: string, parts: string[], request: Request) 
     const denied = deny(session, ["faculty"]);
     if (denied) return denied;
     return json(buildChatHome(db, school ?? ""));
+  }
+
+  if (method === "GET" && parts[0] === "search" && parts.length === 1) {
+    const denied = deny(session, ["faculty", "institution_admin", "super_admin"]);
+    if (denied) return denied;
+    if (!session) return fail("Sign in again.", 401);
+    return json(searchAll(db, session, new URL(request.url).searchParams.get("q") ?? ""));
   }
 
   if (parts[0] === "threads") {

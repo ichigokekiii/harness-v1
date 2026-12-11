@@ -43,6 +43,7 @@ import { useModalDialog } from "@/components/ui/use-modal-dialog";
 import { groupThreads } from "@/lib/chat-history";
 import { navigation, type NavBadge } from "@/lib/rbac";
 import { applySchoolColors, readSchoolColors, subscribeSchoolColors } from "@/lib/school-colors";
+import type { SearchResults } from "@/server/search";
 
 type Me = { userId: string; role: Role; name: string; username: string; institutionId: string | null; institutionName: string };
 type ChatSummary = { id: string; title: string; updatedAt: string; preview: string; pinned?: boolean; match?: string | null };
@@ -847,6 +848,14 @@ function Kbd({ children }: { children: React.ReactNode }) {
   return <kbd className="font-sans text-12 text-muted opacity-0 transition-opacity group-hover:opacity-100">{children}</kbd>;
 }
 
+const searchLabels: Record<Role, string> = {
+  faculty: "Search pages, chats and documents",
+  institution_admin: "Search documents, people and tickets",
+  super_admin: "Search pages, documents and people",
+};
+
+type PaletteItem = { key: string; href: string; label: string; group: "Pages" | "Chats" | "Documents" | "People" | "Tickets"; match: string | null };
+
 function Palette({ role, onClose }: { role: Role; onClose: () => void }) {
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
@@ -865,21 +874,34 @@ function Palette({ role, onClose }: { role: Role; onClose: () => void }) {
     placeholderData: keepPreviousData,
     queryFn: () => call<ThreadList>(`/api/harness/threads?q=${encodeURIComponent(searched)}`),
   });
+  // Documents, people and tickets: the server returns only what this person may open.
+  const results = useQuery({
+    queryKey: ["search", searched],
+    enabled: searched !== "",
+    placeholderData: keepPreviousData,
+    queryFn: () => call<SearchResults>(`/api/harness/search?q=${encodeURIComponent(searched)}`),
+  });
+  const searching = query.trim() !== "" && (query.trim() !== searched || results.isFetching || found.isFetching);
   const items = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    const pages = [...navigation[role], { href: "/settings", label: "Settings" }]
-      .map((item) => ({ ...item, group: "Go to", match: null as string | null }))
-      .filter((item) => item.label.toLowerCase().includes(needle));
+    const pages: PaletteItem[] = [...navigation[role], { href: "/settings", label: "Settings" }]
+      .filter((item) => item.label.toLowerCase().includes(needle))
+      .map((item) => ({ key: item.href, href: item.href, label: item.label, group: "Pages", match: null }));
     const everyChat = threads.data?.threads ?? [];
     // Until the search answers, titles still filter at once.
-    const chats = (needle ? (found.data?.threads ?? everyChat.filter((thread) => thread.title.toLowerCase().includes(needle))) : everyChat).map((thread) => ({
+    const chats: PaletteItem[] = (needle ? (found.data?.threads ?? everyChat.filter((thread) => thread.title.toLowerCase().includes(needle))) : everyChat).map((thread) => ({
+      key: thread.id,
       href: `/chat/${thread.id}`,
       label: thread.title,
       group: "Chats",
       match: thread.match ?? null,
     }));
-    return [...pages, ...chats];
-  }, [query, role, threads.data?.threads, found.data?.threads]);
+    // An empty box shows no records, whatever the last search left behind.
+    const records = needle ? results.data : undefined;
+    const rows = (group: PaletteItem["group"], hits: SearchResults[keyof SearchResults] = []): PaletteItem[] =>
+      hits.map((hit) => ({ key: `${group}:${hit.id}`, href: hit.href, label: hit.label, group, match: hit.detail }));
+    return [...pages, ...chats, ...rows("Documents", records?.documents), ...rows("People", records?.people), ...rows("Tickets", records?.tickets)];
+  }, [query, role, threads.data?.threads, found.data?.threads, results.data]);
   const selected = Math.min(cursor, Math.max(items.length - 1, 0));
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
@@ -911,8 +933,8 @@ function Palette({ role, onClose }: { role: Role; onClose: () => void }) {
         <MagnifyingGlass size={18} className="text-muted" />
         <input
           className="h-[52px] w-full bg-transparent text-15 focus-visible:-outline-offset-2"
-          placeholder="Search pages and chats"
-          aria-label="Search pages and chats"
+          placeholder={searchLabels[role]}
+          aria-label={searchLabels[role]}
           role="combobox"
           aria-autocomplete="list"
           aria-expanded={items.length > 0}
@@ -941,7 +963,7 @@ function Palette({ role, onClose }: { role: Role; onClose: () => void }) {
         />
       </div>
       {/* Focus stays in the box; the options are reached with the arrows. */}
-      <div id={listId} role="listbox" aria-label="Pages and chats" tabIndex={-1} hidden={items.length === 0} className="max-h-[360px] overflow-auto border-t border-line p-1.5">
+      <div id={listId} role="listbox" aria-label="Search results" tabIndex={-1} hidden={items.length === 0} className="max-h-[360px] overflow-auto border-t border-line p-1.5">
         {groups.map((group) => (
           <div key={group} role="group" aria-label={group}>
             <p role="presentation" className="px-2.5 pb-1 pt-2 text-12 font-medium text-muted">
@@ -950,7 +972,7 @@ function Palette({ role, onClose }: { role: Role; onClose: () => void }) {
             {items.map((item, index) =>
               item.group === group ? (
                 <Link
-                  key={item.href}
+                  key={item.key}
                   id={optionId(index)}
                   role="option"
                   aria-selected={index === selected}
@@ -971,7 +993,7 @@ function Palette({ role, onClose }: { role: Role; onClose: () => void }) {
       {items.length === 0 ? (
         <div className="border-t border-line p-1.5">
           <p role="status" className="px-2.5 py-6 text-center text-14 text-muted">
-            Nothing matches that.
+            {searching ? "Searching…" : results.isError ? "Search could not load. Try again." : "Nothing matches that."}
           </p>
         </div>
       ) : null}

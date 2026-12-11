@@ -61,7 +61,7 @@ test.describe("Dialogs", () => {
     await login(page, "faculty");
     await expect(sidebar(page).getByRole("link", { name: "New chat" })).toBeVisible();
     await page.keyboard.press("ControlOrMeta+K");
-    const box = palette(page).getByRole("combobox", { name: "Search pages and chats" });
+    const box = palette(page).getByRole("combobox", { name: "Search pages, chats and documents" });
     await expect(box).toBeFocused();
     await expect(box).toHaveAttribute("aria-expanded", "true");
     const list = palette(page).getByRole("listbox");

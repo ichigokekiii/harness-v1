@@ -8,6 +8,8 @@ import { buildSchoolRows, buildSuperOverview } from "../src/server/super-overvie
 import { healthNow, healthView, recordCheck } from "../src/server/health";
 import { schoolForEmail, unassignedCount } from "../src/server/signups";
 import { rateAnswer } from "../src/server/turns";
+import { searchAll } from "../src/server/search";
+import type { LibraryDocument, Session } from "../src/lib/domain";
 
 const banned = ["xavier", "kimi", "google", "xs.edu", "gmail.com"];
 import { readdirSync } from "node:fs";
@@ -336,4 +338,109 @@ console.log("fixtures ok");
     process.exit(1);
   }
   console.log("csv ok");
+}
+
+// Phase 5: the command palette search never crosses a school or a role.
+{
+  const db7 = createSeed(new Date("2026-11-30T12:00:00.000Z"));
+  const wrong: string[] = [];
+  const check = (label: string, actual: unknown, wanted: unknown) => {
+    if (JSON.stringify(actual) !== JSON.stringify(wanted)) wrong.push(`${label}: expected ${JSON.stringify(wanted)}, got ${JSON.stringify(actual)}`);
+  };
+  const as = (userId: string): Session => {
+    const user = db7.users.find((item) => item.id === userId);
+    if (!user) throw new Error(`No sample user ${userId}.`);
+    return { userId, role: user.role, name: user.name, username: user.username, provider: "credentials", exp: 0 };
+  };
+  const ids = (hits: { id: string }[]) => hits.map((hit) => hit.id).sort();
+  const total = (found: ReturnType<typeof searchAll>) => found.documents.length + found.people.length + found.tickets.length;
+
+  const page = (id: string, change: Partial<LibraryDocument>): LibraryDocument => ({
+    id,
+    title: `Zebra ${id} (sample)`,
+    scope: "institution",
+    ownerId: "user-admin",
+    institutionId: "inst-sample",
+    department: "Science",
+    subject: "Science",
+    grade: "All",
+    kind: "pdf",
+    visibility: "institution",
+    status: "approved",
+    retrieval: true,
+    version: 1,
+    pageCount: 1,
+    updatedAt: "2026-11-01T00:00:00.000Z",
+    versions: [],
+    ...change,
+  });
+  const mine = { scope: "personal", ownerId: "user-faculty", visibility: "private" } as const;
+  db7.documents.push(
+    page("z-approved", {}),
+    page("z-pending", { status: "pending" }),
+    page("z-rejected", { status: "rejected" }),
+    page("z-old", { status: "superseded" }),
+    page("z-mine", mine),
+    page("z-mine-pending", { ...mine, status: "pending" }),
+    page("z-mine-rejected", { ...mine, status: "rejected" }),
+    page("z-theirs", { ...mine, ownerId: "user-admin" }),
+  );
+  check("faculty pages: approved school ones and their own, never pending or rejected", ids(searchAll(db7, as("user-faculty"), "zebra").documents), ["z-approved", "z-mine"]);
+  check("admin pages: the school library in any state, no one's personal page", ids(searchAll(db7, as("user-admin"), "zebra").documents), ["z-approved", "z-old", "z-pending", "z-rejected"]);
+  check("another school's admin finds none of them", total(searchAll(db7, as("user-admin-north"), "zebra")), 0);
+  check("another school's teacher finds none of them", total(searchAll(db7, as("user-faculty-north"), "zebra")), 0);
+  check("super admin pages: school libraries only", ids(searchAll(db7, as("user-super"), "zebra").documents), ["z-approved", "z-old", "z-pending", "z-rejected"]);
+
+  // "Mira Sample" is a person and is named in tickets, so a leak would show.
+  const registrar = searchAll(db7, as("user-admin"), "Mira Sample");
+  check("the admin finds that person and a ticket", [registrar.people.length > 0, registrar.tickets.length > 0], [true, true]);
+  const teacher = searchAll(db7, as("user-faculty"), "Mira Sample");
+  check("faculty never get people or tickets", [teacher.people, teacher.tickets], [[], []]);
+
+  // Every row of one school, searched by its own words from the other school.
+  const rowsOf = (school: string) => [
+    ...db7.documents.filter((doc) => doc.institutionId === school).map((doc) => ({ id: doc.id, term: doc.title })),
+    ...db7.users.filter((user) => user.institutionId === school).flatMap((user) => [{ id: user.id, term: user.name }, { id: user.id, term: user.email }]),
+    ...db7.tickets.filter((ticket) => ticket.institutionId === school).map((ticket) => ({ id: ticket.id, term: ticket.title })),
+  ];
+  for (const [school, outsiders] of [
+    ["inst-sample", ["user-admin-north", "user-faculty-north"]],
+    ["inst-north", ["user-admin", "user-faculty"]],
+  ] as const) {
+    const theirs = new Set(rowsOf(school).map((row) => row.id));
+    for (const outsider of outsiders) {
+      const leaked = new Set<string>();
+      for (const { term } of rowsOf(school)) {
+        const found = searchAll(db7, as(outsider), term);
+        for (const hit of [...found.documents, ...found.people, ...found.tickets]) if (theirs.has(hit.id)) leaked.add(hit.id);
+      }
+      check(`${outsider} never sees a row of ${school}`, [...leaked], []);
+    }
+  }
+
+  const unclaimed = searchAll(db7, as("user-kai"), "sample");
+  check("an account with no school finds nothing", total(unclaimed), 0);
+
+  const operator = searchAll(db7, as("user-super"), "attendance");
+  check("super admin searches across schools", ["doc-north-attendance", "doc-attendance-new"].map((id) => operator.documents.some((hit) => hit.id === id)), [true, true]);
+  check("super admin gets no tickets", operator.tickets, []);
+  check("super admin finds people in either school", [searchAll(db7, as("user-super"), "Rosa Placeholder").people.length, searchAll(db7, as("user-super"), "Mira Sample").people.length], [1, 1]);
+
+  check("an empty query finds nothing", total(searchAll(db7, as("user-admin"), "   ")), 0);
+  check("a group holds five rows at most", searchAll(db7, as("user-admin"), "sample").people.length, 5);
+  check("no password leaves the server", JSON.stringify(searchAll(db7, as("user-admin"), "sample")).includes("password") || JSON.stringify(searchAll(db7, as("user-admin"), "sample")).includes("123456"), false);
+
+  const href = (userId: string, term: string, group: "documents" | "people" | "tickets") => searchAll(db7, as(userId), term)[group][0]?.href;
+  check("a teacher's page opens in the library", href("user-faculty", "Sample Lab Safety", "documents"), "/library/doc-safety");
+  check("an admin's page opens in Documents", href("user-admin", "Sample Lab Safety", "documents"), "/admin/documents?doc=doc-safety");
+  check("a waiting sign-up opens on its tab", href("user-admin-north", "Rosa Placeholder", "people"), "/admin/people?tab=pending");
+  check("a ticket opens in Tickets", href("user-admin", "Retire attendance memo 2024", "tickets"), "/admin/tickets");
+  check("a super admin's page opens its school", href("user-super", "North Demo Field Trip Guide", "documents"), "/super-admin/institutions/inst-north");
+  check("a super admin's sign-up opens in Accounts", href("user-super", "Kai Sample", "people"), "/super-admin/accounts");
+
+  if (wrong.length) {
+    console.error(wrong.join("\n"));
+    process.exit(1);
+  }
+  console.log("search isolation ok");
 }

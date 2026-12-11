@@ -68,6 +68,11 @@ export function nid(prefix: string) {
   return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
 }
 
+/** The school the signed-in person belongs to, or null when there is none. Every school-scoped route starts here. */
+export function schoolOf(db: DB, session: Session): string | null {
+  return db.users.find((user) => user.id === session.userId)?.institutionId ?? null;
+}
+
 /** The documents a signed-in person can see: their own personal pages and their school's pages that are not rejected. */
 export function visibleDocs(db: DB, session: Session) {
   const institutionId = db.users.find((user) => user.id === session.userId)?.institutionId ?? "";

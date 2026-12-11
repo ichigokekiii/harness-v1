@@ -90,6 +90,18 @@ export const states: readonly StateDef[] = [
     dialog: { modal: true, opener: searchRow },
   },
   {
+    // An admin's search fills all three record groups.
+    name: "palette-results",
+    on: "admin-home",
+    open: async (page) => {
+      await searchRow(page).click();
+      const dialog = named("Command palette")(page);
+      await dialog.getByRole("combobox").fill("sample");
+      for (const name of ["Documents", "People", "Tickets"]) await dialog.getByRole("group", { name, exact: true }).waitFor();
+    },
+    shows: named("Command palette"),
+  },
+  {
     name: "nav-drawer",
     on: "chat",
     width: 375,
