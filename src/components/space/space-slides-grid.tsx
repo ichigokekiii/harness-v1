@@ -48,14 +48,16 @@ function TileMovers({ id, orderKey }: { id: string; orderKey: string }) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const box = ref.current;
-    const sheet = box?.offsetParent;
-    if (!box || !(sheet instanceof HTMLElement)) return;
+    // Not `offsetParent`, which is null while another pane hides the grid: a slide picked there would never be followed.
+    const sheet = box?.closest<HTMLElement>("[data-slide-sheet]");
+    if (!box || !sheet) return;
     const tile = () => tilesIn(sheet).find((item) => item.dataset.slideId === id);
     const place = () => {
       const picture = tile()?.firstElementChild;
       if (!(picture instanceof HTMLElement)) return;
       Object.assign(box.style, { left: `${picture.offsetLeft}px`, top: `${picture.offsetTop}px`, width: `${picture.offsetWidth}px`, height: `${picture.offsetHeight}px` });
     };
+    // A hidden grid has no sizes yet. The observer below places the buttons when it is shown.
     place();
     // The slide that was just moved by one of these buttons can have left the view.
     if (box.contains(document.activeElement)) tile()?.scrollIntoView({ block: "nearest" });
@@ -274,7 +276,7 @@ export function SpaceSlidesGrid({ documents, phone }: { documents: LibraryDocume
       }}
     >
       {/* The bottom padding keeps the last row clear of the tool pill and the history buttons. */}
-      <div ref={content} className="relative p-4 pb-32">
+      <div ref={content} className="relative p-4 pb-32" data-slide-sheet>
         {deck.length === 0 ? (
           <div className="flex flex-col items-center gap-1 px-4 py-16 text-center">
             <p className="text-14 font-medium text-ink">No slides yet.</p>

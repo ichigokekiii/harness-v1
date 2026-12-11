@@ -2150,6 +2150,21 @@ test.describe("Space behaviour (Phase 5)", () => {
       await expect(earlier(page)).toHaveCount(1);
     });
 
+    // Below 1024 the canvas is hidden while another pane shows, and a selection made there must still carry the buttons.
+    test("puts the buttons on a slide drafted from the Agent pane", async ({ page }) => {
+      await page.setViewportSize({ width: 820, height: 1180 });
+      await open(page);
+      await tile(page, "Beta").tap();
+      await sits(page, later(page), "Beta");
+      await page.getByRole("button", { name: "agent", exact: true }).tap();
+      await page.getByLabel("Agent prompt").fill("Water cycle");
+      await page.getByRole("button", { name: "Draft section" }).tap();
+      await page.getByRole("button", { name: "canvas", exact: true }).tap();
+      await expect(tile(page, "Water cycle")).toHaveAttribute("aria-selected", "true");
+      await sits(page, later(page), "Water cycle");
+      await sits(page, earlier(page), "Water cycle");
+    });
+
     test("shows no buttons on a phone, which only looks", async ({ page }) => {
       await page.setViewportSize({ width: 375, height: 812 });
       await open(page);
