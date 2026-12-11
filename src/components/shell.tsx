@@ -45,7 +45,7 @@ import { navigation, type NavBadge } from "@/lib/rbac";
 import { applySchoolColors, readSchoolColors, subscribeSchoolColors } from "@/lib/school-colors";
 import type { SearchResults } from "@/server/search";
 
-type Me = { userId: string; role: Role; name: string; username: string; institutionId: string | null; institutionName: string };
+type Me = { userId: string; role: Role; name: string; username: string; institutionId: string | null; institutionName: string; dismissed: string[] };
 type ChatSummary = { id: string; title: string; updatedAt: string; preview: string; pinned?: boolean; match?: string | null };
 type ThreadList = { threads: ChatSummary[] };
 type BoardList = { boards: { id: string; title: string }[] };

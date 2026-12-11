@@ -47,7 +47,12 @@ export type Account = {
   requestedAt?: string;
   /** The last time this person signed in. Set at sign-in. */
   lastSignInAt?: string;
+  /** One-time hints this person has closed (`dismissKeys`). Absent until the first one. */
+  dismissed?: string[];
 };
+
+export const dismissKeys = ["chat-tips"] as const;
+export type DismissKey = (typeof dismissKeys)[number];
 
 export type PublicAccount = Omit<Account, "password">;
 

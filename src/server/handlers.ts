@@ -14,7 +14,7 @@ import type {
   Session,
   Shape,
 } from "@/lib/domain";
-import { publicAccount, roleWords, templateIds, type Citation } from "@/lib/domain";
+import { dismissKeys, publicAccount, roleWords, templateIds, type Citation } from "@/lib/domain";
 import { canBulkApprove, isWaiting, rejectReasons } from "@/lib/queue";
 import { adminCounts, buildAdminHome, homeRanges, type HomeRange } from "@/server/admin-home";
 import { matchLine } from "@/lib/chat-history";
@@ -434,6 +434,19 @@ export async function handle(method: string, parts: string[], request: Request) 
     const denied = deny(session, ["faculty"]);
     if (denied) return denied;
     return json(buildChatHome(db, school ?? ""));
+  }
+
+  if (method === "POST" && parts[0] === "me" && parts[1] === "dismiss" && parts.length === 2) {
+    const denied = deny(session, ["faculty", "institution_admin", "super_admin"]);
+    if (denied) return denied;
+    if (!session) return fail("Sign in again.", 401);
+    const body = z.object({ key: z.enum(dismissKeys) }).safeParse(await request.json().catch(() => ({})));
+    if (!body.success) return fail("Nothing to dismiss.", 400);
+    updateDb((next) => {
+      const account = userOf(next, session);
+      if (account && !account.dismissed?.includes(body.data.key)) account.dismissed = [...(account.dismissed ?? []), body.data.key];
+    });
+    return json({ ok: true });
   }
 
   if (method === "GET" && parts[0] === "search" && parts.length === 1) {

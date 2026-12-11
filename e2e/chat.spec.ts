@@ -1241,7 +1241,7 @@ test.describe("chat", () => {
       await expect(page.getByText("Failed to fetch")).toHaveCount(0);
       // The composer is not stuck: the file can be dismissed and a question still goes.
       await page.unroute("**/api/harness/library/upload");
-      await page.getByRole("button", { name: "Dismiss" }).click();
+      await page.getByRole("button", { name: "Dismiss", exact: true }).click();
       await page.getByRole("textbox", { name: "Message" }).fill(ecosystems);
       await page.getByRole("button", { name: "Send" }).click();
       await expect(page).toHaveURL(/\/chat\/thread-/);

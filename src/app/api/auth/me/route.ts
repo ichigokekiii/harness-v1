@@ -16,5 +16,6 @@ export async function GET(request: Request) {
     provider: session.provider,
     institutionId: session.role === "super_admin" ? null : (account?.institutionId ?? null),
     institutionName: session.role === "super_admin" ? "All schools" : (institution?.name ?? "School"),
+    dismissed: account?.dismissed ?? [],
   });
 }

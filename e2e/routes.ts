@@ -102,6 +102,15 @@ export const states: readonly StateDef[] = [
     shows: named("Command palette"),
   },
   {
+    // Shown until the account dismisses it, so a fresh sample store has it.
+    name: "first-run-tips",
+    on: "chat",
+    open: async (page) => {
+      await page.getByRole("region", { name: "Getting started" }).waitFor();
+    },
+    shows: (page) => page.getByRole("region", { name: "Getting started" }),
+  },
+  {
     name: "nav-drawer",
     on: "chat",
     width: 375,

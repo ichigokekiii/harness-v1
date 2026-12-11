@@ -252,7 +252,17 @@ export function QueueScreen({ band, ageFilter, forTicket }: { band?: string; age
               empty={{
                 title: waiting.length ? "Nothing this old" : "Nothing to review",
                 body: waiting.length ? "No page in this age range is waiting." : "Pages at 95% or more are indexed on upload. Lower scores wait here for a person.",
-                action: waiting.length ? undefined : <span className="text-13 text-muted">Upload your first document with the button above.</span>,
+                action: waiting.length ? undefined : (
+                  <div className="text-13">
+                    <p className="font-medium">Upload your first document</p>
+                    <p className="mt-1 text-secondary">
+                      Use the button above. No file to hand?{" "}
+                      <a className="underline hover:text-ink" href="/lesson/leave.pdf" download>
+                        Download a sample file
+                      </a>
+                    </p>
+                  </div>
+                ),
               }}
             />
           ) : (
