@@ -340,36 +340,41 @@ function Unanswered({ data, className, links }: { data: AdminHome; className: st
           <Sparkline data={weekly} kind="level" tone="good" format={percent} min={80} height={72} label="Questions answered with a source, percent per week" />
         </>
       ) : null}
-      <h3 className="mb-2 mt-5 text-12 font-semibold text-secondary">Why: {formatCount(current.total - current.hits)} unanswered, by topic</h3>
-      {topics.length ? (
-        <ul className="divide-y divide-line">
-          {topics.map((row) => (
-            <li key={row.topic} className="py-2.5 first:pt-0 last:pb-0">
-              <div className="flex justify-between gap-3 text-13">
-                <span className="min-w-0 truncate">{row.topic}</span>
-                <span className="font-semibold tabular-nums">{row.count}</span>
-              </div>
-              <div aria-hidden className="mt-1.5 h-2 overflow-hidden rounded-[4px] bg-soft">
-                <div className="h-full rounded-[4px]" style={{ width: `${(row.count / max) * 100}%`, background: "var(--chart-7)" }} />
-              </div>
-              <div className="mt-2 flex items-center justify-between gap-2">
-                {row.ticketId ? <Badge tone="info">Ticket open</Badge> : <Badge>No ticket</Badge>}
-                {!links.actions ? null : row.ticketId ? (
-                  <Link className={buttonClass("secondary", "sm")} href={`/admin/queue?for=${row.ticketId}`}>
-                    Upload document<span className="sr-only"> for {row.topic}</span>
-                  </Link>
-                ) : (
-                  <Button size="sm" loading={create.isPending && create.variables?.topic === row.topic} disabled={create.isPending} onClick={() => create.mutate({ topic: row.topic, question: row.question })}>
-                    Create ticket<span className="sr-only"> for {row.topic}</span>
-                  </Button>
-                )}
-              </div>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="text-14 text-muted">Every question in this period was answered with a source.</p>
-      )}
+      {/* With no questions the line under the title says so, and there is nothing to explain. */}
+      {current.total ? (
+        <>
+          <h3 className="mb-2 mt-5 text-12 font-semibold text-secondary">Why: {formatCount(current.total - current.hits)} unanswered, by topic</h3>
+          {topics.length ? (
+            <ul className="divide-y divide-line">
+              {topics.map((row) => (
+                <li key={row.topic} className="py-2.5 first:pt-0 last:pb-0">
+                  <div className="flex justify-between gap-3 text-13">
+                    <span className="min-w-0 truncate">{row.topic}</span>
+                    <span className="font-semibold tabular-nums">{row.count}</span>
+                  </div>
+                  <div aria-hidden className="mt-1.5 h-2 overflow-hidden rounded-[4px] bg-soft">
+                    <div className="h-full rounded-[4px]" style={{ width: `${(row.count / max) * 100}%`, background: "var(--chart-7)" }} />
+                  </div>
+                  <div className="mt-2 flex items-center justify-between gap-2">
+                    {row.ticketId ? <Badge tone="info">Ticket open</Badge> : <Badge>No ticket</Badge>}
+                    {!links.actions ? null : row.ticketId ? (
+                      <Link className={buttonClass("secondary", "sm")} href={`/admin/queue?for=${row.ticketId}`}>
+                        Upload document<span className="sr-only"> for {row.topic}</span>
+                      </Link>
+                    ) : (
+                      <Button size="sm" loading={create.isPending && create.variables?.topic === row.topic} disabled={create.isPending} onClick={() => create.mutate({ topic: row.topic, question: row.question })}>
+                        Create ticket<span className="sr-only"> for {row.topic}</span>
+                      </Button>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-14 text-muted">Every question in this period was answered with a source.</p>
+          )}
+        </>
+      ) : null}
     </Card>
   );
 }

@@ -434,3 +434,29 @@ test.describe("Review fixes", () => {
     await expect(page.getByRole("button", { name: /^Approve/ })).toBeDisabled();
   });
 });
+
+test("study tasks that cannot load say so, and Try again loads them", async ({ page }) => {
+  await login(page, "admin");
+  await page.route("**/api/harness/eval", (route) => route.abort());
+  await page.goto("/eval");
+  // The query client retries three times before it gives up, about seven seconds.
+  const alert = page.getByRole("alert").filter({ hasText: "Couldn't load this" });
+  await expect(alert).toBeVisible({ timeout: 20_000 });
+  await page.unroute("**/api/harness/eval");
+  await alert.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByText("Find the lab rule from the paper packet.").first()).toBeVisible();
+});
+
+test("a Home with no questions says so in one line", async ({ page }) => {
+  await login(page, "admin");
+  await page.route("**/api/harness/admin/home?*", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    body.answered = { ...body.answered, current: { percent: null, hits: 0, total: 0 }, weekly: [], topics: [] };
+    await route.fulfill({ response, json: body });
+  });
+  await page.goto("/admin");
+  const card = page.locator("section").filter({ has: page.getByRole("heading", { name: "Questions without an answer" }) }).last();
+  await expect(card.getByText("No questions yet")).toBeVisible();
+  await expect(card.getByText(/Every question in this period|unanswered, by topic/)).toHaveCount(0);
+});

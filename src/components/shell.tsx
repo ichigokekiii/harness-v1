@@ -37,6 +37,7 @@ import { cn } from "@/lib/cn";
 import type { Role } from "@/lib/domain";
 import { Badge } from "@/components/ui/badge";
 import { compactInputClass } from "@/components/ui/field";
+import { focusMenuItem, menuKeys } from "@/components/ui/menu-keys";
 import { RowMenu } from "@/components/ui/row-menu";
 import { useModalDialog } from "@/components/ui/use-modal-dialog";
 import { groupThreads } from "@/lib/chat-history";
@@ -716,6 +717,7 @@ function AccountRow({ me, collapsed, onHelp, onSignedOut }: { me: Me; collapsed:
   const [themeSpin, setThemeSpin] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const account = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   const initials = me.name
     .split(" ")
     .map((part) => part[0])
@@ -724,6 +726,7 @@ function AccountRow({ me, collapsed, onHelp, onSignedOut }: { me: Me; collapsed:
 
   useEffect(() => {
     if (!menu) return;
+    focusMenuItem(list.current, "first");
     function onDown(event: MouseEvent) {
       if (!ref.current?.contains(event.target as Node)) setMenu(false);
     }
@@ -764,13 +767,23 @@ function AccountRow({ me, collapsed, onHelp, onSignedOut }: { me: Me; collapsed:
   return (
     <div ref={ref} className={cn("relative shrink-0 border-t border-line p-2", collapsed ? "flex flex-col items-center gap-1" : "flex items-center gap-1")}>
       {menu ? (
-        <div className="absolute bottom-[calc(100%+4px)] left-2 z-30 w-[236px] rounded-xl bg-elevated p-1.5 shadow-popover" role="menu">
+        <div
+          ref={list}
+          className="absolute bottom-[calc(100%+4px)] left-2 z-30 w-[236px] rounded-xl bg-elevated p-1.5 shadow-popover"
+          role="menu"
+          onKeyDown={(event) =>
+            menuKeys(event, () => {
+              account.current?.focus();
+              setMenu(false);
+            })
+          }
+        >
           <div className="px-2.5 pb-2 pt-1.5">
             <p className="truncate text-14 font-medium">{me.name}</p>
             <p className="truncate text-12 text-muted">{me.username}</p>
           </div>
           <div className="my-1 h-px bg-line" />
-          <Link className="flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-14 hover:bg-soft" href="/settings" role="menuitem" onClick={() => setMenu(false)}>
+          <Link className="flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-14 hover:bg-soft" href="/settings" role="menuitem" tabIndex={-1} onClick={() => setMenu(false)}>
             <Gear size={18} />
             Settings
           </Link>
@@ -778,6 +791,7 @@ function AccountRow({ me, collapsed, onHelp, onSignedOut }: { me: Me; collapsed:
             className="flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-14 hover:bg-soft"
             type="button"
             role="menuitem"
+            tabIndex={-1}
             onClick={() => {
               // This item is about to go, so the sheet must find focus on the button to give it back to.
               account.current?.focus();
@@ -788,7 +802,7 @@ function AccountRow({ me, collapsed, onHelp, onSignedOut }: { me: Me; collapsed:
             <Keyboard size={18} />
             Keyboard shortcuts
           </button>
-          <button className="flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-14 hover:bg-soft" type="button" role="menuitem" onClick={() => void signOut()}>
+          <button className="flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-14 hover:bg-soft" type="button" role="menuitem" tabIndex={-1} onClick={() => void signOut()}>
             <SignOut size={18} />
             Log out
           </button>

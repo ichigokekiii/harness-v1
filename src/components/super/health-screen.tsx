@@ -5,7 +5,7 @@ import { call } from "@/api/client";
 import { StatusPill, UptimeStrip } from "@/components/charts";
 import { useToast } from "@/components/providers";
 import { Panel, Shell } from "@/components/shell";
-import { Button } from "@/components/ui";
+import { Button, ErrorState } from "@/components/ui";
 import { relativeTime } from "@/lib/dates";
 import type { Health } from "@/lib/domain";
 import type { HealthView } from "@/server/health";
@@ -66,6 +66,8 @@ export function HealthScreen({ demo = false }: { demo?: boolean }) {
           <div className="rounded-panel bg-panel px-4 shadow-resting">
             <HealthRows history={history} />
           </div>
+        ) : query.isError ? (
+          <ErrorState onRetry={() => void query.refetch()} />
         ) : (
           <p className="text-14 text-muted" role="status">Loading health</p>
         )}

@@ -106,94 +106,95 @@ export function LibraryScreen() {
             setScope(next);
             router.replace(`/library?tab=${next}`, { scroll: false });
           }}
-        />
-        {scope === "personal" ? <p className="-mt-2 mb-4 text-13 text-secondary">Private until an admin approves it.</p> : null}
-        <div className="mb-5 flex flex-wrap items-end gap-3" role="search" aria-label="Filter documents">
-          <Field label="Search" className="w-full sm:w-64">
-            {(props) => <input {...props} type="search" value={search} placeholder="Search by title" onChange={(event) => setSearch(event.target.value)} />}
-          </Field>
-          <Field label="Type" className="w-36">
-            {(props) => (
-              <select {...props} value={type} onChange={(event) => setType(event.target.value as TypeFilter)}>
-                <option value="all">All types</option>
-                <option value="pdf">PDF</option>
-                <option value="policy">Policy</option>
-                <option value="form">Form</option>
-              </select>
-            )}
-          </Field>
-          <Field label="Sort" className="w-36">
-            {(props) => (
-              <select {...props} value={sort} onChange={(event) => setSort(event.target.value as Sort)}>
-                <option value="newest">Newest</option>
-                <option value="title">Title</option>
-              </select>
-            )}
-          </Field>
-          <div className="flex gap-1.5" role="group" aria-label="Layout">
-            {(["grid", "list"] as const).map((item) => (
-              <Button key={item} variant={view === item ? "primary" : "secondary"} aria-pressed={view === item} onClick={() => setView(item)}>
-                {item === "grid" ? "Grid" : "List"}
-              </Button>
-            ))}
+        >
+          {scope === "personal" ? <p className="-mt-2 mb-4 text-13 text-secondary">Private until an admin approves it.</p> : null}
+          <div className="mb-5 flex flex-wrap items-end gap-3" role="search" aria-label="Filter documents">
+            <Field label="Search" className="w-full sm:w-64">
+              {(props) => <input {...props} type="search" value={search} placeholder="Search by title" onChange={(event) => setSearch(event.target.value)} />}
+            </Field>
+            <Field label="Type" className="w-36">
+              {(props) => (
+                <select {...props} value={type} onChange={(event) => setType(event.target.value as TypeFilter)}>
+                  <option value="all">All types</option>
+                  <option value="pdf">PDF</option>
+                  <option value="policy">Policy</option>
+                  <option value="form">Form</option>
+                </select>
+              )}
+            </Field>
+            <Field label="Sort" className="w-36">
+              {(props) => (
+                <select {...props} value={sort} onChange={(event) => setSort(event.target.value as Sort)}>
+                  <option value="newest">Newest</option>
+                  <option value="title">Title</option>
+                </select>
+              )}
+            </Field>
+            <div className="flex gap-1.5" role="group" aria-label="Layout">
+              {(["grid", "list"] as const).map((item) => (
+                <Button key={item} variant={view === item ? "primary" : "secondary"} aria-pressed={view === item} onClick={() => setView(item)}>
+                  {item === "grid" ? "Grid" : "List"}
+                </Button>
+              ))}
+            </div>
           </div>
-        </div>
-        {upload.isError ? <p className="mb-3 text-sm text-danger" role="alert">{upload.error.message}</p> : null}
-        {upload.data ? <p className="mb-3 text-sm text-secondary" role="status">{upload.data.message}</p> : null}
-        {query.isLoading ? <p role="status">Loading the library</p> : null}
-        {query.isError ? <StateMessage title="Library unavailable" body="Try the folder again." onRetry={() => void query.refetch()} /> : null}
-        {!query.isLoading && all.length === 0 ? <StateMessage
-            title="Nothing in this folder"
-            body={scope === "personal" ? "Upload a PDF, JPEG, or PNG. A DOCX file can be a slide source." : "Approved school documents appear here."}
-          /> : null}
-        {all.length > 0 && docs.length === 0 ? <StateMessage title="No documents match" body="Try a different search or type." /> : null}
-        <ul aria-label="Documents" data-view={view} className={cn("grid gap-5", view === "grid" ? "sm:grid-cols-2 xl:grid-cols-3" : "grid-cols-1")}>
-          {docs.map((doc) => (
-            <li key={doc.id} className={cn("min-w-0", view === "list" && "flex flex-wrap items-center gap-x-6 gap-y-2")}>
-              <div className={view === "list" ? "w-44 shrink-0" : undefined}>
-                <Link className="block rounded-xl" href={`/library/${doc.id}`}>
-                  <FileCard
-                    title={doc.title}
-                    detail={[kindLabels[doc.kind] ?? doc.kind, pages(doc.pageCount), doc.scope === "institution" ? me.data?.institutionName : undefined].filter(Boolean).join(" · ")}
-                    preview={doc.firstPage || doc.versions.at(-1)?.note || doc.title}
-                    compact={view === "list"}
-                    paper
-                    lift
-                    layered={doc.versions.length > 1}
-                    faded={doc.status === "superseded"}
-                  />
-                </Link>
-              </div>
-              <div className={cn("flex flex-wrap items-center gap-2 px-0.5", view === "grid" && "mt-2")}>
-                {badgesOf(doc).map((badge) => (
-                  <Badge key={badge.label} tone={badge.tone}>
-                    {badge.label}
-                  </Badge>
-                ))}
-                {doc.status === "superseded" ? (
-                  doc.supersededBy ? (
-                    <Link
-                      className="inline-flex h-5 items-center gap-1 rounded-full bg-soft px-2 text-12 font-medium text-ink underline-offset-2 hover:underline"
-                      href={`/library/${doc.supersededBy}`}
-                      aria-label="Superseded. Open the current version."
-                    >
-                      Superseded
-                      <ArrowRight size={11} aria-hidden />
-                    </Link>
-                  ) : (
-                    <Badge tone="neutral">Superseded</Badge>
-                  )
-                ) : null}
-                {doc.scope === "personal" && doc.status === "approved" && doc.shareStatus !== "pending" && doc.shareStatus !== "approved" ? (
-                  <Button variant="ghost" size="sm" disabled={share.isPending} onClick={() => share.mutate(doc.id)}>
-                    <ShareNetwork size={15} />
-                    Share to institution library
-                  </Button>
-                ) : null}
-              </div>
-            </li>
-          ))}
-        </ul>
+          {upload.isError ? <p className="mb-3 text-sm text-danger" role="alert">{upload.error.message}</p> : null}
+          {upload.data ? <p className="mb-3 text-sm text-secondary" role="status">{upload.data.message}</p> : null}
+          {query.isLoading ? <p role="status">Loading the library</p> : null}
+          {query.isError ? <StateMessage title="Library unavailable" body="Try the folder again." onRetry={() => void query.refetch()} /> : null}
+          {!query.isLoading && all.length === 0 ? <StateMessage
+              title="Nothing in this folder"
+              body={scope === "personal" ? "Upload a PDF, JPEG, or PNG. A DOCX file can be a slide source." : "Approved school documents appear here."}
+            /> : null}
+          {all.length > 0 && docs.length === 0 ? <StateMessage title="No documents match" body="Try a different search or type." /> : null}
+          <ul aria-label="Documents" data-view={view} className={cn("grid gap-5", view === "grid" ? "sm:grid-cols-2 xl:grid-cols-3" : "grid-cols-1")}>
+            {docs.map((doc) => (
+              <li key={doc.id} className={cn("min-w-0", view === "list" && "flex flex-wrap items-center gap-x-6 gap-y-2")}>
+                <div className={view === "list" ? "w-44 shrink-0" : undefined}>
+                  <Link className="block rounded-xl" href={`/library/${doc.id}`}>
+                    <FileCard
+                      title={doc.title}
+                      detail={[kindLabels[doc.kind] ?? doc.kind, pages(doc.pageCount), doc.scope === "institution" ? me.data?.institutionName : undefined].filter(Boolean).join(" · ")}
+                      preview={doc.firstPage || doc.versions.at(-1)?.note || doc.title}
+                      compact={view === "list"}
+                      paper
+                      lift
+                      layered={doc.versions.length > 1}
+                      faded={doc.status === "superseded"}
+                    />
+                  </Link>
+                </div>
+                <div className={cn("flex flex-wrap items-center gap-2 px-0.5", view === "grid" && "mt-2")}>
+                  {badgesOf(doc).map((badge) => (
+                    <Badge key={badge.label} tone={badge.tone}>
+                      {badge.label}
+                    </Badge>
+                  ))}
+                  {doc.status === "superseded" ? (
+                    doc.supersededBy ? (
+                      <Link
+                        className="inline-flex h-5 items-center gap-1 rounded-full bg-soft px-2 text-12 font-medium text-ink underline-offset-2 hover:underline"
+                        href={`/library/${doc.supersededBy}`}
+                        aria-label="Superseded. Open the current version."
+                      >
+                        Superseded
+                        <ArrowRight size={11} aria-hidden />
+                      </Link>
+                    ) : (
+                      <Badge tone="neutral">Superseded</Badge>
+                    )
+                  ) : null}
+                  {doc.scope === "personal" && doc.status === "approved" && doc.shareStatus !== "pending" && doc.shareStatus !== "approved" ? (
+                    <Button variant="ghost" size="sm" disabled={share.isPending} onClick={() => share.mutate(doc.id)}>
+                      <ShareNetwork size={15} />
+                      Share to institution library
+                    </Button>
+                  ) : null}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </Tabs>
         {boards.data?.boards.length ? (
           <section className="mt-8" aria-labelledby="library-boards">
             <h2 id="library-boards" className="mb-2 text-sm font-medium">Boards</h2>

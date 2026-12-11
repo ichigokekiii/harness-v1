@@ -132,20 +132,21 @@ export function AccountsScreen() {
             { key: "none", label: "No school", count: groups.none.length, urgent: true },
             { key: "all", label: "All pending", count: groups.all.length },
           ]}
-        />
-        <DataTable
-          key={tab}
-          label={tab === "none" ? "Sign-ups with no school" : "All pending sign-ups"}
-          rows={groups[tab]}
-          columns={columns}
-          rowKey={(row) => row.id}
-          loading={query.isLoading}
-          error={query.isError}
-          onRetry={() => void query.refetch()}
-          search={{ placeholder: "Search sign-ups", text: (row) => `${row.name} ${row.email}` }}
-          empty={{ title: "No one is waiting", body: "Sign-ups show up here until a school admin or you decide them." }}
-        />
+        >
+          <DataTable
+            key={tab}
+            label={tab === "none" ? "Sign-ups with no school" : "All pending sign-ups"}
+            rows={groups[tab]}
+            columns={columns}
+            rowKey={(row) => row.id}
+            loading={query.isLoading}
+            error={query.isError}
+            onRetry={() => void query.refetch()}
+            search={{ placeholder: "Search sign-ups", text: (row) => `${row.name} ${row.email}` }}
+            empty={{ title: "No one is waiting", body: "Sign-ups show up here until a school admin or you decide them." }}
+          />
 
+        </Tabs>
         <Drawer open={Boolean(choice)} title={choice?.mode === "move" ? "Change school or role" : `Approve ${choice?.account.name ?? ""}`} onClose={() => setChoice(null)}>
           <form
             className="grid gap-4"

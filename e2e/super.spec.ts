@@ -239,3 +239,15 @@ test.describe("Institutions", () => {
     await expect(page.getByRole("table", { name: "Audit events" }).first()).not.toContainText("Sample Academy");
   });
 });
+
+test("health that cannot load says so, and Try again loads it", async ({ page }) => {
+  await login(page, "superadmin");
+  await page.route("**/api/harness/health", (route) => route.abort());
+  await page.goto("/super-admin/health");
+  // The query client retries three times before it gives up, about seven seconds.
+  const alert = page.getByRole("alert").filter({ hasText: "Couldn't load this" });
+  await expect(alert).toBeVisible({ timeout: 20_000 });
+  await page.unroute("**/api/harness/health");
+  await alert.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByText("Up for 23 of the last 24 hourly checks.").first()).toBeVisible();
+});

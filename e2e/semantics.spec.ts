@@ -128,3 +128,56 @@ test("the grey-box route is gone", async ({ page }) => {
   const response = await page.goto("/wireframes");
   expect(response?.status()).toBe(404);
 });
+
+test("settings shows both password errors and ties each to its field", async ({ page }) => {
+  await login(page, "faculty");
+  await page.goto("/settings");
+  await expect(page.getByText("Demo Teacher").first()).toBeVisible();
+  const current = page.getByLabel("Current password");
+  const next = page.getByLabel("New password");
+  const save = page.getByRole("button", { name: "Update password" });
+  await save.click();
+  await expect(current).toHaveAttribute("aria-invalid", "true");
+  await expect(current).toHaveAccessibleDescription("Enter the current password.");
+  await expect(next).toHaveAttribute("aria-invalid", "true");
+  await expect(next).toHaveAccessibleDescription("Use at least 6 characters.");
+  await expect(page.getByText("Enter the current password.")).toBeVisible();
+
+  await current.fill("wrong sample words");
+  await next.fill("new sample words");
+  await save.click();
+  const refused = "The current password is wrong.";
+  await expect(page.getByRole("alert").filter({ hasText: refused })).toBeVisible();
+  await expect(current).toHaveAttribute("aria-invalid", "true");
+  await expect(current).toHaveAccessibleDescription(refused);
+  await expect(next).not.toHaveAttribute("aria-invalid", "true");
+
+  // A request that never arrives says nothing about what was typed.
+  await page.route("**/api/harness/settings/password", (route) => route.abort());
+  await save.click();
+  await expect(page.getByRole("alert").filter({ hasText: /fetch/i })).toBeVisible();
+  await expect(page.locator("form [aria-invalid=true]")).toHaveCount(0);
+});
+
+test("a pending or declined account, or a lost request, marks no login field", async ({ page }) => {
+  await page.goto("/login");
+  await expect(page.locator('[data-mp-id="login-form"]')).toHaveCSS("opacity", "1");
+  await page.getByLabel("Username").fill("sample");
+  await page.getByLabel("Password").fill("sample words");
+  const messages = ["Your school's admin still needs to approve this account.", "Your school's admin declined this account."];
+  for (const error of messages) {
+    await page.route("**/api/auth/login", (route) => route.fulfill({ status: 403, json: { error } }));
+    await page.getByRole("button", { name: "Log in" }).click();
+    await expect(page.getByRole("alert").filter({ hasText: error })).toBeVisible();
+    await expect(page.locator("form [aria-invalid=true]")).toHaveCount(0);
+  }
+  await page.route("**/api/auth/login", (route) => route.abort());
+  await page.getByRole("button", { name: "Log in" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: /fetch/i })).toBeVisible();
+  await expect(page.locator("form [aria-invalid=true]")).toHaveCount(0);
+});
+
+test("login says where it runs", async ({ page }) => {
+  await page.goto("/login");
+  await expect(page.getByText("Runs on your school's server", { exact: true })).toBeVisible();
+});

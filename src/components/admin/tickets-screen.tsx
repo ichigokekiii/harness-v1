@@ -116,25 +116,26 @@ export function TicketsScreen({ kind }: { kind?: string }) {
             { key: "open", label: "Open", count: groups.open.length, urgent: true },
             { key: "done", label: "Resolved", count: groups.done.length },
           ]}
-        />
-        <DataTable
-          key={tab}
-          label={tab === "open" ? "Open tickets" : "Resolved tickets"}
-          rows={groups[tab]}
-          columns={columns}
-          rowKey={(ticket) => ticket.id}
-          loading={query.isLoading}
-          error={query.isError}
-          onRetry={() => void query.refetch()}
-          defaultSort={{ key: "from", dir: -1 }}
-          search={{ placeholder: "Search tickets", text: (ticket) => `${ticket.title} ${ticket.detail} ${ticket.openedBy}` }}
-          filters={[
-            { label: "Missing document", test: (ticket) => ticket.kind === "missing_document" },
-            { label: "Retirement request", test: (ticket) => ticket.kind === "retirement" },
-          ]}
-          initialFilter={kind === "retirement" ? "Retirement request" : kind === "missing_document" ? "Missing document" : undefined}
-          empty={tab === "open" ? { title: "No open tickets", body: "Missing-document reports and retirement requests from faculty show up here." } : { title: "Nothing resolved yet" }}
-        />
+        >
+          <DataTable
+            key={tab}
+            label={tab === "open" ? "Open tickets" : "Resolved tickets"}
+            rows={groups[tab]}
+            columns={columns}
+            rowKey={(ticket) => ticket.id}
+            loading={query.isLoading}
+            error={query.isError}
+            onRetry={() => void query.refetch()}
+            defaultSort={{ key: "from", dir: -1 }}
+            search={{ placeholder: "Search tickets", text: (ticket) => `${ticket.title} ${ticket.detail} ${ticket.openedBy}` }}
+            filters={[
+              { label: "Missing document", test: (ticket) => ticket.kind === "missing_document" },
+              { label: "Retirement request", test: (ticket) => ticket.kind === "retirement" },
+            ]}
+            initialFilter={kind === "retirement" ? "Retirement request" : kind === "missing_document" ? "Missing document" : undefined}
+            empty={tab === "open" ? { title: "No open tickets", body: "Missing-document reports and retirement requests from faculty show up here." } : { title: "Nothing resolved yet" }}
+          />
+        </Tabs>
         <ConfirmDialog
           open={Boolean(retiring)}
           title={`${retiring?.title ?? "Retire the document"}?`}

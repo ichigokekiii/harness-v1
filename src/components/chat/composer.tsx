@@ -82,11 +82,11 @@ export function Composer({
   useEffect(() => {
     if (!streaming) return;
     function onKey(event: KeyboardEvent) {
-      // An open dialog, source sheet or menu takes the first Esc; the next one stops the answer. A row menu (a popover) is always in the
-      // page, so only one that is open counts.
+      // An open dialog, source sheet, source preview or menu takes the first Esc; the next one stops the answer. A row menu (a popover) is
+      // always in the page, so only one that is open counts. The preview is in the page only while it shows.
       // Esc in some other text box (renaming a chat in the sidebar) belongs to that box.
       if (event.target instanceof HTMLInputElement) return;
-      if (event.key === "Escape" && !document.querySelector("dialog[open], [role=dialog], [role=menu]:not([popover]), [role=menu]:popover-open")) onStop();
+      if (event.key === "Escape" && !document.querySelector("dialog[open], [role=dialog], [role=tooltip], [role=menu]:not([popover]), [role=menu]:popover-open")) onStop();
     }
     // Capture: read the page before the sheet's own Esc handler has closed it.
     window.addEventListener("keydown", onKey, true);

@@ -94,3 +94,40 @@ test("chat fits at 1280px", async ({ page }) => {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
   expect(overflow).toBeFalsy();
 });
+
+test("Space home and forms show a skeleton while they load, and no empty state", async ({ page }) => {
+  await login(page, "faculty");
+  const screens = [
+    { path: "/space", api: "**/api/harness/boards", label: "Loading boards" },
+    { path: "/forms", api: "**/api/harness/forms", label: "Loading forms" },
+    { path: "/forms/form-leave", api: "**/api/harness/forms/form-leave", label: "Loading the form" },
+  ];
+  for (const { path, api, label } of screens) {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route(api, async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.goto(path);
+    const loading = page.getByRole("status").filter({ hasText: label });
+    await expect(loading.locator(".animate-pulse").first(), path).toBeVisible();
+    await expect(page.getByText(/^No (forms|boards yet)$/), path).toHaveCount(0);
+    release();
+    await expect(loading, path).toHaveCount(0);
+    await page.unroute(api);
+  }
+});
+
+test("a forms list that cannot load says so, and Try again loads it", async ({ page }) => {
+  await login(page, "faculty");
+  await page.route("**/api/harness/forms", (route) => route.abort());
+  await page.goto("/forms");
+  // The query client retries three times before it gives up, about seven seconds.
+  const alert = page.getByRole("alert").filter({ hasText: "Couldn't load this" });
+  await expect(alert).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText("No forms", { exact: true })).toHaveCount(0);
+  await page.unroute("**/api/harness/forms");
+  await alert.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByText("Leave form (sample)").first()).toBeVisible();
+});

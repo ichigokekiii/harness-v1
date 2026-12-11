@@ -282,3 +282,172 @@ test("the login form takes a pasted password and names its fields for autofill",
   await password.press("ControlOrMeta+v");
   await expect(password).toHaveValue("pasted sample words");
 });
+
+test.describe("Menus and tabs", () => {
+  /** What Tab or Shift+Tab reaches from `from`, with no menu open. */
+  async function neighbour(page: Page, from: Locator, key: "Tab" | "Shift+Tab") {
+    await from.focus();
+    await page.keyboard.press(key);
+    return page.evaluateHandle(() => document.activeElement);
+  }
+  const isFocused = (page: Page, node: unknown) => page.evaluate((element) => element === document.activeElement, node);
+
+  test("every tab names the panel it controls", async ({ page }) => {
+    const screens = [
+      { as: "admin", path: "/admin/people" },
+      { as: "admin", path: "/admin/tickets" },
+      { as: "admin", path: "/admin/queue" },
+      { as: "superadmin", path: "/super-admin/accounts" },
+      { as: "faculty", path: "/library" },
+    ];
+    for (const { as, path } of screens) {
+      await login(page, as);
+      await page.goto(path);
+      const tabs = page.getByRole("tab");
+      const panel = page.getByRole("tabpanel");
+      await expect(panel, path).toHaveCount(1);
+      const id = (await panel.getAttribute("id")) ?? "no panel id";
+      expect(await tabs.count(), path).toBeGreaterThan(1);
+      for (const tab of await tabs.all()) await expect(tab, path).toHaveAttribute("aria-controls", id);
+      await expect(panel, path).toHaveAttribute("aria-labelledby", (await page.getByRole("tab", { selected: true }).getAttribute("id")) ?? "no tab id");
+    }
+  });
+
+  test("Home and End go to the first and last tab, and the panel follows", async ({ page }) => {
+    await login(page, "admin");
+    await page.goto("/admin/people");
+    const tabs = page.getByRole("tablist", { name: "People" }).getByRole("tab");
+    const panel = page.getByRole("tabpanel");
+    await expect(panel.getByRole("table", { name: "Active people" })).toBeVisible();
+    await tabs.first().focus();
+    await page.keyboard.press("End");
+    await expect(tabs.last()).toBeFocused();
+    await expect(tabs.last()).toHaveAttribute("aria-selected", "true");
+    await expect(panel).toHaveAccessibleName(/^Disabled/);
+    await page.keyboard.press("Home");
+    await expect(tabs.first()).toBeFocused();
+    await expect(tabs.first()).toHaveAttribute("aria-selected", "true");
+    await expect(panel).toHaveAccessibleName(/^Active/);
+  });
+
+  test("a row menu is one Tab stop: arrows move in it and Tab closes it", async ({ page }) => {
+    await login(page, "admin");
+    await page.goto("/admin/documents");
+    const opener = page.getByRole("button", { name: "More actions for Sample Lab Safety" });
+    await expect(opener).toBeVisible();
+    const after = await neighbour(page, opener, "Tab");
+    const before = await neighbour(page, opener, "Shift+Tab");
+    const menu = page.getByRole("menu", { name: "More actions for Sample Lab Safety" });
+    const items = menu.getByRole("menuitem");
+    const open = async () => {
+      await opener.focus();
+      await page.keyboard.press("Enter");
+      await expect(items.first()).toBeFocused();
+    };
+    await open();
+    for (const item of await items.all()) await expect(item).toHaveAttribute("tabindex", "-1");
+    await page.keyboard.press("ArrowDown");
+    await expect(items.nth(1)).toBeFocused();
+    await page.keyboard.press("End");
+    await expect(items.last()).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(items.first()).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(items.last()).toBeFocused();
+    await page.keyboard.press("Home");
+    await expect(items.first()).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(menu).toBeHidden();
+    expect(await isFocused(page, after), "Tab goes on from the opener").toBe(true);
+    await open();
+    await page.keyboard.press("Shift+Tab");
+    await expect(menu).toBeHidden();
+    expect(await isFocused(page, before), "Shift+Tab goes back from the opener").toBe(true);
+  });
+
+  test("the account menu takes focus, moves by arrows and closes on Tab", async ({ page }) => {
+    await login(page, "faculty");
+    await page.goto("/library");
+    const account = accountButton(sidebar(page));
+    const menu = sidebar(page).getByRole("menu");
+    const items = menu.getByRole("menuitem");
+    const open = async () => {
+      await account.focus();
+      await page.keyboard.press("Enter");
+      await expect(items.first()).toBeFocused();
+    };
+    await open();
+    await expect(items).toHaveText(["Settings", "Keyboard shortcuts", "Log out"]);
+    for (const item of await items.all()) await expect(item).toHaveAttribute("tabindex", "-1");
+    await page.keyboard.press("ArrowDown");
+    await expect(items.nth(1)).toBeFocused();
+    await page.keyboard.press("End");
+    await expect(items.last()).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(items.first()).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(items.last()).toBeFocused();
+    await page.keyboard.press("Home");
+    await expect(items.first()).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(menu).toHaveCount(0);
+    await expect(sidebar(page).getByRole("button", { name: /^Switch to (dark|light) theme$/ })).toBeFocused();
+    await open();
+    await page.keyboard.press("Shift+Tab");
+    await expect(menu).toHaveCount(0);
+    await expect(account).not.toBeFocused();
+    await open();
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(account).toBeFocused();
+  });
+
+  test("the thumbs-down reasons work from the keyboard and focus stays on the thumb", async ({ page }) => {
+    await login(page, "faculty");
+    await page.goto("/chat/thread-ecosystems");
+    const bad = page.getByRole("button", { name: "Bad answer" });
+    await expect(bad).toHaveAttribute("aria-expanded", "false");
+    const after = await neighbour(page, bad, "Tab");
+    const menu = page.getByRole("menu", { name: "Why was it not helpful?" });
+    const items = menu.getByRole("menuitem");
+    const open = async () => {
+      await bad.focus();
+      await page.keyboard.press("Enter");
+      await expect(items.first()).toBeFocused();
+      await expect(bad).toHaveAttribute("aria-expanded", "true");
+    };
+    await open();
+    for (const item of await items.all()) await expect(item).toHaveAttribute("tabindex", "-1");
+    await page.keyboard.press("ArrowDown");
+    await expect(items.nth(1)).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(bad).toBeFocused();
+    await expect(bad).toHaveAttribute("aria-expanded", "false");
+    await open();
+    await page.keyboard.press("Tab");
+    await expect(menu).toHaveCount(0);
+    expect(await isFocused(page, after), "Tab goes on from the thumb").toBe(true);
+    // The save is held, so the focus is read while it is still on its way.
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route("**/feedback", async (route) => {
+      await held;
+      await route.continue();
+    });
+    await open();
+    await page.keyboard.press("End");
+    await page.keyboard.press("Enter");
+    await expect(menu).toHaveCount(0);
+    await expect(bad).toHaveAttribute("aria-pressed", "true");
+    await expect(bad).toHaveAttribute("aria-disabled", "true");
+    await expect(bad).toBeFocused();
+    release();
+    await expect(page.getByRole("status").filter({ hasText: /^Thanks\.$/ })).toBeVisible();
+    await expect(bad).not.toHaveAttribute("aria-disabled", "true");
+    await expect(bad).toBeFocused();
+    // Rated down, the thumb takes the rating back and opens nothing.
+    await expect(bad).not.toHaveAttribute("aria-haspopup", /.*/);
+    await expect(bad).not.toHaveAttribute("aria-expanded", /.*/);
+  });
+});

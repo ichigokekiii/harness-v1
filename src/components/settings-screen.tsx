@@ -4,10 +4,10 @@ import { Key, Moon, Sun } from "@phosphor-icons/react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation } from "@tanstack/react-query";
 import { useTheme } from "next-themes";
-import { useState, useSyncExternalStore } from "react";
+import { useId, useState, useSyncExternalStore } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
-import { call } from "@/api/client";
+import { ApiError, call } from "@/api/client";
 import { useToast } from "@/components/providers";
 import { Panel, Shell, useMe } from "@/components/shell";
 import { roleLabel } from "@/lib/domain";
@@ -17,6 +17,28 @@ const schema = z.object({
   current: z.string().min(1, "Enter the current password."),
   next: z.string().min(6, "Use at least 6 characters."),
 });
+
+/** A password box and the line under it, which stays in the page while empty so a screen reader hears what arrives. */
+function PasswordField({ label, error, alertId, ...input }: React.ComponentProps<"input"> & { label: string; error?: string; alertId?: string }) {
+  const errorId = useId();
+  return (
+    <div>
+      <label className="block text-sm">
+        {label}
+        <input
+          className="mt-1 min-h-9 w-full rounded-control border border-field px-3"
+          type="password"
+          aria-invalid={error || alertId ? true : undefined}
+          aria-describedby={[error ? errorId : null, alertId].filter(Boolean).join(" ") || undefined}
+          {...input}
+        />
+      </label>
+      <span id={errorId} className={error ? "mt-1 block text-sm text-danger" : "block"} aria-live="polite">
+        {error}
+      </span>
+    </div>
+  );
+}
 
 export function SettingsScreen() {
   const me = useMe();
@@ -33,6 +55,9 @@ export function SettingsScreen() {
     onSuccess: () => toast.push("Password updated."),
   });
   const dark = ready && resolvedTheme === "dark";
+  const refusalId = useId();
+  // The server's one refusal of a well-formed request is a wrong current password.
+  const refused = save.error instanceof ApiError && save.error.status === 400;
   const [themeSpin, setThemeSpin] = useState(false);
   const schoolOn = useSyncExternalStore(subscribeSchoolColors, readSchoolColors, () => false);
   const schoolId = me.data?.institutionId ?? null;
@@ -61,19 +86,13 @@ export function SettingsScreen() {
         </section>
         <form
           className="mt-4 max-w-lg space-y-3 rounded-panel border border-line bg-panel p-4"
-          onSubmit={form.handleSubmit((values) => save.mutate(values))}
+          // An answer from the last try must not stay beside what is wrong with this one.
+          onSubmit={form.handleSubmit((values) => save.mutate(values), () => save.reset())}
         >
           <h2 className="text-sm font-medium">Password</h2>
-          <label className="block text-sm">
-            Current password
-            <input className="mt-1 min-h-9 w-full rounded-control border border-field px-3" type="password" autoComplete="current-password" {...form.register("current")} />
-          </label>
-          <label className="block text-sm">
-            New password
-            <input className="mt-1 min-h-9 w-full rounded-control border border-field px-3" type="password" autoComplete="new-password" {...form.register("next")} />
-          </label>
-          {form.formState.errors.next ? <p className="text-sm text-danger">{form.formState.errors.next.message}</p> : null}
-          {save.isError ? <p className="text-sm text-danger">{save.error.message}</p> : null}
+          <PasswordField label="Current password" autoComplete="current-password" error={form.formState.errors.current?.message} alertId={refused ? refusalId : undefined} {...form.register("current")} />
+          <PasswordField label="New password" autoComplete="new-password" error={form.formState.errors.next?.message} {...form.register("next")} />
+          {save.isError ? <p id={refusalId} className="text-sm text-danger" role="alert">{save.error.message}</p> : null}
           {save.isSuccess ? <p className="text-sm" role="status">Password updated.</p> : null}
           <button className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-4 text-sm font-medium text-primary-ink disabled:opacity-60" type="submit" disabled={save.isPending}>
             <Key size={16} />

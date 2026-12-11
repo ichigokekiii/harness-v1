@@ -192,7 +192,9 @@ export function KitShowcase() {
             { key: "pending", label: "Pending", count: 2, urgent: true },
             { key: "disabled", label: "Disabled", count: 1 },
           ]}
-        />
+        >
+          <p className="mb-3 text-13 text-secondary">Showing {tab} people.</p>
+        </Tabs>
         <Button variant="secondary" onClick={() => setDrawer(true)}>
           Invite person
         </Button>

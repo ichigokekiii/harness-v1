@@ -208,23 +208,24 @@ export function PeopleScreen({ initialTab }: { initialTab?: string }) {
             { key: "pending", label: "Pending", count: groups.pending.length, urgent: true },
             { key: "disabled", label: "Disabled", count: groups.disabled.length },
           ]}
-        />
-        <DataTable
-          key={tab}
-          label={`${tab[0].toUpperCase()}${tab.slice(1)} people`}
-          rows={groups[tab]}
-          columns={columns[tab]}
-          rowKey={(row) => row.id}
-          loading={query.isLoading}
-          error={query.isError}
-          onRetry={() => void query.refetch()}
-          search={{ placeholder: "Search people", text: (row) => `${row.name} ${row.email} ${row.department}` }}
-          empty={
-            tab === "pending"
-              ? { title: "No one is waiting", body: "New sign-ups for your school appear here." }
-              : { title: tab === "active" ? "No one yet" : "No disabled accounts", body: tab === "active" ? "Invite your first teacher." : undefined }
-          }
-        />
+        >
+          <DataTable
+            key={tab}
+            label={`${tab[0].toUpperCase()}${tab.slice(1)} people`}
+            rows={groups[tab]}
+            columns={columns[tab]}
+            rowKey={(row) => row.id}
+            loading={query.isLoading}
+            error={query.isError}
+            onRetry={() => void query.refetch()}
+            search={{ placeholder: "Search people", text: (row) => `${row.name} ${row.email} ${row.department}` }}
+            empty={
+              tab === "pending"
+                ? { title: "No one is waiting", body: "New sign-ups for your school appear here." }
+                : { title: tab === "active" ? "No one yet" : "No disabled accounts", body: tab === "active" ? "Invite your first teacher." : undefined }
+            }
+          />
+        </Tabs>
         <p className="mt-3 text-12 text-muted">Only people at your school appear here. Other schools and super admins never show in this list.</p>
 
         <Drawer open={inviting} title="Invite person" onClose={() => setInviting(false)}>

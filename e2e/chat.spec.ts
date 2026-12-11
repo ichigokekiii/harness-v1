@@ -441,6 +441,33 @@ test.describe("chat", () => {
       await expect(page.getByText("Stopped", { exact: true })).toBeVisible();
     });
 
+    test("Esc on a source preview closes only the preview, and the answer goes on", async ({ page }) => {
+      await login(page, "faculty");
+      await page.goto("/chat/thread-ecosystems?pace=500");
+      await page.getByLabel("Message").fill("Tell me more about ecosystems.");
+      await page.getByRole("button", { name: "Send" }).click();
+      const stop = page.getByRole("button", { name: "Stop" });
+      await expect(stop).toBeVisible();
+      const answer = page.locator("article").last();
+      const marker = page.getByRole("button", { name: /^Source 1, / }).first();
+      const preview = page.getByRole("tooltip");
+      // Scrolling to the marker closes a preview, so hover again until one stays.
+      await expect(async () => {
+        await page.mouse.move(0, 0);
+        await marker.hover();
+        await expect(preview).toBeVisible({ timeout: 500 });
+      }).toPass();
+      await page.keyboard.press("Escape");
+      await expect(preview).toHaveCount(0);
+      // Wait for the answer to change before reading it: a stop changes it too, so a stopped one cannot slip by.
+      const before = (await answer.textContent()) ?? "";
+      await expect.poll(async () => (await answer.textContent()) ?? "").not.toBe(before);
+      await expect(page.getByText("Stopped", { exact: true })).toHaveCount(0);
+      await expect(stop).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.getByText("Stopped", { exact: true })).toBeVisible();
+    });
+
     test("a saved chat opens at the top, and only a sent question follows the bottom", async ({ page }) => {
       await page.setViewportSize({ width: 375, height: 600 });
       await login(page, "faculty");

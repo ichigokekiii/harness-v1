@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { call } from "@/api/client";
 import { useToast } from "@/components/providers";
+import { Skeleton } from "@/components/ui";
 import { Panel, Shell, StateMessage } from "@/components/shell";
 import { SpaceBoardCard } from "@/components/space/space-board-card";
 import { ATTACH_REFUSED_NOTE } from "@/components/space/space-utils";
@@ -180,7 +181,20 @@ export function SpaceHome() {
           <h2 id="space-recent" className={headingClass}>
             Recent boards
           </h2>
-          {boards.isLoading ? <p className="text-14 text-muted" role="status">Loading boards</p> : null}
+          {boards.isLoading ? (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" role="status">
+              <span className="sr-only">Loading boards</span>
+              {[0, 1, 2].map((card) => (
+                <div key={card} className="overflow-hidden rounded-panel border border-line bg-panel">
+                  <Skeleton className="aspect-video w-full rounded-none" />
+                  <div className="px-3.5 py-3">
+                    <Skeleton className="h-4 w-2/3" />
+                    <Skeleton className="mt-2 h-3 w-1/2" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : null}
           {boards.isError ? <StateMessage title="Boards unavailable" body="Try again." onRetry={() => void boards.refetch()} /> : null}
           <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {recent.map((board) => (

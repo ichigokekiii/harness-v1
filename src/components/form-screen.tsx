@@ -11,7 +11,7 @@ import { call } from "@/api/client";
 import { FileCard } from "@/components/file-card";
 import { useToast } from "@/components/providers";
 import { Panel, Shell, StateMessage } from "@/components/shell";
-import { Button, buttonClass, Field } from "@/components/ui";
+import { Button, buttonClass, ErrorState, Field, Skeleton } from "@/components/ui";
 import type { FormDraft } from "@/lib/domain";
 
 export function FormsHome() {
@@ -19,8 +19,19 @@ export function FormsHome() {
   return (
     <Shell>
       <Panel title="Forms">
-        {query.isLoading ? <p role="status">Loading forms</p> : null}
-        {(query.data?.forms.length ?? 0) === 0 ? <StateMessage title="No forms" body="A scanned form will show up here." /> : null}
+        {query.isLoading ? (
+          <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3" role="status">
+            <span className="sr-only">Loading forms</span>
+            {[0, 1, 2].map((card) => (
+              <div key={card}>
+                <Skeleton className="h-44 w-full rounded-xl" />
+                <Skeleton className="mt-2 h-4 w-2/3" />
+              </div>
+            ))}
+          </div>
+        ) : null}
+        {query.isError && !query.data ? <ErrorState onRetry={() => void query.refetch()} /> : null}
+        {query.data?.forms.length === 0 ? <StateMessage title="No forms" body="A scanned form will show up here." /> : null}
         <ul className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
           {(query.data?.forms ?? []).map((form) => (
             <li key={form.id} className="min-w-0">
@@ -95,7 +106,17 @@ export function FormEditor({ id }: { id: string }) {
   return (
     <Shell>
       <Panel title={form?.title ?? "Form"}>
-        {query.isLoading ? <p role="status">Loading the form</p> : null}
+        {query.isLoading ? (
+          <div className="grid items-start gap-6 lg:grid-cols-2" role="status">
+            <span className="sr-only">Loading the form</span>
+            <Skeleton className="aspect-[540/700] w-full rounded-lg" />
+            <div className="space-y-3">
+              {[0, 1, 2, 3].map((row) => (
+                <Skeleton key={row} className="h-14 w-full" />
+              ))}
+            </div>
+          </div>
+        ) : null}
         {query.isError ? <StateMessage title="Form missing" body="Open the form list." /> : null}
         {form ? (
           <div className="grid items-start gap-6 lg:grid-cols-2">

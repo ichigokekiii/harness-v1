@@ -4,12 +4,13 @@ import { ArrowsClockwise, CaretLeft, CaretRight, Check, Copy, PencilSimple, Thum
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useToast } from "@/components/providers";
 import { Button } from "@/components/ui/button";
+import { focusMenuItem, menuKeys } from "@/components/ui/menu-keys";
 import { feedbackReasons } from "@/lib/audit";
 import { cn } from "@/lib/cn";
 import type { ChatMessage, Citation, FeedbackReason } from "@/lib/domain";
 import { copyWithSources } from "@/lib/markdown-citations";
 
-const iconButton = "inline-flex size-8 items-center justify-center rounded-lg text-muted hover:bg-soft hover:text-ink disabled:pointer-events-none disabled:opacity-40";
+const iconButton = "inline-flex size-8 items-center justify-center rounded-lg text-muted hover:bg-soft hover:text-ink disabled:pointer-events-none disabled:opacity-40 aria-disabled:pointer-events-none aria-disabled:opacity-40";
 
 /** `‹ 2/2 ›` under an answer that was regenerated. Earlier versions are read-only. */
 export function VersionPager({ index, total, onChange }: { index: number; total: number; onChange: (index: number) => void }) {
@@ -37,6 +38,7 @@ export type AnswerFeedback = {
 /**
  * Thumbs under a saved answer. A thumbs up sends at once. A thumbs down asks for a reason first. The active thumb takes
  * the rating back. The reason picker is a native popover, so it sits in the top layer and the chat column cannot clip it.
+ * While a rating is saving the thumbs are aria-disabled, not disabled: a disabled button drops the focus it holds.
  */
 function FeedbackButtons({ rating, onRate, disabled }: AnswerFeedback) {
   const id = useId();
@@ -44,14 +46,6 @@ function FeedbackButtons({ rating, onRate, disabled }: AnswerFeedback) {
   const menu = useRef<HTMLDivElement>(null);
   // The menu is only in the page while it is open: the composer reads an open `[role=menu]` to let Esc close it before Esc stops a stream.
   const [open, setOpen] = useState(false);
-
-  // Shown and placed in the same frame, so it never flashes at the page corner.
-  useLayoutEffect(() => {
-    if (!open) return;
-    menu.current?.showPopover();
-    place();
-    focusItem(1);
-  }, [open]);
 
   function place() {
     const anchor = down.current?.getBoundingClientRect();
@@ -63,12 +57,13 @@ function FeedbackButtons({ rating, onRate, disabled }: AnswerFeedback) {
     panel.style.top = below + panel.offsetHeight > window.innerHeight - 8 ? `${Math.max(8, anchor.top - panel.offsetHeight - 4)}px` : `${below}px`;
   }
 
-  function focusItem(step: number) {
-    const options = [...(menu.current?.querySelectorAll<HTMLButtonElement>("[role=menuitem]") ?? [])];
-    if (!options.length) return;
-    const index = options.indexOf(document.activeElement as HTMLButtonElement);
-    options[(index + step + options.length) % options.length]?.focus();
-  }
+  // Shown and placed in the same frame, so it never flashes at the page corner.
+  useLayoutEffect(() => {
+    if (!open) return;
+    menu.current?.showPopover();
+    place();
+    focusMenuItem(menu.current, "first");
+  }, [open]);
 
   return (
     <>
@@ -78,8 +73,10 @@ function FeedbackButtons({ rating, onRate, disabled }: AnswerFeedback) {
         aria-label="Good answer"
         aria-pressed={rating === "up"}
         title="Good answer"
-        disabled={disabled}
-        onClick={() => onRate(rating === "up" ? null : "up")}
+        aria-disabled={disabled || undefined}
+        onClick={() => {
+          if (!disabled) onRate(rating === "up" ? null : "up");
+        }}
       >
         <ThumbsUp size={16} weight={rating === "up" ? "fill" : "regular"} />
       </button>
@@ -89,10 +86,12 @@ function FeedbackButtons({ rating, onRate, disabled }: AnswerFeedback) {
         type="button"
         aria-label="Bad answer"
         aria-pressed={rating === "down"}
-        aria-haspopup="menu"
+        aria-haspopup={rating === "down" ? undefined : "menu"}
+        aria-expanded={rating === "down" ? undefined : open}
         title="Bad answer"
-        disabled={disabled}
+        aria-disabled={disabled || undefined}
         onClick={() => {
+          if (disabled) return;
           if (rating === "down") onRate(null);
           else setOpen(true);
         }}
@@ -111,22 +110,19 @@ function FeedbackButtons({ rating, onRate, disabled }: AnswerFeedback) {
             // Esc or a click outside closed it.
             if ((event as unknown as { newState: string }).newState === "closed") setOpen(false);
           }}
-          onKeyDown={(event) => {
-            if (event.key === "ArrowDown") {
-              event.preventDefault();
-              focusItem(1);
-            }
-            if (event.key === "ArrowUp") {
-              event.preventDefault();
-              focusItem(-1);
-            }
-          }}
+          onKeyDown={(event) =>
+            menuKeys(event, () => {
+              down.current?.focus();
+              setOpen(false);
+            })
+          }
         >
           {(Object.keys(feedbackReasons) as FeedbackReason[]).map((reason) => (
             <button
               key={reason}
               type="button"
               role="menuitem"
+              tabIndex={-1}
               className="flex h-9 w-full items-center rounded-lg px-2.5 text-left text-14 hover:bg-soft focus-visible:bg-soft focus-visible:outline-none"
               onClick={() => {
                 setOpen(false);

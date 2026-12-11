@@ -8,6 +8,7 @@ import { call } from "@/api/client";
 import { FileCard } from "@/components/file-card";
 import { useToast } from "@/components/providers";
 import { Panel, Shell } from "@/components/shell";
+import { ErrorState } from "@/components/ui";
 import type { EvalAttempt, EvalTask } from "@/lib/domain";
 
 function outcomeDetail(attempt: EvalAttempt | undefined, live: boolean, elapsed: number) {
@@ -70,48 +71,54 @@ export function EvalScreen() {
           </Link>
         }
       >
-        <label className="mb-6 block max-w-sm text-sm">
-          Participant id, optional
-          <input className="mt-1 min-h-9 w-full rounded-control border border-field bg-panel px-3" value={participant} onChange={(event) => setParticipant(event.target.value)} />
-        </label>
-        {running ? <p role="status" className="sr-only">{`Timer ${elapsed} seconds`}</p> : null}
-        <ul className="grid gap-x-5 gap-y-6 sm:grid-cols-2 xl:grid-cols-3">
-          {tasks.map((task) => {
-            const attempt = attempts.find((item) => item.taskId === task.id);
-            const live = running === task.id;
-            return (
-              <li key={task.id} className="min-w-0">
-                <FileCard title={task.title} detail={outcomeDetail(attempt, live, elapsed)} preview={task.prompt} />
-                <div className="mt-2 flex flex-wrap items-center gap-1 px-0.5">
-                  <button
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-13 text-secondary hover:bg-soft hover:text-ink"
-                    type="button"
-                    onClick={(event) => {
-                      setRunning(task.id);
-                      setStarted(event.timeStamp);
-                      setNow(event.timeStamp);
-                    }}
-                  >
-                    <Play size={15} />
-                    Start
-                  </button>
-                  <button className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-13 text-secondary hover:bg-soft hover:text-ink disabled:opacity-60" type="button" disabled={save.isPending} onClick={(event) => finish(task.id, "success", event.timeStamp)}>
-                    <Check size={15} />
-                    Success
-                  </button>
-                  <button className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-13 text-secondary hover:bg-soft hover:text-ink disabled:opacity-60" type="button" disabled={save.isPending} onClick={(event) => finish(task.id, "skip", event.timeStamp)}>
-                    <FastForward size={15} />
-                    Skip
-                  </button>
-                  <button className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-13 text-secondary hover:bg-soft hover:text-ink disabled:opacity-60" type="button" disabled={save.isPending} onClick={(event) => finish(task.id, "timeout", event.timeStamp)}>
-                    <Hourglass size={15} />
-                    Timeout
-                  </button>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
+        {query.isError && !query.data ? (
+          <ErrorState onRetry={() => void query.refetch()} />
+        ) : (
+          <>
+            <label className="mb-6 block max-w-sm text-sm">
+              Participant id, optional
+              <input className="mt-1 min-h-9 w-full rounded-control border border-field bg-panel px-3" value={participant} onChange={(event) => setParticipant(event.target.value)} />
+            </label>
+            {running ? <p role="status" className="sr-only">{`Timer ${elapsed} seconds`}</p> : null}
+            <ul className="grid gap-x-5 gap-y-6 sm:grid-cols-2 xl:grid-cols-3">
+              {tasks.map((task) => {
+                const attempt = attempts.find((item) => item.taskId === task.id);
+                const live = running === task.id;
+                return (
+                  <li key={task.id} className="min-w-0">
+                    <FileCard title={task.title} detail={outcomeDetail(attempt, live, elapsed)} preview={task.prompt} />
+                    <div className="mt-2 flex flex-wrap items-center gap-1 px-0.5">
+                      <button
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-13 text-secondary hover:bg-soft hover:text-ink"
+                        type="button"
+                        onClick={(event) => {
+                          setRunning(task.id);
+                          setStarted(event.timeStamp);
+                          setNow(event.timeStamp);
+                        }}
+                      >
+                        <Play size={15} />
+                        Start
+                      </button>
+                      <button className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-13 text-secondary hover:bg-soft hover:text-ink disabled:opacity-60" type="button" disabled={save.isPending} onClick={(event) => finish(task.id, "success", event.timeStamp)}>
+                        <Check size={15} />
+                        Success
+                      </button>
+                      <button className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-13 text-secondary hover:bg-soft hover:text-ink disabled:opacity-60" type="button" disabled={save.isPending} onClick={(event) => finish(task.id, "skip", event.timeStamp)}>
+                        <FastForward size={15} />
+                        Skip
+                      </button>
+                      <button className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-13 text-secondary hover:bg-soft hover:text-ink disabled:opacity-60" type="button" disabled={save.isPending} onClick={(event) => finish(task.id, "timeout", event.timeStamp)}>
+                        <Hourglass size={15} />
+                        Timeout
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        )}
       </Panel>
     </Shell>
   );

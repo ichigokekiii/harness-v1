@@ -215,58 +215,59 @@ export function QueueScreen({ band, ageFilter, forTicket }: { band?: string; age
             { key: "review", label: "Needs review", count: waiting.length, urgent: true },
             { key: "passed", label: "Passed", count: passed.length },
           ]}
-        />
-        {tab === "review" ? (
-          <DataTable
-            key={`review-${band ?? ""}`}
-            label="Pages waiting for review"
-            rows={shown}
-            columns={columns(now, false)}
-            rowKey={(item) => item.id}
-            rowLabel={(item) => item.title}
-            loading={query.isLoading}
-            error={query.isError}
-            onRetry={() => void query.refetch()}
-            search={{ placeholder: "Search documents", text: (item) => `${item.title} ${item.uploadedBy}` }}
-            filters={[
-              { label: "Needs a person", test: (item) => bandOf(item) === "person" },
-              { label: "Quick check", test: (item) => bandOf(item) === "quick" },
-              { label: "Flagged", test: (item) => item.flags.length > 0 },
-            ]}
-            initialFilter={band === "person" ? "Needs a person" : band === "quick" ? "Quick check" : undefined}
-            toolbar={
-              ageFilter && ageFilter in ageLabels ? (
-                <Link className="inline-flex h-8 items-center gap-1.5 rounded-full border border-ink bg-primary px-3 text-13 text-primary-ink" href="/admin/queue">
-                  {ageLabels[ageFilter as AgeBucket]}
-                  <X size={12} aria-hidden />
-                  <span className="sr-only">Clear the age filter</span>
-                </Link>
-              ) : null
-            }
-            canSelect={canBulkApprove}
-            bulkActions={(selected, clear) => (
-              <Button size="sm" variant="secondary" onClick={() => setConfirm({ items: selected, clear })}>
-                Approve {selected.length}
-              </Button>
-            )}
-            empty={{
-              title: waiting.length ? "Nothing this old" : "Nothing to review",
-              body: waiting.length ? "No page in this age range is waiting." : "Pages at 95% or more are indexed on upload. Lower scores wait here for a person.",
-              action: waiting.length ? undefined : <span className="text-13 text-muted">Upload your first document with the button above.</span>,
-            }}
-          />
-        ) : (
-          <DataTable
-            key="passed"
-            label="Pages indexed on upload"
-            rows={passed}
-            columns={columns(now, true)}
-            rowKey={(item) => item.id}
-            loading={query.isLoading}
-            search={{ placeholder: "Search documents", text: (item) => item.title }}
-            empty={{ title: "Nothing passed yet", body: "Pages read at 95% or more are indexed on upload and listed here." }}
-          />
-        )}
+        >
+          {tab === "review" ? (
+            <DataTable
+              key={`review-${band ?? ""}`}
+              label="Pages waiting for review"
+              rows={shown}
+              columns={columns(now, false)}
+              rowKey={(item) => item.id}
+              rowLabel={(item) => item.title}
+              loading={query.isLoading}
+              error={query.isError}
+              onRetry={() => void query.refetch()}
+              search={{ placeholder: "Search documents", text: (item) => `${item.title} ${item.uploadedBy}` }}
+              filters={[
+                { label: "Needs a person", test: (item) => bandOf(item) === "person" },
+                { label: "Quick check", test: (item) => bandOf(item) === "quick" },
+                { label: "Flagged", test: (item) => item.flags.length > 0 },
+              ]}
+              initialFilter={band === "person" ? "Needs a person" : band === "quick" ? "Quick check" : undefined}
+              toolbar={
+                ageFilter && ageFilter in ageLabels ? (
+                  <Link className="inline-flex h-8 items-center gap-1.5 rounded-full border border-ink bg-primary px-3 text-13 text-primary-ink" href="/admin/queue">
+                    {ageLabels[ageFilter as AgeBucket]}
+                    <X size={12} aria-hidden />
+                    <span className="sr-only">Clear the age filter</span>
+                  </Link>
+                ) : null
+              }
+              canSelect={canBulkApprove}
+              bulkActions={(selected, clear) => (
+                <Button size="sm" variant="secondary" onClick={() => setConfirm({ items: selected, clear })}>
+                  Approve {selected.length}
+                </Button>
+              )}
+              empty={{
+                title: waiting.length ? "Nothing this old" : "Nothing to review",
+                body: waiting.length ? "No page in this age range is waiting." : "Pages at 95% or more are indexed on upload. Lower scores wait here for a person.",
+                action: waiting.length ? undefined : <span className="text-13 text-muted">Upload your first document with the button above.</span>,
+              }}
+            />
+          ) : (
+            <DataTable
+              key="passed"
+              label="Pages indexed on upload"
+              rows={passed}
+              columns={columns(now, true)}
+              rowKey={(item) => item.id}
+              loading={query.isLoading}
+              search={{ placeholder: "Search documents", text: (item) => item.title }}
+              empty={{ title: "Nothing passed yet", body: "Pages read at 95% or more are indexed on upload and listed here." }}
+            />
+          )}
+        </Tabs>
         <p className="mt-3 text-12 text-muted">Confidence is a sample score until OCR runs on a real scan. Bulk approve is for quick-check pages; flagged and low pages open one at a time.</p>
         <ConfirmDialog
           open={Boolean(confirm)}

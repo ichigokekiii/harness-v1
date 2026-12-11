@@ -1,3 +1,13 @@
+/** The server answered and refused. A request that never got an answer throws something else. */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
 export async function call<T>(path: string, init?: { method?: string; body?: unknown; keepalive?: boolean }): Promise<T> {
   const response = await fetch(path, {
     method: init?.method ?? "GET",
@@ -12,7 +22,7 @@ export async function call<T>(path: string, init?: { method?: string; body?: unk
   const text = await response.text();
   const data = text ? (JSON.parse(text) as T & { error?: string }) : ({} as T);
   if (!response.ok) {
-    throw new Error((data as { error?: string }).error || "Request failed.");
+    throw new ApiError((data as { error?: string }).error || "Request failed.", response.status);
   }
   return data;
 }
