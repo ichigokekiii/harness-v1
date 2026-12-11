@@ -93,6 +93,8 @@ export const states: readonly StateDef[] = [
     // An admin's search fills all three record groups.
     name: "palette-results",
     on: "admin-home",
+    // It opens from the sidebar, which a phone does not have.
+    width: 1440,
     open: async (page) => {
       await searchRow(page).click();
       const dialog = named("Command palette")(page);
@@ -213,6 +215,7 @@ export const states: readonly StateDef[] = [
     // The account menu's help, on the screen with the longest list.
     name: "help",
     on: "space-board",
+    width: 1440,
     open: async (page) => {
       await sidebarAccount(page).click();
       await page.getByRole("menuitem", { name: "Keyboard shortcuts" }).click();

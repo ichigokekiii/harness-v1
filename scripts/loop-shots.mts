@@ -51,6 +51,8 @@ for (const theme of ["light", "dark"] as const) {
           await state.open(page);
           await state.shows(page).waitFor();
         }
+        // A picture still loading would be a blank box. A lazy one below the fold never loads on its own.
+        await page.evaluate(() => Promise.all([...document.images].map((image) => ((image.loading = "eager"), image.decode().catch(() => undefined)))));
         // The dev server's own badge is not part of the app.
         await page.screenshot({ path: path.join(out, file), animations: "disabled", style: "nextjs-portal { display: none !important; }" });
         saved += 1;
