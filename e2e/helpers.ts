@@ -8,6 +8,9 @@ export async function reset(page: Page) {
   expect(response.ok()).toBeTruthy();
 }
 
+/** The sample accounts' password, as in README.md. */
+export const demoPassword = "123456";
+
 export async function login(page: Page, username: string) {
   // Leave the app first: a pending request on the old page gets a 401 once the cookie is gone, and the app
   // redirects to /login while this goto is running.
@@ -15,7 +18,7 @@ export async function login(page: Page, username: string) {
   await page.context().clearCookies();
   await page.goto("/login");
   await page.getByLabel("Username").fill(username);
-  await page.getByLabel("Password").fill("123456");
+  await page.getByLabel("Password").fill(demoPassword);
   await page.getByRole("button", { name: "Log in" }).click();
   await page.waitForURL((url) => !url.pathname.startsWith("/login"));
 }
