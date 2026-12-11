@@ -37,10 +37,26 @@ async function forward(page: Page, ms: number) {
   await committed(page);
 }
 
+/**
+ * Stops the page's clock, so a toast counts down only when a test moves it. Needs `page.clock.install()` before the first
+ * page load. Call it just before the action that raises the toast. The minute only keeps the stop out of the page's past.
+ */
+const stopClock = async (page: Page) => page.clock.pauseAt((await page.evaluate(() => Date.now())) + 60_000);
+
+/** `expect.poll` for a stopped clock. Answers from the server reach the page on zero-delay timers, so each look steps it a little. */
+const ticking = <T>(page: Page, read: () => T | Promise<T>) =>
+  expect.poll(async () => {
+    await page.clock.runFor(20);
+    return read();
+  });
+
+const shows = (page: Page, target: Locator) => ticking(page, () => target.isVisible()).toBe(true);
+
 async function deleteChat(scope: Page | Locator, page: Page, title: string) {
   await scope.getByRole("button", { name: `Actions for ${title}` }).click();
+  await stopClock(page);
   await page.getByRole("menuitem", { name: "Delete" }).click();
-  await expect(undo(page)).toBeVisible();
+  await shows(page, undo(page));
 }
 
 for (const width of [1440, 375]) {
@@ -48,18 +64,23 @@ for (const width of [1440, 375]) {
 
   test(`the toast sits above the review action bar at ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height });
+    await page.clock.install();
     await login(page, "admin");
     await page.goto("/admin/queue/queue-annex");
-    await page.getByRole("button", { name: /^Approve/ }).click();
-    await expect(page).not.toHaveURL(/queue-annex$/);
-    await expect(undo(page)).toBeVisible();
-    const bar = page.getByRole("button", { name: /^Approve/ }).locator("..");
-    await expect(bar).toBeVisible();
-    await expect.poll(() => covered(toastBox(page), bar)).toBe(0);
+    const approve = page.getByRole("button", { name: /^Approve/ });
+    await expect(approve).toBeVisible();
+    await stopClock(page);
+    await approve.click();
+    await ticking(page, () => page.url()).not.toMatch(/queue-annex$/);
+    await shows(page, undo(page));
+    const bar = approve.locator("..");
+    await shows(page, bar);
+    await ticking(page, () => covered(toastBox(page), bar)).toBe(0);
   });
 
   test(`the toast sits above the composer at ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height });
+    await page.clock.install();
     await login(page, "faculty");
     await page.goto("/chat/thread-ecosystems");
     const composer = page.locator('[data-mp-id="composer"]');
@@ -68,38 +89,43 @@ for (const width of [1440, 375]) {
       await page.getByRole("button", { name: "Open menu" }).click();
       await deleteChat(page.getByRole("dialog", { name: "Menu" }), page, "Attendance policy");
       await page.keyboard.press("Escape");
-      await expect(page.getByRole("dialog", { name: "Menu" })).toHaveCount(0);
+      await ticking(page, () => page.getByRole("dialog", { name: "Menu" }).count()).toBe(0);
     } else await deleteChat(page.locator('[data-mp-id="sidebar"]'), page, "Attendance policy");
-    await expect.poll(() => covered(toastBox(page), composer)).toBe(0);
+    await ticking(page, () => covered(toastBox(page), composer)).toBe(0);
   });
 }
 
 for (const width of [1440, 900]) {
   test(`the toast sits above the Space tool pill and history pill at ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
+    await page.clock.install();
     await login(page, "faculty");
     await page.goto("/space/board-ecosystems");
     await page.getByRole("listbox", { name: "Slides" }).getByRole("option").first().click();
+    await stopClock(page);
     await page.keyboard.press("Delete");
-    await expect(undo(page.getByRole("status"))).toBeVisible();
+    await shows(page, undo(page.getByRole("status")));
     for (const pill of [page.getByRole("toolbar", { name: "Canvas tools" }), page.getByRole("group", { name: "History and zoom" })]) {
-      await expect.poll(() => covered(toastBox(page), pill)).toBe(0);
+      await ticking(page, () => covered(toastBox(page), pill)).toBe(0);
     }
   });
 }
 
 test("the toast moves off a control that has focus", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
+  await page.clock.install();
   await login(page, "faculty");
   await page.goto("/kit");
   const approve = page.getByRole("button", { name: "Approve", exact: true });
+  await expect(approve).toBeVisible();
+  await stopClock(page);
   await approve.click();
-  await expect(undo(page)).toBeVisible();
+  await shows(page, undo(page));
   // A shorter window puts the button that still has focus where the toast is.
   const box = (await approve.boundingBox())!;
   await page.setViewportSize({ width: 375, height: Math.round(box.y + box.height) + 24 });
   await expect(approve).toBeFocused();
-  await expect.poll(() => covered(toastBox(page), approve)).toBe(0);
+  await ticking(page, () => covered(toastBox(page), approve)).toBe(0);
 });
 
 for (const hold of ["pointer", "focus"] as const) {
@@ -110,6 +136,7 @@ for (const hold of ["pointer", "focus"] as const) {
     await deleteChat(page.locator('[data-mp-id="sidebar"]'), page, "Attendance policy");
     if (hold === "pointer") await toastBox(page).hover();
     else await undo(page).focus();
+    await committed(page);
     await forward(page, 30_000);
     await expect(undo(page)).toBeVisible();
     if (hold === "pointer") await page.mouse.move(0, 0);
@@ -121,6 +148,7 @@ for (const hold of ["pointer", "focus"] as const) {
 }
 
 test("one key reaches Undo, its ring shows, and focus goes back afterwards", async ({ page }) => {
+  await page.clock.install();
   await login(page, "faculty");
   await page.goto("/chat");
   await deleteChat(page.locator('[data-mp-id="sidebar"]'), page, "Attendance policy");
@@ -139,6 +167,8 @@ test("one key reaches Undo, its ring shows, and focus goes back afterwards", asy
   }));
   expect(seen.ring, "the ring is not the toast's own colour").not.toBe(seen.behind);
   await page.keyboard.press("Enter");
+  // The toast is used up, so the rest runs on a moving clock.
+  await page.clock.resume();
   await expect(page.locator('[data-mp-id="sidebar"]').getByRole("link", { name: "Attendance policy" })).toBeVisible();
   await expect(composer).toBeFocused();
   await accountButton(page.locator('[data-mp-id="sidebar"]')).click();
@@ -154,8 +184,11 @@ for (const { opener, dialog } of [
     await page.clock.install();
     await login(page, "faculty");
     await page.goto("/kit");
-    await page.getByRole("button", { name: "Approve", exact: true }).click();
-    await expect(undo(page)).toBeVisible();
+    const approve = page.getByRole("button", { name: "Approve", exact: true });
+    await expect(approve).toBeVisible();
+    await stopClock(page);
+    await approve.click();
+    await shows(page, undo(page));
     await page.getByRole("button", { name: opener, exact: true }).first().click();
     const open = page.getByRole("dialog", { name: dialog });
     await expect(open).toBeVisible();

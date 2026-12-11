@@ -33,7 +33,13 @@ It answers `{"ok":true}`. The reset erases every board, saved form and task time
 
 The reset address exists only on the development server above. On a production build, stop the app, delete `.data/db.json` and start it again.
 
+Then log out in both windows (click the name at the bottom of the sidebar, then **Log out**), or reload them. Windows that are already open do not notice a reset. An **Eval** page left open keeps the last participant's results, and the next one you record saves them all again under the new ID.
+
 ## 3. Timed tasks
+
+First, brief the participant: taking part is voluntary, their responses are anonymized, and the rating evaluates the platform, not them.
+
+If a window is still signed in, the address below opens straight on its page (Chat or Home), so skip the sign-in there.
 
 Participant window: open `http://127.0.0.1:3200/login`, type `faculty` in **Username** and the password in **Password**, and click **Log in**.
 
